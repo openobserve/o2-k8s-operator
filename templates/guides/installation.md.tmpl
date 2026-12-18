@@ -30,20 +30,23 @@ tagged with the release version (`vX.Y.Z`) and `latest`.
 
 ## Helm
 
-The chart is published as an OCI artifact; Helm 3.8 or later pulls it directly.
+The chart is published to the OpenObserve Helm repository, `https://charts.openobserve.ai`,
+from [openobserve/openobserve-helm-chart](https://github.com/openobserve/openobserve-helm-chart).
+Its version is the chart's own and its `appVersion` is the operator release it installs.
 
 ```bash
-helm install o2-k8s-operator oci://ghcr.io/openobserve/charts/o2-k8s-operator \
-  --version 2.0.0 --namespace o2operator --create-namespace \
+helm repo add openobserve https://charts.openobserve.ai
+helm install o2-k8s-operator openobserve/o2-k8s-operator \
+  --namespace o2operator --create-namespace \
   --set 'config.allowedEndpoints={https://openobserve.example.com}'
 ```
 
-From a checkout, use the chart directory instead:
+From a checkout of the chart repository, use the chart directory instead:
 `helm install o2-k8s-operator charts/o2-k8s-operator ...`.
 
 Values are validated by `values.schema.json`, so a misspelt top-level key fails
 the install. The full list, with defaults, is in the
-[chart README](../../charts/o2-k8s-operator/README.md). The ones you are most
+[chart README](https://github.com/openobserve/openobserve-helm-chart/blob/main/charts/o2-k8s-operator/README.md). The ones you are most
 likely to set:
 
 | Value | Default | Meaning |

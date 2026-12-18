@@ -21,19 +21,23 @@ keep their exported APIs stable.
 | `pkg/openobserve` | OpenObserve HTTP client, shared with the CLI |
 | `pkg/promrule` | `PrometheusRule` to OpenObserve alert translation |
 | `manifests/` | Install manifests; the numbered files are the source of every CRD |
-| `charts/o2-k8s-operator` | Helm chart; `templates/crds/` is generated |
 | `templates/` | Doc templates: `index.md.tmpl`, `guides/`, `resources/` |
 | `docs/` | Generated documentation; do not edit |
 | `examples/` | One example per resource kind and variant; the e2e suite applies all except `configs/` and `prometheusrules/` |
 | `skills/openobserve-k8s-operator` | Claude skill for writing these resources |
 | `test/e2e` | kind + OpenObserve end-to-end suite |
 
+The Helm chart is not here: it is `charts/o2-k8s-operator` in
+[openobserve/openobserve-helm-chart](https://github.com/openobserve/openobserve-helm-chart).
+Clone that repository next to this one (`../openobserve-helm-chart`) for
+`make chart-parity` and the Helm mode of `make e2e`.
+
 ## Requirements
 
 - Go 1.26 or later, `kubectl`
 - [mikefarah yq](https://github.com/mikefarah/yq) v4 for `make manifests`
 - golangci-lint v2 for `make lint`
-- Helm 3.8+ and [kubeconform](https://github.com/yannh/kubeconform) for `make chart-test`
+- Helm 3.8+ and a checkout of openobserve-helm-chart for `make chart-parity` and the Helm e2e
 - Docker and [kind](https://kind.sigs.k8s.io) for `make e2e`
 
 ## Before opening a pull request
@@ -41,22 +45,27 @@ keep their exported APIs stable.
 ```bash
 make fmt lint test
 make manifests docs   # then commit any change they make
-make chart-test       # if you changed the chart, manifests or RBAC
-make e2e              # if you changed controllers, webhooks, the client, the chart or examples
+make chart-parity     # if you changed manifests/ (RBAC, webhooks, ConfigMap)
+make e2e              # if you changed controllers, webhooks, the client, manifests or examples
 ```
 
 CI runs the same checks: build, vet, race tests, lint, generated-file drift for
-`make manifests` and `make docs`, the chart tests, an image build, and the e2e
-suite with both `INSTALL_METHOD=helm` and `INSTALL_METHOD=manifests`.
+`make manifests` and `make docs`, chart parity against the chart repository's
+`main`, an image build, and the e2e suite with both `INSTALL_METHOD=helm` and
+`INSTALL_METHOD=manifests`.
 
 - CRD schemas live in `manifests/01-*.crd.yaml` and must agree with the Go types
   in `api/v1`. Change both, then run `make manifests docs`: that regenerates the
-  bundles, the chart's CRD templates and the resource reference.
+  bundles and the resource reference. The e2e Helm mode installs the chart with
+  these CRDs; after the release, sync them into the chart repository with its
+  `scripts/sync-crds.sh <tag>`.
 - Documentation is written in `templates/`, not `docs/`. Resource pages take a
   hand-written introduction and `{{ example "path" }}` includes; the field
   tables come from the CRD schemas.
-- The chart's ClusterRole must keep the rules of `manifests/02-rbac.yaml`;
-  `scripts/chart-test.sh` compares them.
+- A change to `manifests/02-rbac.yaml`, `04-webhook.yaml` or the keys of
+  `02-configmap.yaml` needs the same change in the chart, in a pull request to
+  openobserve-helm-chart. `scripts/chart-parity.sh` fails until it is there;
+  run it with `CHART_DIR` pointing at your chart branch.
 - New behaviour needs a test. The client and webhooks are tested against
   `httptest` servers that assert the exact request OpenObserve receives.
 - Add a line under `## [Unreleased]` in `CHANGELOG.md` for anything a user would notice.
@@ -96,8 +105,11 @@ deletion, and in Helm mode `helm uninstall` with the CRDs kept. See
 2. Merge to `main`, then tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
 
 The release workflow refuses a tag that is not on `main` or has no CHANGELOG
-entry. It pushes the operator image, packages the chart with version `X.Y.Z`
-and appVersion `vX.Y.Z` to `oci://ghcr.io/openobserve/charts`, attests both, and
-attaches `install.yaml` and `crds.yaml` pinned to the new image to the GitHub
-release. Bump `version` and `appVersion` in `charts/o2-k8s-operator/Chart.yaml`
-in the release pull request so the chart in `main` matches.
+entry. It pushes the operator image, attests it, and attaches `install.yaml`
+and `crds.yaml` pinned to the new image (also attested) to the GitHub release.
+
+3. Release the chart from openobserve-helm-chart: set `appVersion` to the new
+   tag, run `charts/o2-k8s-operator/scripts/sync-crds.sh vX.Y.Z`, bump the chart
+   `version`, and add an UPGRADING.md entry if the upgrade needs a manual step
+   (see that chart's README, "Maintaining the chart"). Merging it publishes the
+   chart to `https://charts.openobserve.ai`.

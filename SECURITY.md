@@ -12,8 +12,6 @@ The release workflow builds everything from the tagged commit and records GitHub
 build provenance for:
 
 - the operator image, `ghcr.io/openobserve/o2-k8s-operator:vX.Y.Z`;
-- the Helm chart, `oci://ghcr.io/openobserve/charts/o2-k8s-operator`, version
-  `X.Y.Z`;
 - the release's `install.yaml` and `crds.yaml`.
 
 With the [GitHub CLI](https://cli.github.com):
@@ -21,13 +19,6 @@ With the [GitHub CLI](https://cli.github.com):
 ```shell
 # Image
 gh attestation verify oci://ghcr.io/openobserve/o2-k8s-operator:v2.0.0 -R openobserve/o2-k8s-operator
-
-# Helm chart, as stored in the registry
-gh attestation verify oci://ghcr.io/openobserve/charts/o2-k8s-operator:2.0.0 -R openobserve/o2-k8s-operator
-
-# Helm chart, as a downloaded archive
-helm pull oci://ghcr.io/openobserve/charts/o2-k8s-operator --version 2.0.0
-gh attestation verify o2-k8s-operator-2.0.0.tgz -R openobserve/o2-k8s-operator
 
 # Plain manifests
 gh release download v2.0.0 -R openobserve/o2-k8s-operator -p install.yaml -p crds.yaml
@@ -40,11 +31,10 @@ Each command must report that the artifact was built by
 
 ## Pinning
 
-- **Helm**: always pass `--version`. `helm pull` and `helm install` print the
-  chart's digest; install by digest
-  (`oci://ghcr.io/openobserve/charts/o2-k8s-operator@sha256:...`) for the
-  strongest pin. The chart names the operator image by its release tag; set
-  `image.digest` to pin the image by digest as well.
+- **Helm**: pass `--version` (the chart's own version) and set `image.digest`
+  to pin the operator image by digest. The chart is published from
+  [openobserve/openobserve-helm-chart](https://github.com/openobserve/openobserve-helm-chart);
+  its `appVersion` names the operator release it installs.
 - **Manifests**: apply the `install.yaml` attached to a release rather than the
   one on `main`: it names the operator image by its release tag. For stronger
   pinning, replace the tag with the image digest.

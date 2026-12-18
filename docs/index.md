@@ -22,7 +22,7 @@ from the same YAML, lives in [openobserve/o2-cli](https://github.com/openobserve
 | Tool | Version |
 |------|---------|
 | Kubernetes | >= 1.28 |
-| Helm | >= 3.8 (OCI charts) |
+| Helm | >= 3.8 |
 | OpenObserve | >= 0.14 |
 | cert-manager | only for `webhook.certManager.enabled=true` or the release `install.yaml` |
 | Prometheus Operator `PrometheusRule` CRD | only for `PrometheusRuleBinding` |
@@ -32,11 +32,14 @@ from the same YAML, lives in [openobserve/o2-cli](https://github.com/openobserve
 Helm is the recommended install:
 
 ```bash
-helm install o2-k8s-operator oci://ghcr.io/openobserve/charts/o2-k8s-operator \
-  --version 2.0.0 --namespace o2operator --create-namespace \
+helm repo add openobserve https://charts.openobserve.ai
+helm install o2-k8s-operator openobserve/o2-k8s-operator \
+  --namespace o2operator --create-namespace \
   --set 'config.allowedEndpoints={https://openobserve.example.com}'
 ```
 
+The chart lives in
+[openobserve/openobserve-helm-chart](https://github.com/openobserve/openobserve-helm-chart).
 `config.allowedEndpoints` is required: until a `Config`'s endpoint matches it,
 the `Config` is refused and no credentials are read or sent.
 

@@ -27,11 +27,15 @@ to produce a manifest that the webhook rejects.
 
 ## Install
 
-Helm is the recommended install; the plain manifests will be deprecated.
+Helm is the recommended install; the plain manifests will be deprecated. The
+chart is `openobserve/o2-k8s-operator` in the OpenObserve Helm repository
+(`https://charts.openobserve.ai`, source github.com/openobserve/openobserve-helm-chart);
+its version is its own, and its `appVersion` is the operator image tag.
 
 ```bash
-helm install o2-k8s-operator oci://ghcr.io/openobserve/charts/o2-k8s-operator \
-  --version 2.0.0 --namespace o2operator --create-namespace \
+helm repo add openobserve https://charts.openobserve.ai
+helm install o2-k8s-operator openobserve/o2-k8s-operator \
+  --namespace o2operator --create-namespace \
   --set 'config.allowedEndpoints={https://openobserve.example.com}'
 ```
 

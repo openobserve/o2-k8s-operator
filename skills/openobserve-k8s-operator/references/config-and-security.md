@@ -76,6 +76,8 @@ Role+RoleBinding pairs in those namespaces.
 
 ## Helm install facts
 
+- Chart `openobserve/o2-k8s-operator` from `helm repo add openobserve https://charts.openobserve.ai`
+  (source: github.com/openobserve/openobserve-helm-chart, `charts/o2-k8s-operator`).
 - Everything in the release namespace; names `<fullname>`, `<fullname>-config`,
   `<fullname>-webhook`, `<fullname>-webhook-cert`,
   `<fullname>-validating-webhook`.

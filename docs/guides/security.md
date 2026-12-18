@@ -87,7 +87,7 @@ list that selects other namespaces stops syncing with
 
 The ClusterRole grants only what the code calls, one commented rule per use
 (`manifests/02-rbac.yaml`; the chart renders the same rules and
-`scripts/chart-test.sh` fails if they drift):
+`scripts/chart-parity.sh` fails CI if they drift):
 
 - `get`, `list`, `watch`, `update` on the `openobserve.ai` kinds, and `update`
   on their `status` and `finalizers`;
@@ -107,7 +107,7 @@ their own role, so the grant can be narrowed to the namespaces that hold
 **Helm:**
 
 ```bash
-helm upgrade o2-k8s-operator oci://ghcr.io/openobserve/charts/o2-k8s-operator -n o2operator --reuse-values \
+helm upgrade o2-k8s-operator openobserve/o2-k8s-operator -n o2operator --reuse-values \
   --set rbac.secretsClusterWide=false --set 'rbac.secretNamespaces={team-a,team-b}'
 ```
 

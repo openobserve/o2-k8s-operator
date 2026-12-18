@@ -13,8 +13,9 @@ Read the [CHANGELOG](../../CHANGELOG.md) for the target version first.
 ## Helm
 
 ```bash
-helm upgrade o2-k8s-operator oci://ghcr.io/openobserve/charts/o2-k8s-operator \
-  --version <new-version> --namespace o2operator --reuse-values
+helm repo update
+helm upgrade o2-k8s-operator openobserve/o2-k8s-operator \
+  --namespace o2operator --reuse-values
 kubectl -n o2operator rollout status deployment/o2-k8s-operator
 ```
 
@@ -23,7 +24,8 @@ kubectl -n o2operator rollout status deployment/o2-k8s-operator
 - The webhook certificate Helm generated on install is reused, so `caBundle`
   does not change.
 - The image tag follows the chart's `appVersion` unless you set `image.tag` or
-  `image.digest`.
+  `image.digest`. The chart's own notes are in its repository's
+  [UPGRADING.md](https://github.com/openobserve/openobserve-helm-chart/blob/main/UPGRADING.md).
 - A changed setting rolls the pods (ConfigMap checksum annotation).
 
 ## Manifests
@@ -82,8 +84,9 @@ the CRDs stay.
 4. Install the chart into the same namespace with the same settings:
 
    ```bash
-   helm install o2-k8s-operator oci://ghcr.io/openobserve/charts/o2-k8s-operator \
-     --version 2.0.0 --namespace o2operator \
+   helm repo add openobserve https://charts.openobserve.ai
+   helm install o2-k8s-operator openobserve/o2-k8s-operator \
+     --namespace o2operator \
      --set 'config.allowedEndpoints={https://openobserve.example.com}'
    ```
 

@@ -554,7 +554,7 @@ deploy_operator() {
 # Main script
 main() {
     echo -e "${BLUE}=== OpenObserve Operator Deployment Script ===${NC}"
-    echo -e "${YELLOW}Notice: Helm (charts/o2-k8s-operator) is the recommended install; deploy.sh and the plain manifests will be deprecated in a future release.${NC}"
+    echo -e "${YELLOW}Notice: Helm (openobserve/o2-k8s-operator from https://charts.openobserve.ai) is the recommended install; deploy.sh and the plain manifests will be deprecated in a future release.${NC}"
 
     # Check prerequisites
     check_kubectl

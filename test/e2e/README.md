@@ -8,6 +8,7 @@
 3. Runs OpenObserve in the cluster (`openobserve.yaml`) and seeds the streams
    and users the examples reference.
 4. Installs the operator into namespace `o2operator`, with the Helm chart
+   from [openobserve-helm-chart](https://github.com/openobserve/openobserve-helm-chart)
    (`INSTALL_METHOD=helm`, the default) or with `deploy.sh`
    (`INSTALL_METHOD=manifests`), allowing only the in-cluster OpenObserve URL.
    In Helm mode it then runs `helm upgrade --reuse-values` and checks the
@@ -25,11 +26,23 @@
 
 | Variable | Default | Meaning |
 |----------|---------|---------|
-| `INSTALL_METHOD` | `helm` | `helm` (charts/o2-k8s-operator) or `manifests` (deploy.sh) |
+| `INSTALL_METHOD` | `helm` | `helm` (the Helm chart) or `manifests` (deploy.sh) |
+| `CHART_DIR` | `../openobserve-helm-chart/charts/o2-k8s-operator` | Chart directory in a checkout of github.com/openobserve/openobserve-helm-chart |
 | `KIND_CLUSTER` | `o2-operator-e2e` | Cluster to use or create |
 | `OPENOBSERVE_IMAGE` | `public.ecr.aws/zinclabs/openobserve:latest` | Server image |
 | `LOCAL_PORT` | `15080` | Local port for the OpenObserve port-forward |
 | `KEEP` | `0` | `1` leaves the resources (and the Helm release) in place for inspection |
+
+In Helm mode the suite copies `CHART_DIR` to a temporary directory, replaces
+its CRDs with this checkout's `manifests/01-*.crd.yaml` (the chart's
+`scripts/sync-crds.sh`), runs `scripts/chart-parity.sh` against the copy, and
+installs it with the locally built image. So a CRD change is tested with the
+chart before it is released, and an RBAC or webhook change that the chart has
+not picked up fails the suite. Clone the chart repository next to this one:
+
+```bash
+git clone https://github.com/openobserve/openobserve-helm-chart ../openobserve-helm-chart
+```
 
 Run each method on a fresh cluster: the two installs name their objects
 differently, so the suite refuses to install over the other one.

@@ -1,12 +1,11 @@
 # Manifests
 
-> **Notice:** Helm ([charts/o2-k8s-operator](../charts/o2-k8s-operator/)) is the
+> **Notice:** Helm (`openobserve/o2-k8s-operator` from `https://charts.openobserve.ai`) is the
 > recommended install. The plain-manifest install (`install.yaml`, `deploy.sh`
 > and these files) keeps working and will be deprecated in a future release.
 
 Kubernetes manifests for the operator. The numbered files are the sources;
-`crds.yaml`, `install.yaml` and the Helm chart's CRD templates
-(`charts/o2-k8s-operator/templates/crds/`) are generated from them by
+`crds.yaml` and `install.yaml` are generated from them by
 `scripts/bundle-manifests.sh` (`make manifests`) and must not be edited by hand.
 
 | File | Contents |
@@ -50,7 +49,8 @@ make manifests    # needs mikefarah yq v4
 ```
 
 The CRD schemas must match the Go types in `api/v1`; change both together, then
-run `make manifests docs` so the chart and the resource reference follow. The
+run `make manifests docs` so the bundles and the resource reference follow, and
+sync the chart's CRDs in openobserve-helm-chart (`scripts/sync-crds.sh`). The
 release workflow builds its own `install.yaml` and `crds.yaml` with
 `scripts/release-assets.sh`, which pins the image to the release.
 
@@ -59,4 +59,6 @@ release workflow builds its own `install.yaml` and `crds.yaml` with
 `02-configmap.yaml` holds the operator's environment variables. See
 [Configuration](../docs/guides/configuration.md) for every variable, its
 default and the matching Helm value. The chart's ClusterRole must keep the same
-rules as `02-rbac.yaml`; `scripts/chart-test.sh` fails when they differ.
+rules as `02-rbac.yaml` and the webhooks of `04-webhook.yaml`; `scripts/chart-parity.sh`
+fails when they differ. The chart copies the CRDs from `01-*.crd.yaml` with its
+`scripts/sync-crds.sh`.

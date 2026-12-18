@@ -32,7 +32,7 @@ lint:
 fmt:
 	gofmt -s -w .
 
-# Regenerates manifests/crds.yaml, manifests/install.yaml and the chart's CRD templates from the numbered files.
+# Regenerates manifests/crds.yaml and manifests/install.yaml from the numbered files.
 .PHONY: manifests
 manifests:
 	scripts/bundle-manifests.sh
@@ -43,10 +43,10 @@ docs:
 	go run ./internal/tools/crddocs
 	scripts/sync-skill-examples.sh
 
-# helm lint --strict plus helm template across a values matrix, validated and asserted.
-.PHONY: chart-test
-chart-test:
-	scripts/chart-test.sh
+# The Helm chart (github.com/openobserve/openobserve-helm-chart) has the RBAC, webhooks and settings of manifests/.
+.PHONY: chart-parity
+chart-parity:
+	scripts/chart-parity.sh
 
 .PHONY: docker-build
 docker-build:

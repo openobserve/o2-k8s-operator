@@ -3,6 +3,8 @@
 # each resource checked for Ready and against the OpenObserve API, then deleted.
 # Environment:
 #   INSTALL_METHOD     helm (default) or manifests (deploy.sh)
+#   CHART_DIR          the chart from github.com/openobserve/openobserve-helm-chart
+#                      (default ../openobserve-helm-chart/charts/o2-k8s-operator)
 #   KIND_CLUSTER       kind cluster to use or create (default o2-operator-e2e)
 #   OPENOBSERVE_IMAGE  server image (default public.ecr.aws/zinclabs/openobserve:latest)
 #   KEEP=1             leave everything running afterwards
@@ -15,6 +17,7 @@ operator_image="o2operator:e2e"
 install_method="${INSTALL_METHOD:-helm}"
 ns=o2operator
 release=o2-k8s-operator
+chart_src="${CHART_DIR:-${root}/../openobserve-helm-chart/charts/o2-k8s-operator}"
 case "$install_method" in
   helm) deploy="$release" ;;
   manifests) deploy=openobserve-operator ;;
@@ -45,6 +48,19 @@ api() {
   local method="$1" path="$2"; shift 2
   curl -sS -u "${oo_user}:${oo_pass}" -X "$method" -H 'Content-Type: application/json' "http://127.0.0.1:${local_port}${path}" "$@"
 }
+
+if [[ "$install_method" == helm ]]; then
+  log "chart ${chart_src} with this checkout's CRDs"
+  if [[ ! -x "${chart_src}/scripts/sync-crds.sh" ]]; then
+    echo "no chart with scripts/sync-crds.sh at ${chart_src}; clone github.com/openobserve/openobserve-helm-chart next to this repository or set CHART_DIR" >&2
+    exit 2
+  fi
+  # A copy, so the CRDs under test are this checkout's (including unreleased changes) and the chart repo is untouched.
+  chart="${work}/o2-k8s-operator"
+  cp -R "$chart_src" "$chart"
+  OUT="${chart}/templates/crds" "${chart}/scripts/sync-crds.sh" "$root"
+  "${root}/scripts/chart-parity.sh" "$chart"
+fi
 
 log "kind cluster ${cluster}"
 if ! kind get clusters | grep -qx "$cluster"; then
@@ -92,7 +108,7 @@ if [[ "$install_method" == manifests ]] && helm -n "$ns" status "$release" >/dev
   echo "a Helm release is already in ${ns}; use a fresh cluster for INSTALL_METHOD=manifests" >&2; exit 1
 fi
 if [[ "$install_method" == helm ]]; then
-  helm upgrade --install "$release" "${root}/charts/o2-k8s-operator" --namespace "$ns" --create-namespace \
+  helm upgrade --install "$release" "$chart" --namespace "$ns" --create-namespace \
     --set image.repository=o2operator --set image.tag=e2e --set image.pullPolicy=IfNotPresent \
     --set "config.allowedEndpoints={${endpoint}}" --set config.allowInsecureEndpoints=true \
     --wait --timeout 5m
@@ -100,7 +116,7 @@ if [[ "$install_method" == helm ]]; then
 
   log "helm upgrade keeps the webhook certificate"
   ca_before=$(kubectl get validatingwebhookconfiguration "${release}-validating-webhook" -o jsonpath='{.webhooks[0].clientConfig.caBundle}')
-  helm upgrade "$release" "${root}/charts/o2-k8s-operator" --namespace "$ns" --reuse-values --wait --timeout 5m >/dev/null
+  helm upgrade "$release" "$chart" --namespace "$ns" --reuse-values --wait --timeout 5m >/dev/null
   ca_after=$(kubectl get validatingwebhookconfiguration "${release}-validating-webhook" -o jsonpath='{.webhooks[0].clientConfig.caBundle}')
   secret_ca=$(kubectl -n "$ns" get secret "${release}-webhook-cert" -o jsonpath='{.data.ca\.crt}')
   if [[ -n "$ca_before" && "$ca_before" == "$ca_after" && "$ca_after" == "$secret_ca" ]]; then

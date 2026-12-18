@@ -14,8 +14,9 @@ against a live OpenObserve by the end-to-end suite.
 ## 1. Install the operator
 
 ```bash
-helm install o2-k8s-operator oci://ghcr.io/openobserve/charts/o2-k8s-operator \
-  --version 2.0.0 --namespace o2operator --create-namespace \
+helm repo add openobserve https://charts.openobserve.ai
+helm install o2-k8s-operator openobserve/o2-k8s-operator \
+  --namespace o2operator --create-namespace \
   --set 'config.allowedEndpoints={https://openobserve.example.com}'
 kubectl -n o2operator rollout status deployment/o2-k8s-operator
 ```
