@@ -1,0 +1,56 @@
+# Manifests
+
+Kubernetes manifests for the operator. The numbered files are the sources;
+`crds.yaml` and `install.yaml` are generated from them by
+`scripts/bundle-manifests.sh` (`make manifests`) and must not be edited by hand.
+
+| File | Contents |
+|------|----------|
+| `00-namespace.yaml` | Namespace `o2operator` |
+| `01-o2*.crd.yaml` | One CRD per kind: `Config`, `Alert`, `AlertTemplate`, `Destination`, `Function`, `Pipeline`, `Dashboard`, `PrometheusRuleBinding` |
+| `02-rbac.yaml` | ServiceAccount, ClusterRole and ClusterRoleBinding `openobserve-operator` |
+| `02-configmap.yaml` | ConfigMap `openobserve-operator-config`: concurrency, rate limits, HTTP client, log level |
+| `03-deployment.yaml` | Deployment (2 replicas, leader election), PodDisruptionBudget, metrics Service and webhook Service |
+| `04-webhook.yaml` | `ValidatingWebhookConfiguration` `openobserve-validating-webhook` |
+| `05-cert-manager.yaml` | cert-manager `Issuer` and `Certificate` for the webhook serving certificate |
+| `crds.yaml` | Generated: all CRDs |
+| `install.yaml` | Generated: everything above, in apply order, including `05-cert-manager.yaml` |
+
+## Installing
+
+- **With cert-manager**: apply the `install.yaml` attached to a
+  [release](https://github.com/openobserve/o2-k8s-operator/releases). It sets the
+  operator image to the release tag. The `install.yaml` in this directory uses
+  the image in `03-deployment.yaml` (`public.ecr.aws/zinclabs/o2operator:latest`).
+- **Without cert-manager**: run `./deploy.sh` from the repository root. It
+  generates the webhook certificate and works on a temporary copy of these files.
+
+See [Installing](../docs/operator/MANUAL_DEPLOYMENT.md) and
+[deploy.sh](../docs/operator/DEPLOY_SCRIPT_USAGE.md).
+
+## Webhook certificate
+
+The Deployment mounts the TLS Secret `openobserve-webhook-server-cert`. Every
+webhook in `04-webhook.yaml` has a placeholder `caBundle` and the annotation
+`cert-manager.io/inject-ca-from: o2operator/openobserve-webhook-serving-cert`:
+
+- with cert-manager, `05-cert-manager.yaml` issues the Secret and cert-manager's
+  CA injector fills `caBundle`;
+- `deploy.sh` creates the Secret itself and writes `caBundle` into its copy of
+  `04-webhook.yaml`.
+
+## Regenerating
+
+```bash
+make manifests    # needs mikefarah yq v4
+```
+
+The CRD schemas must match the Go types in `api/v1`; change both together. The
+release workflow builds its own `install.yaml` and `crds.yaml` with
+`scripts/release-assets.sh`, which pins the image to the release.
+
+## Configuration
+
+`02-configmap.yaml` holds the operator's environment variables. See
+[Production settings](../docs/operator/PRODUCTION_DEPLOYMENT.md#operator-configuration)
+for every variable and its default.

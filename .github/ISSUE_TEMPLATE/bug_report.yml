@@ -1,0 +1,91 @@
+name: Bug report
+description: Something the operator or the o2 CLI does that it should not, or does not do that it should.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report this. The most useful reports carry
+        a manifest or command small enough to run as-is and the full error text,
+        including the OpenObserve API response body.
+
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Before filing
+      options:
+        - label: I searched existing issues and this is not a duplicate.
+          required: true
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - Operator
+        - o2 CLI
+        - Install manifests / deploy.sh
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Operator image tag or CLI version
+      description: "`kubectl -n o2operator get deploy openobserve-operator -o jsonpath='{..image}'`, or `o2 --version`."
+    validations:
+      required: true
+
+  - type: input
+    id: openobserve_version
+    attributes:
+      label: OpenObserve version
+      placeholder: "v0.15.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: edition
+    attributes:
+      label: Edition
+      options:
+        - Open source
+        - Enterprise
+        - OpenObserve Cloud
+        - Not sure
+    validations:
+      required: true
+
+  - type: input
+    id: kubernetes_version
+    attributes:
+      label: Kubernetes version (operator only)
+      placeholder: "v1.33.1"
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Manifest or command
+      description: The smallest manifest or CLI command that reproduces this. Redact endpoints and credentials.
+      render: yaml
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected to happen
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: What actually happened
+      description: |
+        Include the resource status (`kubectl describe <kind> <name>`) and the
+        operator log lines for it, or the full CLI output.
+      render: shell
+    validations:
+      required: true

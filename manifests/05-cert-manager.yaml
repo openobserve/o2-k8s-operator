@@ -1,0 +1,24 @@
+# Optional: webhook serving certificate from cert-manager (https://cert-manager.io).
+# Apply this instead of running deploy.sh's certificate step when cert-manager is
+# installed; its CA injector fills caBundle in 04-webhook.yaml.
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: openobserve-selfsigned-issuer
+  namespace: o2operator
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: openobserve-webhook-serving-cert
+  namespace: o2operator
+spec:
+  secretName: openobserve-webhook-server-cert
+  dnsNames:
+  - openobserve-webhook-service.o2operator.svc
+  - openobserve-webhook-service.o2operator.svc.cluster.local
+  issuerRef:
+    kind: Issuer
+    name: openobserve-selfsigned-issuer

@@ -1,0 +1,185 @@
+# ValidatingWebhookConfiguration
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: openobserve-validating-webhook
+  annotations:
+    cert-manager.io/inject-ca-from: o2operator/openobserve-webhook-serving-cert
+  labels:
+    app: openobserve-operator
+webhooks:
+- name: validate.alerts.openobserve.ai
+  clientConfig:
+    service:
+      name: openobserve-webhook-service
+      namespace: o2operator
+      path: /validate-openobserve-ai-v1alpha1-openobservealert
+    # Replaced by deploy.sh, or injected by cert-manager (05-cert-manager.yaml).
+    caBundle: Cg==
+  rules:
+  - apiGroups:
+    - openobserve.ai
+    apiVersions:
+    - v1alpha1
+    resources:
+    - alerts
+    operations:
+    - CREATE
+    - UPDATE
+    - DELETE
+  admissionReviewVersions:
+  - v1
+  - v1beta1
+  sideEffects: None
+  failurePolicy: Fail
+  timeoutSeconds: 10
+
+- name: validate.pipelines.openobserve.ai
+  clientConfig:
+    service:
+      name: openobserve-webhook-service
+      namespace: o2operator
+      path: /validate-openobserve-ai-v1alpha1-openobservepipeline
+    caBundle: Cg==
+  rules:
+  - apiGroups:
+    - openobserve.ai
+    apiVersions:
+    - v1alpha1
+    resources:
+    - pipelines
+    operations:
+    - CREATE
+    - UPDATE
+    - DELETE
+  admissionReviewVersions:
+  - v1
+  - v1beta1
+  sideEffects: None
+  failurePolicy: Fail
+  timeoutSeconds: 10
+
+- name: validate.configs.openobserve.ai
+  clientConfig:
+    service:
+      name: openobserve-webhook-service
+      namespace: o2operator
+      path: /validate-openobserve-ai-v1alpha1-config
+    caBundle: Cg==
+  rules:
+  - apiGroups:
+    - openobserve.ai
+    apiVersions:
+    - v1alpha1
+    resources:
+    - configs
+    operations:
+    - CREATE
+    - UPDATE
+    - DELETE
+  admissionReviewVersions:
+  - v1
+  - v1beta1
+  sideEffects: None
+  failurePolicy: Fail
+  timeoutSeconds: 10
+
+- name: validate.functions.openobserve.ai
+  clientConfig:
+    service:
+      name: openobserve-webhook-service
+      namespace: o2operator
+      path: /validate-openobserve-ai-v1alpha1-openobservefunction
+    caBundle: Cg==
+  rules:
+  - apiGroups:
+    - openobserve.ai
+    apiVersions:
+    - v1alpha1
+    resources:
+    - functions
+    operations:
+    - CREATE
+    - UPDATE
+    - DELETE
+  admissionReviewVersions:
+  - v1
+  - v1beta1
+  sideEffects: None
+  failurePolicy: Fail
+  timeoutSeconds: 10
+
+- name: validate.alerttemplates.openobserve.ai
+  clientConfig:
+    service:
+      name: openobserve-webhook-service
+      namespace: o2operator
+      path: /validate-openobserve-ai-v1alpha1-openobservealerttemplate
+    caBundle: Cg==
+  rules:
+  - apiGroups:
+    - openobserve.ai
+    apiVersions:
+    - v1alpha1
+    resources:
+    - alerttemplates
+    operations:
+    - CREATE
+    - UPDATE
+    - DELETE
+  admissionReviewVersions:
+  - v1
+  - v1beta1
+  sideEffects: None
+  failurePolicy: Fail
+  timeoutSeconds: 10
+
+- name: validate.destinations.openobserve.ai
+  clientConfig:
+    service:
+      name: openobserve-webhook-service
+      namespace: o2operator
+      path: /validate-openobserve-ai-v1alpha1-openobservedestination
+    caBundle: Cg==
+  rules:
+  - apiGroups:
+    - openobserve.ai
+    apiVersions:
+    - v1alpha1
+    resources:
+    - destinations
+    operations:
+    - CREATE
+    - UPDATE
+    - DELETE
+  admissionReviewVersions:
+  - v1
+  - v1beta1
+  sideEffects: None
+  failurePolicy: Fail
+  timeoutSeconds: 10
+
+- name: validate.dashboards.openobserve.ai
+  clientConfig:
+    service:
+      name: openobserve-webhook-service
+      namespace: o2operator
+      path: /validate-openobserve-ai-v1alpha1-openobservedashboard
+    caBundle: Cg==
+  rules:
+  - apiGroups:
+    - openobserve.ai
+    apiVersions:
+    - v1alpha1
+    resources:
+    - dashboards
+    operations:
+    - CREATE
+    - UPDATE
+    - DELETE
+  admissionReviewVersions:
+  - v1
+  - v1beta1
+  sideEffects: None
+  failurePolicy: Fail
+  timeoutSeconds: 10

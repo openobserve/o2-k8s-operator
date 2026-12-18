@@ -1,0 +1,183 @@
+# ServiceAccount for the operator
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: openobserve-operator
+  namespace: o2operator
+  labels:
+    app: openobserve-operator
+
+---
+# ClusterRole: only what the operator's code calls; each rule names the code that needs it
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: openobserve-operator
+  labels:
+    app: openobserve-operator
+rules:
+# Every controller watches its kind (For in SetupWithManager); webhooks list alerts, pipelines and destinations; Update adds and removes finalizers
+- apiGroups:
+  - openobserve.ai
+  resources:
+  - configs
+  - alerts
+  - alerttemplates
+  - dashboards
+  - destinations
+  - functions
+  - pipelines
+  - prometheusrulebindings
+  verbs:
+  - get
+  - list
+  - watch
+  - update
+# r.Status().Update in every controller
+- apiGroups:
+  - openobserve.ai
+  resources:
+  - configs/status
+  - alerts/status
+  - alerttemplates/status
+  - dashboards/status
+  - destinations/status
+  - functions/status
+  - pipelines/status
+  - prometheusrulebindings/status
+  verbs:
+  - update
+# Finalizer changes where the OwnerReferencesPermissionEnforcement admission plugin is on
+- apiGroups:
+  - openobserve.ai
+  resources:
+  - configs/finalizers
+  - alerts/finalizers
+  - alerttemplates/finalizers
+  - dashboards/finalizers
+  - destinations/finalizers
+  - functions/finalizers
+  - pipelines/finalizers
+  - prometheusrulebindings/finalizers
+  verbs:
+  - update
+# cmd/operator clusterID reads kube-system's UID when CLUSTER_NAME is unset
+- apiGroups:
+  - ""
+  resources:
+  - namespaces
+  resourceNames:
+  - kube-system
+  verbs:
+  - get
+# PrometheusRuleBinding namespacesInScope: APIReader.List of namespaces matching spec.namespaceSelector
+- apiGroups:
+  - ""
+  resources:
+  - namespaces
+  verbs:
+  - list
+# PrometheusRuleBinding controller: Watches and APIReader.List of PrometheusRules; never written
+- apiGroups:
+  - monitoring.coreos.com
+  resources:
+  - prometheusrules
+  verbs:
+  - get
+  - list
+  - watch
+# Event recorders (pipeline and PrometheusRuleBinding controllers) write core/v1 Events
+- apiGroups:
+  - ""
+  resources:
+  - events
+  verbs:
+  - create
+  - patch
+
+---
+# ClusterRoleBinding
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: openobserve-operator
+  labels:
+    app: openobserve-operator
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: openobserve-operator
+subjects:
+- kind: ServiceAccount
+  name: openobserve-operator
+  namespace: o2operator
+
+---
+# Secrets: pkg/configref reads a Config's credentials and CA Secret by name (never cached, cmd/operator).
+# Bound cluster-wide by default; for hardened RBAC bind it per namespace instead (PRODUCTION_DEPLOYMENT.md).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: openobserve-operator-secrets
+  labels:
+    app: openobserve-operator
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - get
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: openobserve-operator-secrets
+  labels:
+    app: openobserve-operator
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: openobserve-operator-secrets
+subjects:
+- kind: ServiceAccount
+  name: openobserve-operator
+  namespace: o2operator
+
+---
+# Role for leader election: controller-runtime's default "leases" lock (get, create, update) in the operator namespace
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: openobserve-operator-leader-election
+  namespace: o2operator
+  labels:
+    app: openobserve-operator
+rules:
+- apiGroups:
+  - coordination.k8s.io
+  resources:
+  - leases
+  verbs:
+  - get
+  - create
+  - update
+
+---
+# RoleBinding for leader election
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: openobserve-operator-leader-election
+  namespace: o2operator
+  labels:
+    app: openobserve-operator
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: openobserve-operator-leader-election
+subjects:
+- kind: ServiceAccount
+  name: openobserve-operator
+  namespace: o2operator

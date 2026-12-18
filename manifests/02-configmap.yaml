@@ -1,0 +1,54 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: openobserve-operator-config
+  namespace: o2operator
+data:
+  # Controller Concurrency Settings
+  # These control how many resources each controller processes in parallel
+  ALERT_CONTROLLER_CONCURRENCY: "1"        # Default: 1, Recommended: 1-20
+  TEMPLATE_CONTROLLER_CONCURRENCY: "1"     # Default: 1, Recommended: 1-10
+  DESTINATION_CONTROLLER_CONCURRENCY: "1"  # Default: 1, Recommended: 1-20
+  PIPELINE_CONTROLLER_CONCURRENCY: "1"     # Default: 1, Recommended: 1-10
+  FUNCTION_CONTROLLER_CONCURRENCY: "1"     # Default: 1, Recommended: 1-5
+  CONFIG_CONTROLLER_CONCURRENCY: "1"       # Default: 1, Recommended: 1-3
+  DASHBOARD_CONTROLLER_CONCURRENCY: "1"    # Default: 1, Recommended: 1-10
+
+  # API Rate Limiting
+  # Controls how fast we make requests to OpenObserve API
+  O2_RATE_LIMIT_RPS: "10"      # Requests per second (Default: 10, Max recommended: 100)
+  O2_RATE_LIMIT_BURST: "20"    # Burst capacity (Default: 20, Max recommended: 200)
+
+  # HTTP Connection Pool
+  # Controls HTTP connection management
+  O2_MAX_CONNS_PER_HOST: "10"        # Max concurrent connections (Default: 10)
+  O2_MAX_IDLE_CONNS: "100"           # Total idle connections (Default: 100)
+  O2_MAX_IDLE_CONNS_PER_HOST: "10"   # Idle connections per host (Default: 10)
+  O2_IDLE_CONN_TIMEOUT: "90s"        # Idle connection timeout (Default: 90s)
+  O2_HTTP_TIMEOUT: "30s"              # HTTP request timeout (Default: 30s)
+
+  # Logging
+  O2OPERATOR_LOG_LEVEL: "info"       # Log level: debug, info, error
+
+  # Optional: Skip stream validation in webhook
+  # SKIP_STREAM_VALIDATION: "false"
+
+  # Endpoint policy (security). O2_ALLOWED_ENDPOINTS MUST be set: while it is empty every Config is
+  # refused (Ready=False, reason EndpointRefused) and no credentials are read or sent.
+  # Comma-separated URL prefixes a Config endpoint must match (scheme, host and port exactly, path as a
+  # prefix), e.g. "https://openobserve.example.com,https://openobserve.openobserve.svc:5080".
+  # deploy.sh --allowed-endpoints writes it. Restart the operator after changing this ConfigMap.
+  O2_ALLOWED_ENDPOINTS: ""
+  # "true" accepts any endpoint instead of the allowlist. Anyone who can write a Config can then send its
+  # namespace's credentials Secret to any host; leave "false".
+  O2_ALLOW_ANY_ENDPOINT: "false"
+  # "true" permits http:// endpoints and tlsVerify: false (deploy.sh --allow-insecure-endpoints). Leave
+  # "false" in production; use a Config's caBundleSecretRef for a private CA instead.
+  O2_ALLOW_INSECURE_ENDPOINTS: "false"
+
+  # Namespaces whose PrometheusRuleBindings may read PrometheusRules from other namespaces through
+  # spec.namespaceSelector (comma-separated, "*" for all). Empty: every binding reads only its own namespace.
+  O2_PROMRULE_CROSS_NAMESPACE_BINDINGS: ""
+
+  # Largest OpenObserve response body read, in bytes (Default: 67108864 = 64 MiB)
+  # O2_MAX_RESPONSE_BYTES: "67108864"

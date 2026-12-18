@@ -1,0 +1,284 @@
+package v1
+
+import (
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+)
+
+// OpenObserveDestinationSpec defines the desired state of OpenObserveDestination
+type OpenObserveDestinationSpec struct {
+	// ConfigRef references the OpenObserveConfig containing connection details
+	// +kubebuilder:validation:Required
+	ConfigRef ConfigReference `json:"configRef"`
+
+	// Name is the destination name (unique identifier)
+	// +kubebuilder:validation:Required
+	// +kubebuilder:validation:Pattern="^[a-zA-Z0-9_-]+$"
+	Name string `json:"name"`
+
+	// Org is the organization name to create the destination in
+	// If not specified, uses the organization from ConfigRef
+	// +kubebuilder:validation:Optional
+	Org string `json:"org,omitempty"`
+
+	// Type is the destination type (http, email, or sns)
+	// +kubebuilder:validation:Required
+	// +kubebuilder:validation:Enum=http;email;sns
+	Type string `json:"type"`
+
+	// DestinationTypeName is for pipeline destinations (only for http type)
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:Enum="";custom;openobserve;splunk;newrelic;elasticsearch;dynatrace;datadog
+	DestinationTypeName string `json:"destinationTypeName,omitempty"`
+
+	// URL endpoint for HTTP destinations
+	// +kubebuilder:validation:Optional
+	URL string `json:"url,omitempty"`
+
+	// Method is the HTTP method for HTTP destinations
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:Enum=post;put;get
+	// +kubebuilder:default="post"
+	Method string `json:"method,omitempty"`
+
+	// Headers are HTTP headers to include in the request
+	// +kubebuilder:validation:Optional
+	Headers map[string]string `json:"headers,omitempty"`
+
+	// Metadata contains additional metadata for the destination
+	// +kubebuilder:validation:Optional
+	Metadata map[string]string `json:"metadata,omitempty"`
+
+	// SkipTLSVerify indicates whether to skip TLS certificate verification
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:default=false
+	SkipTLSVerify bool `json:"skipTlsVerify,omitempty"`
+
+	// OutputFormat for the destination
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:pruning:PreserveUnknownFields
+	// +kubebuilder:validation:Schemaless
+	OutputFormat interface{} `json:"outputFormat,omitempty"`
+
+	// Emails for email destinations
+	// +kubebuilder:validation:Optional
+	Emails []string `json:"emails,omitempty"`
+
+	// Template is the name of the alert template to use (for alert destinations)
+	// +kubebuilder:validation:Optional
+	Template string `json:"template,omitempty"`
+
+	// ActionID for SNS destinations
+	// +kubebuilder:validation:Optional
+	ActionID string `json:"actionId,omitempty"`
+
+	// AWSRegion for SNS destinations
+	// +kubebuilder:validation:Optional
+	AWSRegion string `json:"awsRegion,omitempty"`
+
+	// SNSTopicArn for SNS destinations
+	// +kubebuilder:validation:Optional
+	SNSTopicArn string `json:"snsTopicArn,omitempty"`
+}
+
+// OpenObserveDestinationStatus defines the observed state of OpenObserveDestination
+type OpenObserveDestinationStatus struct {
+	// Conditions represent the latest available observations of the destination's state
+	// +optional
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
+
+	// Organization is the organization where the destination was created
+	// +optional
+	Organization string `json:"organization,omitempty"`
+
+	// LastSyncTime is when the destination was last synced
+	// +optional
+	LastSyncTime *metav1.Time `json:"lastSyncTime,omitempty"`
+
+	// ObservedGeneration reflects the generation of the most recently observed destination
+	// +optional
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+
+	// DestinationCategory indicates whether this is an alert or pipeline destination
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:Enum=alert;pipeline
+	DestinationCategory string `json:"destinationCategory,omitempty"`
+
+	// DeletionRetryCount tracks the number of deletion attempts
+	// +optional
+	DeletionRetryCount int `json:"deletionRetryCount,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+// +kubebuilder:subresource:status
+// +kubebuilder:resource:shortName=o2dest;o2destination;openobservedestinations
+// +kubebuilder:printcolumn:name="Type",type=string,JSONPath=`.spec.type`
+// +kubebuilder:printcolumn:name="Category",type=string,JSONPath=`.status.destinationCategory`
+// +kubebuilder:printcolumn:name="Destination-Type",type=string,JSONPath=`.spec.destinationTypeName`
+// +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].status`
+// +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
+// +kubebuilder:webhook:path=/validate-openobserve-ai-v1alpha1-openobservedestination,mutating=false,failurePolicy=fail,sideEffects=None,groups=openobserve.ai,resources=destinations,verbs=create;update,versions=v1alpha1,name=vdestination.kb.io,admissionReviewVersions=v1
+
+// OpenObserveDestination is the Schema for the openobservedestinations API
+type OpenObserveDestination struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+
+	Spec   OpenObserveDestinationSpec   `json:"spec,omitempty"`
+	Status OpenObserveDestinationStatus `json:"status,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+
+// OpenObserveDestinationList contains a list of OpenObserveDestination
+type OpenObserveDestinationList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []OpenObserveDestination `json:"items"`
+}
+
+// DeepCopy methods
+func (in *OpenObserveDestinationSpec) DeepCopyInto(out *OpenObserveDestinationSpec) {
+	*out = *in
+	in.ConfigRef.DeepCopyInto(&out.ConfigRef)
+
+	if in.Headers != nil {
+		in, out := &in.Headers, &out.Headers
+		*out = make(map[string]string, len(*in))
+		for key, val := range *in {
+			(*out)[key] = val
+		}
+	}
+
+	if in.Metadata != nil {
+		in, out := &in.Metadata, &out.Metadata
+		*out = make(map[string]string, len(*in))
+		for key, val := range *in {
+			(*out)[key] = val
+		}
+	}
+
+	if in.Emails != nil {
+		in, out := &in.Emails, &out.Emails
+		*out = make([]string, len(*in))
+		copy(*out, *in)
+	}
+
+	// Handle OutputFormat deep copy (since it's an interface{})
+	if in.OutputFormat != nil {
+		out.OutputFormat = runtime.DeepCopyJSONValue(in.OutputFormat)
+	}
+}
+
+func (in *OpenObserveDestinationSpec) DeepCopy() *OpenObserveDestinationSpec {
+	if in == nil {
+		return nil
+	}
+	out := new(OpenObserveDestinationSpec)
+	in.DeepCopyInto(out)
+	return out
+}
+
+func (in *OpenObserveDestinationStatus) DeepCopyInto(out *OpenObserveDestinationStatus) {
+	*out = *in
+	if in.Conditions != nil {
+		in, out := &in.Conditions, &out.Conditions
+		*out = make([]metav1.Condition, len(*in))
+		for i := range *in {
+			(*in)[i].DeepCopyInto(&(*out)[i])
+		}
+	}
+	if in.LastSyncTime != nil {
+		in, out := &in.LastSyncTime, &out.LastSyncTime
+		*out = (*in).DeepCopy()
+	}
+}
+
+func (in *OpenObserveDestinationStatus) DeepCopy() *OpenObserveDestinationStatus {
+	if in == nil {
+		return nil
+	}
+	out := new(OpenObserveDestinationStatus)
+	in.DeepCopyInto(out)
+	return out
+}
+
+func (in *OpenObserveDestination) DeepCopyInto(out *OpenObserveDestination) {
+	*out = *in
+	out.TypeMeta = in.TypeMeta
+	in.ObjectMeta.DeepCopyInto(&out.ObjectMeta)
+	in.Spec.DeepCopyInto(&out.Spec)
+	in.Status.DeepCopyInto(&out.Status)
+}
+
+func (in *OpenObserveDestination) DeepCopy() *OpenObserveDestination {
+	if in == nil {
+		return nil
+	}
+	out := new(OpenObserveDestination)
+	in.DeepCopyInto(out)
+	return out
+}
+
+func (in *OpenObserveDestination) DeepCopyObject() runtime.Object {
+	if c := in.DeepCopy(); c != nil {
+		return c
+	}
+	return nil
+}
+
+func (in *OpenObserveDestinationList) DeepCopyInto(out *OpenObserveDestinationList) {
+	*out = *in
+	out.TypeMeta = in.TypeMeta
+	in.ListMeta.DeepCopyInto(&out.ListMeta)
+	if in.Items != nil {
+		in, out := &in.Items, &out.Items
+		*out = make([]OpenObserveDestination, len(*in))
+		for i := range *in {
+			(*in)[i].DeepCopyInto(&(*out)[i])
+		}
+	}
+}
+
+func (in *OpenObserveDestinationList) DeepCopy() *OpenObserveDestinationList {
+	if in == nil {
+		return nil
+	}
+	out := new(OpenObserveDestinationList)
+	in.DeepCopyInto(out)
+	return out
+}
+
+func (in *OpenObserveDestinationList) DeepCopyObject() runtime.Object {
+	if c := in.DeepCopy(); c != nil {
+		return c
+	}
+	return nil
+}
+
+// Helper methods to determine destination category
+func (d *OpenObserveDestination) IsAlertDestination() bool {
+	if d.Spec.Type == "email" || d.Spec.Type == "sns" {
+		return true
+	}
+	// HTTP type with empty destinationTypeName is an alert destination
+	if d.Spec.Type == "http" && d.Spec.DestinationTypeName == "" {
+		return true
+	}
+	return false
+}
+
+func (d *OpenObserveDestination) IsPipelineDestination() bool {
+	// HTTP type with non-empty destinationTypeName is a pipeline destination
+	return d.Spec.Type == "http" && d.Spec.DestinationTypeName != ""
+}
+
+func (d *OpenObserveDestination) GetCategory() string {
+	if d.IsAlertDestination() {
+		return "alert"
+	}
+	if d.IsPipelineDestination() {
+		return "pipeline"
+	}
+	return ""
+}

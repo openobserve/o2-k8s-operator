@@ -1,0 +1,33 @@
+package v1
+
+import (
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+)
+
+var (
+	GroupVersion = schema.GroupVersion{Group: "openobserve.ai", Version: "v1alpha1"}
+	AddToScheme  = addToScheme
+)
+
+func addToScheme(s *runtime.Scheme) error {
+	s.AddKnownTypeWithName(GroupVersion.WithKind("Config"), &OpenObserveConfig{})
+	s.AddKnownTypeWithName(GroupVersion.WithKind("ConfigList"), &OpenObserveConfigList{})
+	s.AddKnownTypeWithName(GroupVersion.WithKind("Alert"), &OpenObserveAlert{})
+	s.AddKnownTypeWithName(GroupVersion.WithKind("AlertList"), &OpenObserveAlertList{})
+	s.AddKnownTypeWithName(GroupVersion.WithKind("AlertTemplate"), &OpenObserveAlertTemplate{})
+	s.AddKnownTypeWithName(GroupVersion.WithKind("AlertTemplateList"), &OpenObserveAlertTemplateList{})
+	s.AddKnownTypeWithName(GroupVersion.WithKind("Dashboard"), &OpenObserveDashboard{})
+	s.AddKnownTypeWithName(GroupVersion.WithKind("DashboardList"), &OpenObserveDashboardList{})
+	s.AddKnownTypeWithName(GroupVersion.WithKind("Destination"), &OpenObserveDestination{})
+	s.AddKnownTypeWithName(GroupVersion.WithKind("DestinationList"), &OpenObserveDestinationList{})
+	s.AddKnownTypeWithName(GroupVersion.WithKind("Function"), &OpenObserveFunction{})
+	s.AddKnownTypeWithName(GroupVersion.WithKind("FunctionList"), &OpenObserveFunctionList{})
+	s.AddKnownTypeWithName(GroupVersion.WithKind("Pipeline"), &OpenObservePipeline{})
+	s.AddKnownTypeWithName(GroupVersion.WithKind("PipelineList"), &OpenObservePipelineList{})
+	s.AddKnownTypeWithName(GroupVersion.WithKind("PrometheusRuleBinding"), &PrometheusRuleBinding{})
+	s.AddKnownTypeWithName(GroupVersion.WithKind("PrometheusRuleBindingList"), &PrometheusRuleBindingList{})
+	metav1.AddToGroupVersion(s, GroupVersion)
+	return nil
+}

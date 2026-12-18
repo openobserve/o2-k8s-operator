@@ -1,0 +1,58 @@
+# Binaries for programs and plugins
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+bin/
+
+# Test binary, built with `go test -c`
+*.test
+
+# Output of the go coverage tool
+*.out
+coverage.html
+coverage.out
+*.coverprofile
+
+# Dependency directories
+vendor/
+
+# IDE files
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Kubernetes
+*.kubeconfig
+
+# Temporary files
+*.tmp
+*.log
+
+# Build artifacts
+dist/
+build/*
+!build/*.sh
+!build/*.md
+
+# Local environment files
+.env
+.env.local
+
+#claude
+.claude/
+# Release bundles written by the release workflow
+release-assets/
+
+# go build output at the repo root
+/operator
+/cli
+/manager
+/o2

@@ -1,0 +1,38 @@
+name: Feature request
+description: A resource, field, or command the operator or CLI does not cover yet.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Before filing
+      options:
+        - label: I searched existing issues and this is not a duplicate.
+          required: true
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - Operator
+        - o2 CLI
+        - Both
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to accomplish
+      description: Describe the workflow, not only the field you expect to exist.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like to write
+      description: An example manifest or command, if you have one in mind.
+      render: yaml
