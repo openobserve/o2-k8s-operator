@@ -57,3 +57,48 @@ kind delete cluster --name o2-operator-e2e
 The test server runs with `ZO_SKIP_SSRF_CHECKS=true`, because the examples
 point at `example.com` hosts, and with SMTP enabled so email destinations can
 be created. Nothing is sent.
+
+## Remote mode: a real Enterprise or Cloud server
+
+`make e2e-remote` (`test/e2e/remote.sh`) runs the operator in the kind cluster
+`o2-operator-e2e`, installed with the Helm chart as above (this checkout's CRDs,
+`config.allowedEndpoints` set to the target, insecure endpoints off), against a
+real OpenObserve:
+
+| Variable | Meaning |
+|----------|---------|
+| `O2_E2E_ENDPOINT` | `https://` URL of the server |
+| `O2_E2E_ORG` | Organization identifier |
+| `O2_E2E_USERNAME`, `O2_E2E_PASSWORD` | User or service account; the password may be a token |
+| `CHART_DIR`, `KIND_CLUSTER` | As above |
+| `KEEP_CLUSTER=1` | Keep the kind cluster (server objects are always removed) |
+
+The target is usually shared, so the script enforces its own safety rules:
+
+- Every object it creates (alerts, folders, dashboards, functions, templates,
+  destinations, pipelines, streams) is named with a fresh prefix
+  `o2e2e_<UTC yyyymmddHHMMSS>_<4 hex>`. Preflight snapshots every object type
+  and aborts if anything with that prefix already exists.
+- Alerts and pipelines are created disabled, destinations point at
+  `https://example.com/`, and data is ingested only into the run's own streams.
+  No users, roles, email destinations or organization settings are touched.
+- Teardown always runs: it deletes the custom resources through the operator,
+  then sweeps the server for objects whose name starts with the prefix (every
+  delete is guarded by that check), takes a second snapshot and fails unless
+  every other object, names and counts per type, is exactly as before. Objects
+  that appeared or disappeared meanwhile are listed as `NEW` or `GONE`.
+- Credentials reach curl only on its standard input and the cluster only as a
+  Secret; everything the script prints is scrubbed of the endpoint, host,
+  organization, username and password. Requests are spaced and HTTP 429
+  responses are retried with backoff and counted.
+
+It checks, per run: the server's `build_type` is accepted and the `Config` is
+Ready; every kind (`remote/*.yaml`: template, alert and pipeline destinations, a
+function with test events, five alerts, two pipelines, two dashboards, a
+`PrometheusRule` with its binding) becomes Ready; the server shows each object,
+alerts disabled in their folder; a dashboard edit and folder move, an alert
+folder move and an alert field update keep the OpenObserve ID; `spec.name` is
+immutable; deleting the resources removes them from the server.
+
+The `PrometheusRule` CRD (prometheus-operator v0.81.0) is installed into kind
+for the binding, which creates its alert disabled (`defaults.enabled: false`).

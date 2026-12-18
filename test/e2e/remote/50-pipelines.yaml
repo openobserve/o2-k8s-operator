@@ -1,0 +1,68 @@
+# Both pipelines are created disabled and read and write only the run's own streams.
+apiVersion: openobserve.ai/v1alpha1
+kind: Pipeline
+metadata:
+  name: __K__-pipe-rt
+spec:
+  configRef:
+    name: __K__-config
+  name: __P___pipe_rt
+  description: o2e2e realtime
+  enabled: false
+  source:
+    sourceType: realtime
+    streamName: __P___pipein
+    streamType: logs
+  nodes:
+    - id: fn
+      type: function
+      name: o2e2e function
+      config:
+        function: __P___fn
+        after_flatten: false
+        num_args: 0
+    - id: out
+      type: stream
+      name: o2e2e output
+      config:
+        org_id: __ORG__
+        stream_name: __P___pipeout
+        stream_type: logs
+  edges:
+    - source: fn
+      target: out
+---
+apiVersion: openobserve.ai/v1alpha1
+kind: Pipeline
+metadata:
+  name: __K__-pipe-sql
+spec:
+  configRef:
+    name: __K__-config
+  name: __P___pipe_sql
+  description: o2e2e scheduled SQL
+  enabled: false
+  source:
+    sourceType: scheduled
+    streamType: logs
+    queryCondition:
+      type: sql
+      sql: SELECT * FROM "__P___logs"
+      searchEventType: derivedstream
+    triggerCondition:
+      period: 60
+      frequency: 60
+      frequencyType: minutes
+      operator: "="
+      threshold: 0
+      silence: 0
+      timezone: UTC
+  nodes:
+    - id: out
+      type: stream
+      name: o2e2e output
+      config:
+        org_id: __ORG__
+        stream_name: __P___pipeout2
+        stream_type: logs
+  edges: []

@@ -130,6 +130,11 @@ installed with a Helm chart, and lives in its own repository.
 
 ### Fixed
 
+- **A `Dashboard` without `spec.org` now goes to its `Config`'s organization.**
+  The CRD defaulted `spec.org` to `default`, so the Config fallback never
+  applied: on OpenObserve Cloud, or any server whose organization is not
+  `default`, dashboards failed with `401 Unauthorized Access`. Dashboards
+  created earlier keep the `org: default` the API server stored for them.
 - **Editing a `Dashboard` no longer deletes it and creates a new one.** The
   dashboard keeps its ID, links and history; a `folderName` change moves it.
 - **Changing an `Alert`'s folder moves it** instead of deleting and

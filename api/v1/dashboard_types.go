@@ -16,9 +16,8 @@ type OpenObserveDashboardSpec struct {
 	Title string `json:"title"`
 
 	// Org is the organization name to create the dashboard in
-	// If not specified, defaults to "default"
+	// If not specified, uses the organization from ConfigRef
 	// +kubebuilder:validation:Optional
-	// +kubebuilder:default="default"
 	Org string `json:"org,omitempty"`
 
 	// FolderName is the folder name for organizing dashboards

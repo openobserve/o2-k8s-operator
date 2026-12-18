@@ -1,0 +1,552 @@
+#!/usr/bin/env bash
+# Remote end-to-end suite: the operator in kind, installed with the Helm chart, against a real OpenObserve
+# (Enterprise or Cloud) given by O2_E2E_ENDPOINT, O2_E2E_ORG, O2_E2E_USERNAME and O2_E2E_PASSWORD.
+#
+# The target is a shared server, so the safety rules are enforced here, not left to the caller:
+#   - every object the run creates is named with a fresh prefix P (o2e2e_<UTC time>_<random>);
+#   - preflight aborts if anything named P already exists, and snapshots every object type;
+#   - alerts and pipelines are created disabled, destinations point at example.com, data goes only into P streams;
+#   - teardown always runs, deletes only names starting with P, and fails unless every non-P object
+#     (names and counts per type) is exactly as it was before the run;
+#   - credentials go only to curl's stdin and a Kubernetes Secret, and all output is scrubbed of them.
+# Environment (besides the four above):
+#   KIND_CLUSTER  kind cluster to create and delete (default o2-operator-e2e)
+#   CHART_DIR     the chart (default ../openobserve-helm-chart/charts/o2-k8s-operator)
+#   KEEP_CLUSTER  1 keeps the kind cluster (server objects are always removed)
+set -euo pipefail
+set +x
+
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+die() { echo "remote-e2e: $*" >&2; exit 2; }
+
+for v in O2_E2E_ENDPOINT O2_E2E_ORG O2_E2E_USERNAME O2_E2E_PASSWORD; do
+  [[ -n "${!v:-}" ]] || die "$v is not set"
+done
+endpoint="${O2_E2E_ENDPOINT%/}"
+[[ "$endpoint" == https://* ]] || die "O2_E2E_ENDPOINT must be an https:// URL"
+org="$O2_E2E_ORG"
+export O2_E2E_HOST="${endpoint#https://}"
+O2_E2E_HOST="${O2_E2E_HOST%%/*}"
+
+# Everything printed from here on passes through this filter, which reads the secrets from the environment.
+exec > >(perl -pe 'BEGIN { $| = 1; @v = sort { length $b <=> length $a } grep { length > 2 } map { $ENV{$_} // "" } qw(O2_E2E_PASSWORD O2_E2E_USERNAME O2_E2E_ENDPOINT O2_E2E_HOST O2_E2E_ORG) } for my $v (@v) { s/\Q$v\E/<redacted>/g }') 2>&1
+
+rand="$(od -An -N2 -tx1 /dev/urandom | tr -d ' \n')"
+P="o2e2e_$(date -u +%Y%m%d%H%M%S)_${rand}"
+K="${P//_/-}"
+[[ "$P" =~ ^o2e2e_[0-9]{14}_[0-9a-f]{4}$ ]] || die "bad run prefix ${P}"
+
+cluster="${KIND_CLUSTER:-o2-operator-e2e}"
+chart_src="${CHART_DIR:-${root}/../openobserve-helm-chart/charts/o2-k8s-operator}"
+operator_image="o2operator:e2e"
+ns=o2operator
+release=o2-k8s-operator
+promrule_crd="https://raw.githubusercontent.com/prometheus-operator/prometheus-operator/v0.81.0/example/prometheus-operator-crd/monitoring.coreos.com_prometheusrules.yaml"
+work="$(mktemp -d)"
+export KUBECONFIG="${work}/kubeconfig"
+
+results=()
+failures=0
+throttled=0
+cluster_up=0
+pass() { results+=("PASS  $*"); echo "ok    $*"; }
+# diff records a behaviour of this server that differs from open source, without failing the run.
+diffc() { results+=("DIFF  $*"); echo "DIFF  $*"; }
+failc() { results+=("FAIL  $*"); echo "FAIL  $*" >&2; failures=$((failures + 1)); }
+log() { printf '\n==> %s\n' "$*"; }
+# kget ARGS: kubectl get in the test namespace that never aborts the run; a missing object reads as empty.
+kget() { kubectl -n "$ns" get "$@" 2>/dev/null || true; }
+
+# call METHOD PATH [curl args...] sets CODE and BODY; credentials reach curl only through its stdin.
+CODE=""
+BODY=""
+call() {
+  local method="$1" path="$2" user pass attempt
+  shift 2
+  user="${O2_E2E_USERNAME//\\/\\\\}"; user="${user//\"/\\\"}"
+  pass="${O2_E2E_PASSWORD//\\/\\\\}"; pass="${pass//\"/\\\"}"
+  for attempt in 1 2 3 4; do
+    sleep 0.3
+    CODE="$(printf 'user = "%s:%s"\n' "$user" "$pass" |
+      curl -sS -K - -X "$method" -o "${work}/body" -w '%{http_code}' --max-time 60 "$@" "${endpoint}${path}" || echo 000)"
+    BODY="$(cat "${work}/body" 2>/dev/null || true)"
+    [[ "$CODE" == 429 ]] || break
+    throttled=$((throttled + 1))
+    echo "HTTP 429 on ${method} ${path} (attempt ${attempt}): ${BODY:0:200}"
+    sleep $((attempt * 5))
+  done
+  rm -f "${work}/body"
+}
+
+# get PATH: GET that must succeed.
+get() {
+  call GET "$1"
+  [[ "$CODE" == 2* ]] || { echo "GET $1 answered ${CODE}: ${BODY:0:300}" >&2; return 1; }
+}
+
+is_ours() { [[ -n "$1" && "$1" == "${P}"* ]]; }
+
+# guarded_delete NAME PATH: deletes only objects whose name starts with the run prefix.
+guarded_delete() {
+  local name="$1" path="$2"
+  if ! is_ours "$name"; then
+    echo "REFUSED to delete '${name}': it does not start with ${P}" >&2
+    failures=$((failures + 1))
+    return 0
+  fi
+  call DELETE "$path"
+  if [[ "$CODE" == 2* || "$CODE" == 404 ]]; then
+    echo "deleted ${name} (${CODE})"
+  else
+    echo "delete ${name} answered ${CODE}: ${BODY:0:300}" >&2
+  fi
+}
+
+# snapshot FILE: every object name per type, as "type<TAB>name" lines, sorted; fails if any listing failed.
+snapshot() {
+  local out="$1" t fid fname err=0
+  : > "$out"
+  sget() { get "$1" || { err=1; return 1; }; }
+  sget "/api/v2/${org}/alerts" && jq -r '.list[]? | "alerts\t\(.name)"' <<<"$BODY" >> "$out"
+  sget "/api/v2/${org}/folders/alerts" && jq -r '.list[]? | "folders_alerts\t\(.name)"' <<<"$BODY" >> "$out"
+  sget "/api/v2/${org}/folders/dashboards" && jq -r '.list[]? | "folders_dashboards\t\(.name)"' <<<"$BODY" >> "$out"
+  jq -r '.list[]? | "\(.folderId)\t\(.name)"' <<<"$BODY" > "${work}/dash-folders"
+  while IFS=$'\t' read -r fid fname; do
+    sget "/api/${org}/dashboards?folder=${fid}" && jq -r --arg f "$fname" '.dashboards[]? | "dashboards\t\(.title // .v8.title // .v7.title)\t\($f)"' <<<"$BODY" >> "$out"
+  done < "${work}/dash-folders"
+  sget "/api/${org}/functions" && jq -r '.list[]? | "functions\t\(.name)"' <<<"$BODY" >> "$out"
+  sget "/api/${org}/alerts/templates" && jq -r '.[]? | "templates\t\(.name)"' <<<"$BODY" >> "$out"
+  sget "/api/${org}/alerts/destinations" && jq -r '.[]? | "destinations_alert\t\(.name)"' <<<"$BODY" >> "$out"
+  sget "/api/${org}/alerts/destinations?module=pipeline" && jq -r '.[]? | "destinations_pipeline\t\(.name)"' <<<"$BODY" >> "$out"
+  sget "/api/${org}/pipelines" && jq -r '.list[]? | "pipelines\t\(.name)"' <<<"$BODY" >> "$out"
+  for t in logs metrics traces; do
+    sget "/api/${org}/streams?type=${t}" && jq -r --arg t "$t" '.list[]? | "streams_\($t)\t\(.name)"' <<<"$BODY" >> "$out"
+  done
+  LC_ALL=C sort -o "$out" "$out"
+  return "$err"
+}
+
+# not_ours FILE: the snapshot lines of objects this run did not create.
+not_ours() { awk -F'\t' -v p="$P" 'index($2, p) != 1' "$1"; }
+ours() { awk -F'\t' -v p="$P" 'index($2, p) == 1' "$1"; }
+counts() { cut -f1 "$1" | sort | uniq -c | awk '{printf "%s=%s ", $2, $1}'; }
+
+# ingest_logs STREAM: one record into a stream of this run.
+ingest() {
+  local kind="$1" stream="$2" now
+  is_ours "$stream" || die "refusing to ingest into ${stream}"
+  now=$(($(date +%s) * 1000000))
+  case "$kind" in
+    logs)
+      call POST "/api/${org}/${stream}/_json" -H 'Content-Type: application/json' \
+        --data-binary "[{\"_timestamp\":${now},\"level\":\"info\",\"message\":\"o2e2e\"}]" ;;
+    metrics)
+      call POST "/api/${org}/ingest/metrics/_json" -H 'Content-Type: application/json' \
+        --data-binary "[{\"__name__\":\"${stream}\",\"__type__\":\"gauge\",\"_timestamp\":${now},\"value\":1,\"o2e2e\":\"1\"}]" ;;
+    traces)
+      call POST "/api/${org}/v1/traces" -H 'Content-Type: application/json' -H "stream-name: ${stream}" \
+        --data-binary "{\"resourceSpans\":[{\"resource\":{\"attributes\":[{\"key\":\"service.name\",\"value\":{\"stringValue\":\"o2e2e\"}}]},\"scopeSpans\":[{\"spans\":[{\"traceId\":\"5b8efff798038103d269b633813fc60c\",\"spanId\":\"eee19b7ec3c1b174\",\"name\":\"o2e2e\",\"kind\":1,\"startTimeUnixNano\":\"$((now * 1000))\",\"endTimeUnixNano\":\"$((now * 1000 + 1000000))\"}]}]}]}" ;;
+  esac
+  [[ "$CODE" == 2* ]] && echo "ingested into ${kind}/${stream}" || echo "ingest ${kind}/${stream} answered ${CODE}: ${BODY:0:300}" >&2
+}
+
+# render FILE: a fixture with the run prefix, its kebab form and the organization filled in, to stdout.
+render() {
+  local s
+  s="$(<"$1")"
+  s="${s//__P__/$P}"; s="${s//__K__/$K}"; s="${s//__ORG__/$org}"
+  printf '%s\n' "$s"
+}
+
+# wait_synced RESOURCE: generation observed and Ready, polling every 2s.
+wait_synced() {
+  local res="$1" gen obs
+  for _ in $(seq 1 60); do
+    gen=$(kget "$res" -o jsonpath='{.metadata.generation}')
+    obs=$(kget "$res" -o jsonpath='{.status.observedGeneration}')
+    if [[ "$gen" == "$obs" ]] && kubectl -n "$ns" wait --for=condition=Ready "$res" --timeout=1s >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 2
+  done
+  echo "${res} did not sync generation ${gen} (observed ${obs}): $(kget "$res" -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}')" >&2
+  return 1
+}
+
+# server_alert NAME: the alert's list entry as JSON, or empty.
+server_alert() {
+  get "/api/v2/${org}/alerts" >/dev/null && jq -c --arg n "$1" '[.list[]? | select(.name == $n)] | first // empty' <<<"$BODY"
+}
+
+# dashboard_folder TITLE: the folder name a dashboard titled TITLE is in now, from a fresh listing.
+dashboard_folder() {
+  local fid fname
+  get "/api/v2/${org}/folders/dashboards" >/dev/null || return 0
+  jq -r --arg p "$P" '.list[]? | select(.name | startswith($p)) | "\(.folderId)\t\(.name)"' <<<"$BODY" > "${work}/our-dash-folders"
+  while IFS=$'\t' read -r fid fname; do
+    get "/api/${org}/dashboards?folder=${fid}" >/dev/null || continue
+    if jq -e --arg t "$1" '[.dashboards[]? | select((.title // .v8.title) == $t)] | length > 0' <<<"$BODY" >/dev/null; then
+      echo "$fname"
+    fi
+  done < "${work}/our-dash-folders"
+}
+
+# sweep: deletes every object of this run still on the server, children before their folders.
+sweep() {
+  local name id fid t
+  get "/api/v2/${org}/alerts" && jq -r '.list[]? | "\(.name)\t\(.alert_id)\t\(.folder_id)"' <<<"$BODY" > "${work}/l"
+  while IFS=$'\t' read -r name id fid; do
+    is_ours "$name" && guarded_delete "$name" "/api/v2/${org}/alerts/${id}?folder=${fid}"
+  done < "${work}/l"
+  get "/api/${org}/pipelines" && jq -r '.list[]? | "\(.name)\t\(.pipeline_id)"' <<<"$BODY" > "${work}/l"
+  while IFS=$'\t' read -r name id; do
+    is_ours "$name" && guarded_delete "$name" "/api/${org}/pipelines/${id}"
+  done < "${work}/l"
+  get "/api/v2/${org}/folders/dashboards" && jq -r '.list[]? | "\(.folderId)"' <<<"$BODY" > "${work}/f"
+  while read -r fid; do
+    get "/api/${org}/dashboards?folder=${fid}" || continue
+    jq -r '.dashboards[]? | "\(.title // .v8.title)\t\(.dashboard_id // .v8.dashboardId)"' <<<"$BODY" > "${work}/l"
+    while IFS=$'\t' read -r name id; do
+      is_ours "$name" && guarded_delete "$name" "/api/${org}/dashboards/${id}?folder=${fid}"
+    done < "${work}/l"
+  done < "${work}/f"
+  for t in "" "?module=pipeline"; do
+    get "/api/${org}/alerts/destinations${t}" && jq -r '.[]?.name' <<<"$BODY" > "${work}/l"
+    while read -r name; do
+      is_ours "$name" && guarded_delete "$name" "/api/${org}/alerts/destinations/${name}"
+    done < "${work}/l"
+  done
+  get "/api/${org}/alerts/templates" && jq -r '.[]?.name' <<<"$BODY" > "${work}/l"
+  while read -r name; do
+    is_ours "$name" && guarded_delete "$name" "/api/${org}/alerts/templates/${name}"
+  done < "${work}/l"
+  get "/api/${org}/functions" && jq -r '.list[]?.name' <<<"$BODY" > "${work}/l"
+  while read -r name; do
+    is_ours "$name" && guarded_delete "$name" "/api/${org}/functions/${name}"
+  done < "${work}/l"
+  for t in alerts dashboards; do
+    get "/api/v2/${org}/folders/${t}" && jq -r '.list[]? | "\(.name)\t\(.folderId)"' <<<"$BODY" > "${work}/l"
+    while IFS=$'\t' read -r name id; do
+      is_ours "$name" && guarded_delete "$name" "/api/v2/${org}/folders/${t}/${id}"
+    done < "${work}/l"
+  done
+  for t in logs metrics traces; do
+    get "/api/${org}/streams?type=${t}" && jq -r '.list[]?.name' <<<"$BODY" > "${work}/l"
+    while read -r name; do
+      is_ours "$name" && guarded_delete "$name" "/api/${org}/streams/${name}?type=${t}"
+    done < "${work}/l"
+  done
+  return 0
+}
+
+teardown() {
+  local rc=$?
+  set +e
+  trap - EXIT
+  if ((cluster_up)); then
+    log "teardown: delete the custom resources through the operator"
+    for kind in prometheusrulebindings dashboards pipelines alerts functions destinations alerttemplates; do
+      kubectl -n "$ns" delete "$kind" --all --wait=true --timeout=180s >/dev/null 2>&1 || echo "delete ${kind} did not finish"
+    done
+  fi
+  if [[ -s "${work}/pre.snap" ]]; then
+    log "teardown: server-side sweep of ${P}* objects"
+    sweep
+    log "teardown: compare the server with the preflight snapshot"
+    if snapshot "${work}/post.snap"; then
+      not_ours "${work}/pre.snap" > "${work}/pre.other"
+      not_ours "${work}/post.snap" > "${work}/post.other"
+      echo "before: $(counts "${work}/pre.other")"
+      echo "after:  $(counts "${work}/post.other")"
+      comm -23 "${work}/pre.other" "${work}/post.other" > "${work}/gone"
+      comm -13 "${work}/pre.other" "${work}/post.other" > "${work}/new"
+      # Another o2e2e run against the same server creates and deletes its own prefixed objects meanwhile.
+      other_runs=$(cat "${work}/gone" "${work}/new" | awk -F'\t' 'index($2, "o2e2e_") == 1' | wc -l | tr -d ' ')
+      awk -F'\t' 'index($2, "o2e2e_") != 1' "${work}/gone" > "${work}/gone.real"
+      awk -F'\t' 'index($2, "o2e2e_") != 1' "${work}/new" > "${work}/new.real"
+      if [[ ! -s "${work}/gone.real" && ! -s "${work}/new.real" ]]; then
+        pass "snapshot: every non-${P} object is exactly as before (names and counts per type)"
+      else
+        sed 's/^/  GONE (was there before the run): /' "${work}/gone.real"
+        sed 's/^/  NEW (appeared during the run, not created by it): /' "${work}/new.real"
+        failc "snapshot: non-${P} objects differ from the preflight snapshot (see GONE/NEW above)"
+      fi
+      if ((other_runs > 0)); then
+        sed 's/^/  other o2e2e run: gone /' "${work}/gone" | awk -F'\t' 'index($2, "o2e2e_") == 1'
+        sed 's/^/  other o2e2e run: new /' "${work}/new" | awk -F'\t' 'index($2, "o2e2e_") == 1'
+        echo "note: ${other_runs} change(s) belong to another o2e2e run's own prefix, not to ${P}; reported, not counted"
+      fi
+      if ours "${work}/post.snap" | grep -q .; then
+        ours "${work}/post.snap" | sed 's/^/  left: /'
+        if ours "${work}/post.snap" | cut -f1 | grep -qv '^streams_'; then
+          failc "teardown: objects of this run are still on the server"
+        else
+          echo "only stream deletions of this run are still pending on the server (OpenObserve deletes streams asynchronously)"
+        fi
+      else
+        pass "teardown: no ${P}* object left on the server"
+      fi
+    else
+      failc "teardown: could not take the closing snapshot"
+    fi
+  fi
+  if ((cluster_up)) && [[ "${KEEP_CLUSTER:-0}" != 1 ]]; then
+    kind delete cluster --name "$cluster" >/dev/null 2>&1 && echo "deleted kind cluster ${cluster}"
+  fi
+  rm -rf "$work"
+  log "summary (prefix ${P}, HTTP 429 retries: ${throttled})"
+  printf '%s\n' "${results[@]}"
+  if ((failures)) || ((rc)); then
+    echo "FAILED (${failures} check(s), exit ${rc})"
+    exit 1
+  fi
+  echo "PASSED"
+}
+trap teardown EXIT
+
+log "run prefix ${P}"
+
+log "preflight: snapshot and collision check"
+snapshot "${work}/pre.snap" || die "could not snapshot the server"
+echo "objects: $(counts "${work}/pre.snap")"
+if ours "${work}/pre.snap" | grep -q .; then
+  ours "${work}/pre.snap" | sed 's/^/  collision: /'
+  rm -f "${work}/pre.snap"
+  die "objects named ${P}* already exist; nothing was created"
+fi
+if old=$(grep -c $'\to2e2e_' "${work}/pre.snap") && ((old > 0)); then
+  echo "note: ${old} object(s) from earlier o2e2e runs exist; they are not this run's and are left alone"
+fi
+
+log "edition"
+call GET /config
+[[ "$CODE" == 2* ]] || call GET "/api/${org}/config"
+edition="$(jq -r '.build_type // "unknown"' <<<"$BODY" 2>/dev/null || echo unknown)"
+echo "build_type: ${edition}"
+
+log "streams ${P}_*"
+ingest logs "${P}_logs"
+ingest logs "${P}_pipein"
+ingest metrics "${P}_metric"
+ingest traces "${P}_traces"
+want="streams_logs	${P}_logs
+streams_logs	${P}_pipein
+streams_metrics	${P}_metric
+streams_traces	${P}_traces"
+for i in $(seq 1 40); do
+  : > "${work}/s"
+  for t in logs metrics traces; do
+    get "/api/${org}/streams?type=${t}" && jq -r --arg t "$t" --arg p "$P" '.list[]? | select(.name | startswith($p)) | "streams_\($t)\t\(.name)"' <<<"$BODY" >> "${work}/s"
+  done
+  if [[ "$(LC_ALL=C sort "${work}/s")" == "$(LC_ALL=C sort <<<"$want")" ]]; then
+    pass "streams: logs, metrics and traces streams of this run exist (after ${i} check(s))"
+    break
+  fi
+  ((i == 40)) && { failc "streams: not all streams appeared: $(tr '\n' ' ' < "${work}/s")"; exit 1; }
+  sleep 3
+done
+
+log "kind cluster ${cluster} and the operator"
+[[ -x "${chart_src}/scripts/sync-crds.sh" ]] || die "no chart at ${chart_src}; clone github.com/openobserve/openobserve-helm-chart next to this repository or set CHART_DIR"
+chart="${work}/o2-k8s-operator"
+cp -R "$chart_src" "$chart"
+OUT="${chart}/templates/crds" "${chart}/scripts/sync-crds.sh" "$root"
+"${root}/scripts/chart-parity.sh" "$chart"
+if ! kind get clusters | grep -qx "$cluster"; then
+  kind create cluster --name "$cluster" --wait 120s >/dev/null
+fi
+cluster_up=1
+kind get kubeconfig --name "$cluster" > "$KUBECONFIG"
+docker build -q -t "$operator_image" "$root" >/dev/null
+kind load docker-image "$operator_image" --name "$cluster" >/dev/null
+kubectl apply --server-side -f "$promrule_crd" >/dev/null
+kubectl wait --for condition=established --timeout=60s crd/prometheusrules.monitoring.coreos.com >/dev/null
+helm upgrade --install "$release" "$chart" --namespace "$ns" --create-namespace \
+  --set image.repository=o2operator --set image.tag=e2e --set image.pullPolicy=IfNotPresent \
+  --set "config.allowedEndpoints={${endpoint}}" --set config.allowInsecureEndpoints=false \
+  --wait --timeout 5m >/dev/null
+kubectl -n "$ns" rollout status "deploy/${release}" --timeout=120s
+
+log "Config ${K}-config"
+kubectl -n "$ns" create secret generic "${K}-creds" \
+  --from-env-file=<(printf 'username=%s\npassword=%s\n' "$O2_E2E_USERNAME" "$O2_E2E_PASSWORD") >/dev/null
+for i in $(seq 1 30); do
+  if kubectl -n "$ns" apply -f - >/dev/null 2>"${work}/err" <<YAML
+apiVersion: openobserve.ai/v1alpha1
+kind: Config
+metadata:
+  name: ${K}-config
+spec:
+  endpoint: ${endpoint}
+  organization: ${org}
+  credentialsSecretRef:
+    name: ${K}-creds
+    key: password
+YAML
+  then break; fi
+  grep -q 'failed calling webhook' "${work}/err" || { cat "${work}/err"; exit 1; }
+  sleep 2
+done
+if kubectl -n "$ns" wait --for=condition=Ready "config/${K}-config" --timeout=180s >/dev/null; then
+  pass "edition: build_type ${edition} accepted; Config Ready ($(kget "config/${K}-config" -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}'))"
+else
+  failc "edition: Config not Ready: $(kget "config/${K}-config" -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}')"
+  exit 1
+fi
+
+log "create every kind"
+# apply_doc YAML: one object, retried while the server rate-limits the webhook's lookups or the webhook is starting.
+apply_doc() {
+  local doc="$1" out attempt
+  for attempt in 1 2 3 4 5 6; do
+    if out=$(printf '%s\n' "$doc" | kubectl -n "$ns" apply -f - 2>&1); then
+      echo "$out"
+      return 0
+    fi
+    if grep -q -e 'rate_limit_exceeded' -e '(status 429)' <<<"$out"; then
+      throttled=$((throttled + 1))
+      echo "rate limited (attempt ${attempt}), retrying in $((attempt * 15))s: $(grep -o '"message":"[^"]*"' <<<"$out" | head -1)"
+      sleep $((attempt * 15))
+    elif grep -q 'failed calling webhook' <<<"$out"; then
+      sleep 3
+    else
+      echo "$out" >&2
+      return 1
+    fi
+  done
+  echo "$out" >&2
+  return 1
+}
+for f in "${root}"/test/e2e/remote/[0-9]*.yaml; do
+  render "$f" | awk -v dir="${work}/docs" -v base="$(basename "$f" .yaml)" 'BEGIN { n = 0; system("mkdir -p " dir) } /^---$/ { n++; next } { print > (dir "/" base "-" n ".yaml") }'
+done
+for d in "${work}"/docs/*.yaml; do
+  grep -q '^kind:' "$d" || continue
+  what="$(awk '/^kind:/ { k = $2 } /^  name:/ && !n { n = $2 } END { print k "/" n }' "$d")"
+  if apply_doc "$(<"$d")" 2>"${work}/err"; then
+    :
+  elif [[ "$what" == Function/* ]] && grep -q 'Access to this endpoint is blocked' "${work}/err"; then
+    diffc "function test: the server blocks the function test API (HTTP 403 'Access to this endpoint is blocked'), so the webhook rejects ${what} with spec.test.enabled; retried without the test"
+    if apply_doc "$(sed 's/^    enabled: true$/    enabled: false/' "$d")"; then
+      pass "apply ${what} without the function test"
+    else
+      failc "apply ${what} without the function test: $(cat "${work}/err")"
+    fi
+  else
+    failc "apply ${what}: $(cat "${work}/err")"
+  fi
+  sleep 3
+done
+for kind in alerttemplates destinations functions alerts pipelines dashboards prometheusrulebindings; do
+  for res in $(kget "$kind" -o name); do
+    if kubectl -n "$ns" wait --for=condition=Ready "$res" --timeout=180s >/dev/null 2>&1; then
+      pass "ready: ${res}"
+    else
+      failc "ready: ${res}: $(kget "$res" -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}')"
+    fi
+  done
+done
+
+log "server state"
+check_named() {
+  local label="$1" path="$2" filter="$3" name="$4"
+  get "$path" >/dev/null || { failc "server: ${label} ${name}: list failed"; return; }
+  if jq -e --arg n "$name" "$filter" <<<"$BODY" >/dev/null; then
+    pass "server: ${label} ${name} exists"
+  else
+    failc "server: ${label} ${name} not found"
+  fi
+}
+check_named template "/api/${org}/alerts/templates" '[.[]? | select(.name == $n)] | length == 1' "${P}_tpl"
+check_named "alert destination" "/api/${org}/alerts/destinations" '[.[]? | select(.name == $n and (.url | startswith("https://example.com/")))] | length == 1' "${P}_dest"
+check_named "pipeline destination" "/api/${org}/alerts/destinations?module=pipeline" '[.[]? | select(.name == $n and (.url | startswith("https://example.com/")))] | length == 1' "${P}_pdest"
+check_named function "/api/${org}/functions" '[.list[]? | select(.name == $n)] | length == 1' "${P}_fn"
+for p in pipe_rt pipe_sql; do
+  check_named "disabled pipeline" "/api/${org}/pipelines" '[.list[]? | select(.name == $n and .enabled == false)] | length == 1' "${P}_${p}"
+done
+for a in alert_sql alert_promql alert_custom alert_rt alert_traces prom; do
+  folder="${P}_alerts"
+  [[ "$a" == prom ]] && folder="${P}_prom"
+  s="$(server_alert "${P}_${a}")"
+  if [[ -z "$s" ]]; then
+    failc "server: alert ${P}_${a} not found"
+  elif jq -e --arg f "$folder" '.enabled == false and .folder_name == $f' <<<"$s" >/dev/null; then
+    pass "server: alert ${P}_${a} exists, disabled, in folder ${folder}"
+  else
+    failc "server: alert ${P}_${a} is $(jq -c '{enabled, folder_name}' <<<"$s"), want disabled in ${folder}"
+  fi
+done
+for d in dash1:dash_a dash2:dash_b; do
+  f="$(dashboard_folder "${P}_${d%%:*}")"
+  if [[ "$f" == "${P}_${d##*:}" ]]; then
+    pass "server: dashboard ${P}_${d%%:*} exists in folder ${f}"
+  else
+    failc "server: dashboard ${P}_${d%%:*} found in folder '${f}', want ${P}_${d##*:}"
+  fi
+done
+
+log "updates keep identity"
+dash="dashboard/${K}-dash1"
+before=$(kget "$dash" -o jsonpath='{.status.dashboardId}')
+kubectl -n "$ns" patch "$dash" --type=merge -p '{"spec":{"description":"o2e2e edited"}}' >/dev/null 2>&1 || true
+if wait_synced "$dash" && [[ "$(kget "$dash" -o jsonpath='{.status.dashboardId}')" == "$before" && -n "$before" ]]; then
+  pass "update: dashboard edit kept id ${before}"
+else
+  failc "update: dashboard edit changed id ${before} -> $(kget "$dash" -o jsonpath='{.status.dashboardId}')"
+fi
+kubectl -n "$ns" patch "$dash" --type=merge -p "{\"spec\":{\"folderName\":\"${P}_dash_b\"}}" >/dev/null 2>&1 || true
+if wait_synced "$dash" && [[ "$(kget "$dash" -o jsonpath='{.status.dashboardId}')" == "$before" ]] &&
+  [[ "$(dashboard_folder "${P}_dash1")" == "${P}_dash_b" ]]; then
+  pass "update: dashboard folder move kept id ${before} and the server shows it in ${P}_dash_b"
+else
+  failc "update: dashboard folder move: id $(kget "$dash" -o jsonpath='{.status.dashboardId}'), server folder '$(dashboard_folder "${P}_dash1")'"
+fi
+alert="alert/${K}-alert-sql"
+aid=$(kget "$alert" -o jsonpath='{.status.openobserveId}')
+kubectl -n "$ns" patch "$alert" --type=merge -p "{\"spec\":{\"folderName\":\"${P}_alerts2\"}}" >/dev/null 2>&1 || true
+s=""
+wait_synced "$alert" && s="$(server_alert "${P}_alert_sql")"
+if [[ -n "$aid" && "$(jq -r '.alert_id' <<<"${s:-null}")" == "$aid" && "$(jq -r '.folder_name' <<<"${s:-null}")" == "${P}_alerts2" ]] &&
+  jq -e '.enabled == false' <<<"$s" >/dev/null; then
+  pass "update: alert folder move kept id ${aid}, now in ${P}_alerts2, still disabled"
+else
+  failc "update: alert folder move: id ${aid}, server $(jq -c '{alert_id, folder_name, enabled}' <<<"${s:-null}")"
+fi
+alert="alert/${K}-alert-custom"
+aid=$(kget "$alert" -o jsonpath='{.status.openobserveId}')
+kubectl -n "$ns" patch "$alert" --type=merge -p '{"spec":{"description":"o2e2e field update"}}' >/dev/null 2>&1 || true
+s=""
+wait_synced "$alert" && s="$(server_alert "${P}_alert_custom")"
+if [[ -n "$aid" && "$(jq -r '.alert_id' <<<"${s:-null}")" == "$aid" && "$(jq -r '.description' <<<"${s:-null}")" == "o2e2e field update" ]] &&
+  jq -e --arg f "${P}_alerts" '.enabled == false and .folder_name == $f' <<<"$s" >/dev/null; then
+  pass "update: alert field update applied, id ${aid}, folder and disabled state preserved"
+else
+  failc "update: alert field update: id ${aid}, server $(jq -c '{alert_id, description, enabled, folder_name}' <<<"${s:-null}")"
+fi
+
+log "spec.name is immutable"
+for res in "function/${K}-fn" "pipeline/${K}-pipe-sql" "alerttemplate/${K}-tpl" "destination/${K}-dest"; do
+  if out=$(kubectl -n "$ns" patch "$res" --type=merge -p "{\"spec\":{\"name\":\"${P}_renamed\"}}" 2>&1); then
+    failc "immutability: ${res} accepted a spec.name change"
+  elif grep -q 'cannot be changed' <<<"$out"; then
+    pass "immutability: ${res} refused a spec.name change"
+  else
+    failc "immutability: ${res} refused for another reason: ${out}"
+  fi
+done
+
+log "delete through the operator"
+for kind in prometheusrulebindings dashboards pipelines alerts functions destinations alerttemplates; do
+  if kubectl -n "$ns" delete "$kind" --all --wait=true --timeout=180s >/dev/null 2>"${work}/err"; then
+    pass "delete: ${kind}"
+  else
+    failc "delete: ${kind}: $(cat "${work}/err")"
+  fi
+done
+snapshot "${work}/mid.snap"
+if ours "${work}/mid.snap" | grep -v -E $'^(folders_alerts|folders_dashboards|streams_[a-z]+)\t' | grep -q .; then
+  ours "${work}/mid.snap" | grep -v -E $'^(folders_alerts|folders_dashboards|streams_[a-z]+)\t' | sed 's/^/  left: /'
+  failc "delete: objects the operator created are still on the server"
+else
+  pass "delete: no alert, dashboard, pipeline, function, template or destination of this run is left (folders and streams are removed by the sweep)"
+fi

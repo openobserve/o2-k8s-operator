@@ -1,0 +1,45 @@
+apiVersion: openobserve.ai/v1alpha1
+kind: Dashboard
+metadata:
+  name: __K__-dash1
+spec:
+  configRef:
+    name: __K__-config
+  title: __P___dash1
+  description: o2e2e dashboard 1
+  folderName: __P___dash_a
+  dashboard:
+    version: 8
+    variables:
+      list: []
+      showDynamicFilters: true
+    defaultDatetimeDuration:
+      type: relative
+      relativeTimePeriod: 15m
+    tabs:
+      - tabId: tab-001
+        name: Overview
+        panels: []
+---
+apiVersion: openobserve.ai/v1alpha1
+kind: Dashboard
+metadata:
+  name: __K__-dash2
+spec:
+  configRef:
+    name: __K__-config
+  title: __P___dash2
+  description: o2e2e dashboard 2
+  folderName: __P___dash_b
+  dashboard:
+    version: 8
+    variables:
+      list: []
+      showDynamicFilters: true
+    defaultDatetimeDuration:
+      type: relative
+      relativeTimePeriod: 15m
+    tabs:
+      - tabId: tab-001
+        name: Overview
+        panels: []

@@ -62,6 +62,12 @@ run:
 e2e:
 	test/e2e/run.sh
 
+# Runs the operator in kind against a real OpenObserve (O2_E2E_ENDPOINT/ORG/USERNAME/PASSWORD); creates only
+# o2e2e_<time>_<rand> objects and fails unless everything else on the server is unchanged. See test/e2e/README.md.
+.PHONY: e2e-remote
+e2e-remote:
+	test/e2e/remote.sh
+
 .PHONY: tidy
 tidy:
 	go mod tidy

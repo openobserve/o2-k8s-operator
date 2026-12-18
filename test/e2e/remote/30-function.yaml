@@ -1,0 +1,18 @@
+apiVersion: openobserve.ai/v1alpha1
+kind: Function
+metadata:
+  name: __K__-fn
+spec:
+  configRef:
+    name: __K__-config
+  name: __P___fn
+  function: |
+    .o2e2e = "__P__"
+    .
+  test:
+    enabled: true
+    events:
+      - level: info
+        message: o2e2e test event
+      - level: error
+        message: o2e2e test event

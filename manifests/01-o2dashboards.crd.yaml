@@ -44,8 +44,7 @@ spec:
                 description: Dashboard title - must be unique within the organization and folder
               org:
                 type: string
-                default: "default"
-                description: Organization name to create the dashboard in. If not specified, defaults to "default"
+                description: Organization name to create the dashboard in. If not specified, uses the organization from ConfigRef.
               folderName:
                 type: string
                 default: "default"

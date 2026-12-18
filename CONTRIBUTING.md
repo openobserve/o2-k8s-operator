@@ -97,6 +97,12 @@ deletion, and in Helm mode `helm uninstall` with the CRDs kept. See
 [test/e2e/README.md](test/e2e/README.md). The cluster is left running;
 `kind delete cluster --name o2-operator-e2e` removes it.
 
+`make e2e-remote` runs the same operator against a real Enterprise or Cloud
+server from `O2_E2E_ENDPOINT`, `O2_E2E_ORG`, `O2_E2E_USERNAME` and
+`O2_E2E_PASSWORD`. It creates only objects named `o2e2e_<time>_<random>`,
+removes them, and fails unless everything else on the server is unchanged; see
+the remote section of the e2e README.
+
 ## Releasing
 
 1. Move the `## [Unreleased]` entries under a new `## [x.y.z] - YYYY-MM-DD`

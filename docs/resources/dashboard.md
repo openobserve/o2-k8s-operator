@@ -99,7 +99,7 @@ spec:
 | `spec.dashboard` | object (any) | yes |  |  | Complete dashboard definition including tabs, panels, queries, and visualizations. This is stored as raw JSON to support the complex dashboard structure. |
 | `spec.description` | string |  |  |  | Human-readable description of the dashboard. |
 | `spec.folderName` | string |  | `default` |  | Folder name for organizing dashboards. If not specified, defaults to "default". Will be auto-created if it doesn't exist. |
-| `spec.org` | string |  | `default` |  | Organization name to create the dashboard in. If not specified, defaults to "default". |
+| `spec.org` | string |  |  |  | Organization name to create the dashboard in. If not specified, uses the organization from ConfigRef. |
 | `spec.title` | string | yes |  |  | Dashboard title - must be unique within the organization and folder. |
 
 ## Status

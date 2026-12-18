@@ -1,0 +1,156 @@
+# Every alert is created disabled, in the run's own folder, on the run's own streams, notifying only the example.com destination.
+apiVersion: openobserve.ai/v1alpha1
+kind: Alert
+metadata:
+  name: __K__-alert-sql
+spec:
+  configRef:
+    name: __K__-config
+  name: __P___alert_sql
+  enabled: false
+  description: o2e2e scheduled SQL on logs
+  streamName: __P___logs
+  streamType: logs
+  isRealTime: false
+  folderName: __P___alerts
+  queryCondition:
+    type: sql
+    sql: SELECT count(*) AS total FROM "__P___logs" WHERE level = 'error'
+  triggerCondition:
+    frequency: 60
+    frequencyType: minutes
+    period: 60
+    operator: ">="
+    threshold: 1000000
+    silence: 60
+  destinations:
+    - __P___dest
+---
+apiVersion: openobserve.ai/v1alpha1
+kind: Alert
+metadata:
+  name: __K__-alert-promql
+spec:
+  configRef:
+    name: __K__-config
+  name: __P___alert_promql
+  enabled: false
+  description: o2e2e scheduled PromQL on metrics
+  streamName: __P___metric
+  streamType: metrics
+  isRealTime: false
+  folderName: __P___alerts
+  queryCondition:
+    type: promql
+    promql: __P___metric
+    promqlCondition:
+      column: value
+      operator: ">="
+      value: 1000000000
+  triggerCondition:
+    frequency: 60
+    frequencyType: minutes
+    period: 60
+    operator: ">="
+    threshold: 1
+    silence: 60
+  destinations:
+    - __P___dest
+---
+apiVersion: openobserve.ai/v1alpha1
+kind: Alert
+metadata:
+  name: __K__-alert-custom
+spec:
+  configRef:
+    name: __K__-config
+  name: __P___alert_custom
+  enabled: false
+  description: o2e2e scheduled custom conditions on logs
+  streamName: __P___logs
+  streamType: logs
+  isRealTime: false
+  folderName: __P___alerts
+  queryCondition:
+    type: custom
+    conditions:
+      and:
+        - column: level
+          operator: "="
+          value: error
+          ignore_case: false
+    aggregation:
+      groupBy: [level]
+      function: count
+      having:
+        column: _count
+        operator: ">="
+        value: 1000000
+  triggerCondition:
+    frequency: 60
+    frequencyType: minutes
+    period: 60
+    operator: ">="
+    threshold: 1
+    silence: 60
+  destinations:
+    - __P___dest
+---
+apiVersion: openobserve.ai/v1alpha1
+kind: Alert
+metadata:
+  name: __K__-alert-rt
+spec:
+  configRef:
+    name: __K__-config
+  name: __P___alert_rt
+  enabled: false
+  description: o2e2e real-time on logs
+  streamName: __P___logs
+  streamType: logs
+  isRealTime: true
+  folderName: __P___alerts
+  queryCondition:
+    type: custom
+    conditions:
+      and:
+        - column: message
+          operator: "="
+          value: __P___never
+          ignore_case: false
+  triggerCondition:
+    frequency: 5
+    frequencyType: minutes
+    period: 15
+    operator: ">="
+    threshold: 10
+    silence: 60
+  destinations:
+    - __P___dest
+---
+apiVersion: openobserve.ai/v1alpha1
+kind: Alert
+metadata:
+  name: __K__-alert-traces
+spec:
+  configRef:
+    name: __K__-config
+  name: __P___alert_traces
+  enabled: false
+  description: o2e2e scheduled SQL on traces
+  streamName: __P___traces
+  streamType: traces
+  isRealTime: false
+  folderName: __P___alerts
+  queryCondition:
+    type: sql
+    sql: SELECT count(*) AS total FROM "__P___traces"
+  triggerCondition:
+    frequency: 60
+    frequencyType: minutes
+    period: 60
+    operator: ">="
+    threshold: 1000000
+    silence: 60
+  destinations:
+    - __P___dest
