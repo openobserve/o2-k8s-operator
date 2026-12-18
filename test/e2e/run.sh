@@ -2,6 +2,7 @@
 # End-to-end suite: OpenObserve and the operator in a kind cluster, every example applied,
 # each resource checked for Ready and against the OpenObserve API, then deleted.
 # Environment:
+#   INSTALL_METHOD     helm (default) or manifests (deploy.sh)
 #   KIND_CLUSTER       kind cluster to use or create (default o2-operator-e2e)
 #   OPENOBSERVE_IMAGE  server image (default public.ecr.aws/zinclabs/openobserve:latest)
 #   KEEP=1             leave everything running afterwards
@@ -11,7 +12,14 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 cluster="${KIND_CLUSTER:-o2-operator-e2e}"
 server_image="${OPENOBSERVE_IMAGE:-public.ecr.aws/zinclabs/openobserve:latest}"
 operator_image="o2operator:e2e"
+install_method="${INSTALL_METHOD:-helm}"
 ns=o2operator
+release=o2-k8s-operator
+case "$install_method" in
+  helm) deploy="$release" ;;
+  manifests) deploy=openobserve-operator ;;
+  *) echo "INSTALL_METHOD must be helm or manifests, not ${install_method}" >&2; exit 2 ;;
+esac
 oo_ns=openobserve
 oo_user="root@example.com"
 oo_pass="Complexpass#123"
@@ -74,9 +82,57 @@ for user in user@example.com admin@example.com alerts@example.com; do
   api POST /api/default/users -d "{\"email\":\"${user}\",\"password\":\"Complexpass#123\",\"role\":\"admin\",\"first_name\":\"e2e\",\"last_name\":\"e2e\"}" >/dev/null || true
 done
 
-log "deploy the operator"
-"${root}/deploy.sh" --image o2operator --tag e2e --image-pull-policy IfNotPresent \
-  --allowed-endpoints "http://openobserve.${oo_ns}.svc:5080" --allow-insecure-endpoints
+log "deploy the operator (${install_method})"
+endpoint="http://openobserve.${oo_ns}.svc:5080"
+# The two methods name their objects differently, so a cluster left by the other one would run two operators.
+if [[ "$install_method" == helm ]] && kubectl -n "$ns" get deploy/openobserve-operator >/dev/null 2>&1; then
+  echo "a deploy.sh install is already in ${ns}; use a fresh cluster for INSTALL_METHOD=helm" >&2; exit 1
+fi
+if [[ "$install_method" == manifests ]] && helm -n "$ns" status "$release" >/dev/null 2>&1; then
+  echo "a Helm release is already in ${ns}; use a fresh cluster for INSTALL_METHOD=manifests" >&2; exit 1
+fi
+if [[ "$install_method" == helm ]]; then
+  helm upgrade --install "$release" "${root}/charts/o2-k8s-operator" --namespace "$ns" --create-namespace \
+    --set image.repository=o2operator --set image.tag=e2e --set image.pullPolicy=IfNotPresent \
+    --set "config.allowedEndpoints={${endpoint}}" --set config.allowInsecureEndpoints=true \
+    --wait --timeout 5m
+  kubectl -n "$ns" rollout status "deploy/${deploy}" --timeout=120s
+
+  log "helm upgrade keeps the webhook certificate"
+  ca_before=$(kubectl get validatingwebhookconfiguration "${release}-validating-webhook" -o jsonpath='{.webhooks[0].clientConfig.caBundle}')
+  helm upgrade "$release" "${root}/charts/o2-k8s-operator" --namespace "$ns" --reuse-values --wait --timeout 5m >/dev/null
+  ca_after=$(kubectl get validatingwebhookconfiguration "${release}-validating-webhook" -o jsonpath='{.webhooks[0].clientConfig.caBundle}')
+  secret_ca=$(kubectl -n "$ns" get secret "${release}-webhook-cert" -o jsonpath='{.data.ca\.crt}')
+  if [[ -n "$ca_before" && "$ca_before" == "$ca_after" && "$ca_after" == "$secret_ca" ]]; then
+    echo "caBundle unchanged across helm upgrade and equal to the Secret's ca.crt"
+  else
+    fail "helm upgrade changed the webhook CA or caBundle does not match the Secret"
+  fi
+else
+  "${root}/deploy.sh" --image o2operator --tag e2e --image-pull-policy IfNotPresent \
+    --allowed-endpoints "$endpoint" --allow-insecure-endpoints
+fi
+
+# A Ready pod is not yet behind the Service: wait until the API server can reach the webhook.
+log "wait for the admission webhook"
+for i in $(seq 1 60); do
+  if out=$(kubectl -n "$ns" apply --dry-run=server -f - 2>&1 <<YAML
+apiVersion: openobserve.ai/v1alpha1
+kind: Function
+metadata:
+  name: e2e-webhook-probe
+spec:
+  configRef:
+    name: openobserve-account
+  name: e2e_webhook_probe
+  function: "."
+YAML
+  ) || [[ "$out" != *"failed calling webhook"* ]]; then
+    echo "webhook reachable after ${i}s"
+    break
+  fi
+  sleep 1
+done
 
 log "Config openobserve-account"
 kubectl -n "$ns" apply -f - >/dev/null <<YAML
@@ -144,7 +200,7 @@ apply_dir pipelines pipelines
 apply_dir dashboards dashboards
 
 log "operator permissions"
-if forbidden=$(kubectl -n "$ns" logs deploy/openobserve-operator --all-containers --tail=-1 2>/dev/null | grep -i 'forbidden' | head -5) && [[ -n "$forbidden" ]]; then
+if forbidden=$(kubectl -n "$ns" logs "deploy/${deploy}" --all-containers --tail=-1 2>/dev/null | grep -i 'forbidden' | head -5) && [[ -n "$forbidden" ]]; then
   fail "operator logged RBAC errors: ${forbidden}"
 else
   echo "no RBAC errors in the operator log"
@@ -163,6 +219,23 @@ if [[ "${KEEP:-0}" != 1 ]]; then
     kubectl -n "$ns" delete "$kind" --all --wait=true --timeout=180s >/dev/null || fail "delete ${kind}"
   done
   "${root}/test/e2e/checks.sh" --deleted "$local_port" "$oo_user" "$oo_pass" "$ns" || fail "server not clean after delete"
+
+  if [[ "$install_method" == helm ]]; then
+    log "helm uninstall keeps the CRDs"
+    kubectl -n "$ns" delete configs.openobserve.ai --all --wait=true --timeout=120s >/dev/null || fail "delete configs"
+    helm uninstall "$release" --namespace "$ns" --wait --timeout 3m || fail "helm uninstall"
+    kept=$(kubectl get crds -o name | grep -c '\.openobserve\.ai$' || true)
+    if [[ "$kept" == 8 ]]; then
+      echo "all 8 openobserve.ai CRDs kept (helm.sh/resource-policy: keep)"
+    else
+      fail "expected 8 openobserve.ai CRDs after helm uninstall, found ${kept}"
+    fi
+    if left=$(kubectl get clusterroles,clusterrolebindings,validatingwebhookconfigurations -o name | grep "${release}") && [[ -n "$left" ]]; then
+      fail "helm uninstall left cluster objects: ${left}"
+    else
+      echo "no cluster-scoped objects of the release remain"
+    fi
+  fi
 fi
 
 log "summary"
@@ -171,4 +244,4 @@ if ((${#failures[@]})); then
   printf '  - %s\n' "${failures[@]}"
   exit 1
 fi
-echo "PASSED"
+echo "PASSED (INSTALL_METHOD=${install_method})"

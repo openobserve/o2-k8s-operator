@@ -1,0 +1,53 @@
+---
+page_title: "Alert"
+subcategory: "Resources"
+description: |-
+  Real-time and scheduled OpenObserve alerts: custom conditions, SQL and PromQL.
+---
+
+# Alert ({{ .Group }}/{{ .Version }})
+
+An `Alert` is an OpenObserve alert on a logs, metrics or traces stream. It is
+either real-time (`isRealTime: true`, evaluated as data arrives, custom
+conditions only) or scheduled, with `queryCondition.type` `custom`, `sql`
+or `promql`. The [Alerts guide](../guides/alerts.md) has the rules for each
+query type; [examples/alerts](../../examples/alerts/) has one file per
+combination, every one applied against a live server by the e2e suite.
+
+The webhook checks the alert against the live server: the stream must exist
+(unless `SKIP_STREAM_VALIDATION=true`), and every destination in
+`destinations` must exist in the organization. Apply templates and
+destinations first.
+
+Short names: {{ range $i, $n := .ShortNames }}{{ if $i }}, {{ end }}`{{ $n }}`{{ end }}. Scope: {{ .Scope }}.
+
+## Example Usage
+
+{{ example "examples/alerts/scheduled-sql-logs-alert.yaml" }}
+
+A PromQL alert puts the value comparison in `queryCondition.promqlCondition`;
+the trigger threshold is then the number of matching series:
+
+{{ example "examples/alerts/scheduled-promql-alert.yaml" }}
+
+## Spec
+
+{{ fields }}
+
+## Status
+
+{{ status }}
+
+## Behaviour
+
+- Updates keep the alert's OpenObserve ID. Settings the resource does not set,
+  such as ones made in the UI, are kept.
+- Changing `folderName` or `folderId` moves the alert; it is not recreated.
+- On create, an alert with the same name in the target folder is adopted.
+- Changing the organization deletes the alert from the old organization and
+  creates it in the new one.
+- Deprecated, still accepted with a webhook warning: `frequencyType: hours`
+  and `days` (sent as minutes), `rowTemplateType: json` (sent as `Json`),
+  `deduplication` (ignored by OpenObserve), and a PromQL alert without
+  `promqlCondition`.
+- A `Destination` cannot be deleted while an alert uses it; delete the alert first.

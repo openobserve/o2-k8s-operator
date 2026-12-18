@@ -4,46 +4,100 @@ Thanks for helping. Bug reports and feature requests go in
 [GitHub issues](https://github.com/openobserve/o2-k8s-operator/issues);
 security problems go through a private
 [security advisory](https://github.com/openobserve/o2-k8s-operator/security/advisories/new).
+The `o2` CLI lives in [openobserve/o2-cli](https://github.com/openobserve/o2-cli)
+and imports `api/v1`, `pkg/openobserve` and `pkg/promrule` from this module, so
+keep their exported APIs stable.
 
 ## Layout
 
 | Path | What |
 |------|------|
 | `api/v1` | CRD Go types |
-| `controllers/` | Reconcilers, one per kind |
-| `webhooks/` | Validating admission webhooks |
-| `pkg/openobserve` | OpenObserve HTTP client, shared by the operator and the CLI |
+| `cmd/operator` | Entry point |
+| `internal/controller` | Reconcilers, one per kind |
+| `internal/webhook` | Validating admission webhooks |
+| `internal/configref` | Reads a `Config`'s Secrets |
+| `internal/tools/crddocs` | `make docs`: renders `templates/` into `docs/` with field tables from the CRDs |
+| `pkg/openobserve` | OpenObserve HTTP client, shared with the CLI |
 | `pkg/promrule` | `PrometheusRule` to OpenObserve alert translation |
-| `cmd/operator`, `cmd/cli` | Entry points |
-| `internal/cli` | `o2` commands |
-| `manifests/` | Install manifests; `crds.yaml` and `install.yaml` are generated |
+| `manifests/` | Install manifests; the numbered files are the source of every CRD |
+| `charts/o2-k8s-operator` | Helm chart; `templates/crds/` is generated |
+| `templates/` | Doc templates: `index.md.tmpl`, `guides/`, `resources/` |
+| `docs/` | Generated documentation; do not edit |
 | `examples/` | One example per resource kind and variant; the e2e suite applies all except `configs/` and `prometheusrules/` |
+| `skills/openobserve-k8s-operator` | Claude skill for writing these resources |
 | `test/e2e` | kind + OpenObserve end-to-end suite |
+
+## Requirements
+
+- Go 1.26 or later, `kubectl`
+- [mikefarah yq](https://github.com/mikefarah/yq) v4 for `make manifests`
+- golangci-lint v2 for `make lint`
+- Helm 3.8+ and [kubeconform](https://github.com/yannh/kubeconform) for `make chart-test`
+- Docker and [kind](https://kind.sigs.k8s.io) for `make e2e`
 
 ## Before opening a pull request
 
 ```bash
 make fmt lint test
-make manifests    # if you changed anything under manifests/
-make e2e          # if you changed controllers, webhooks, the client, or examples
+make manifests docs   # then commit any change they make
+make chart-test       # if you changed the chart, manifests or RBAC
+make e2e              # if you changed controllers, webhooks, the client, the chart or examples
 ```
 
-CI runs the same checks, plus a GoReleaser snapshot and an image build.
+CI runs the same checks: build, vet, race tests, lint, generated-file drift for
+`make manifests` and `make docs`, the chart tests, an image build, and the e2e
+suite with both `INSTALL_METHOD=helm` and `INSTALL_METHOD=manifests`.
 
 - CRD schemas live in `manifests/01-*.crd.yaml` and must agree with the Go types
-  in `api/v1`. Change both, then run `make manifests`.
+  in `api/v1`. Change both, then run `make manifests docs`: that regenerates the
+  bundles, the chart's CRD templates and the resource reference.
+- Documentation is written in `templates/`, not `docs/`. Resource pages take a
+  hand-written introduction and `{{ example "path" }}` includes; the field
+  tables come from the CRD schemas.
+- The chart's ClusterRole must keep the rules of `manifests/02-rbac.yaml`;
+  `scripts/chart-test.sh` compares them.
 - New behaviour needs a test. The client and webhooks are tested against
   `httptest` servers that assert the exact request OpenObserve receives.
 - Add a line under `## [Unreleased]` in `CHANGELOG.md` for anything a user would notice.
-- Use [Conventional Commits](https://www.conventionalcommits.org) for pull request titles
-  (`feat:`, `fix:`, `docs:`, `chore:`).
+- Use [Conventional Commits](https://www.conventionalcommits.org) for pull request
+  titles (`feat:`, `fix:`, `docs:`, `chore:`).
+
+## Running the operator outside the cluster
+
+`make run` runs the operator against your current kubeconfig context with
+webhooks disabled. Install the CRDs first:
+
+```bash
+kubectl apply -f manifests/crds.yaml
+O2_ALLOWED_ENDPOINTS=https://openobserve.example.com O2OPERATOR_LOG_LEVEL=debug2 make run
+```
+
+Without webhooks nothing validates resources before they are stored; errors
+show up in each resource's `Ready` condition and in the operator's output. Do
+not run `make run` against a cluster where the operator is already deployed:
+both would reconcile the same resources.
+
+## End-to-end suite
+
+`make e2e` runs `test/e2e/run.sh`: a kind cluster `o2-operator-e2e` with a
+private kubeconfig, OpenObserve, the operator installed with the chart
+(`INSTALL_METHOD=helm`, the default) or `deploy.sh`
+(`INSTALL_METHOD=manifests`), every example, server-side checks, update checks,
+deletion, and in Helm mode `helm uninstall` with the CRDs kept. See
+[test/e2e/README.md](test/e2e/README.md). The cluster is left running;
+`kind delete cluster --name o2-operator-e2e` removes it.
 
 ## Releasing
 
-1. Move the `## [Unreleased]` entries under a new `## [x.y.z] - YYYY-MM-DD` heading
-   and add its link at the foot of `CHANGELOG.md`.
+1. Move the `## [Unreleased]` entries under a new `## [x.y.z] - YYYY-MM-DD`
+   heading and add its link at the foot of `CHANGELOG.md`.
+   `scripts/release-notes.sh vX.Y.Z` prints the exact release notes.
 2. Merge to `main`, then tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
 
 The release workflow refuses a tag that is not on `main` or has no CHANGELOG
-entry. It pushes the operator image, builds the CLI with GoReleaser, and
-attaches `install.yaml` and `crds.yaml` pinned to the new image.
+entry. It pushes the operator image, packages the chart with version `X.Y.Z`
+and appVersion `vX.Y.Z` to `oci://ghcr.io/openobserve/charts`, attests both, and
+attaches `install.yaml` and `crds.yaml` pinned to the new image to the GitHub
+release. Bump `version` and `appVersion` in `charts/o2-k8s-operator/Chart.yaml`
+in the release pull request so the chart in `main` matches.

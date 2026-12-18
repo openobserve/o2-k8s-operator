@@ -1,0 +1,32 @@
+---
+page_title: "AlertTemplate"
+subcategory: "Resources"
+description: |-
+  The body, and for email the subject, of an alert notification.
+---
+
+# AlertTemplate ({{ .Group }}/{{ .Version }})
+
+An `AlertTemplate` is the body (and, for `type: email`, the subject in
+`title`) of a notification. Alert destinations reference it by `spec.name`.
+Placeholders such as `{alert_name}`, `{stream_name}` and `{rows}` are
+filled in by OpenObserve when it sends a notification; each key of an alert's
+`contextAttributes` is also available. For `http` templates the body is the
+request payload, so quote placeholders where a JSON string is expected.
+
+`spec.name` is immutable: to rename a template, create a new resource and
+delete the old one. A template cannot be deleted while a `Destination` uses it.
+
+Short names: {{ range $i, $n := .ShortNames }}{{ if $i }}, {{ end }}`{{ $n }}`{{ end }}. Scope: {{ .Scope }}.
+
+## Example Usage
+
+{{ example "examples/alerttemplates/http-alert-template.yaml" }}
+
+## Spec
+
+{{ fields }}
+
+## Status
+
+{{ status }}

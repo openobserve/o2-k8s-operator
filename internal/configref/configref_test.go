@@ -102,7 +102,7 @@ func TestPolicyFromEnv(t *testing.T) {
 		t.Fatal("insecure and unrestricted endpoints must be off by default")
 	}
 	err := p.Check("https://o2.example.com", true)
-	if !errors.Is(err, ErrEndpointRefused) || !strings.Contains(err.Error(), "openobserve-operator-config") {
+	if !errors.Is(err, ErrEndpointRefused) || !strings.Contains(err.Error(), "openobserve-operator-config") || !strings.Contains(err.Error(), "config.allowedEndpoints") {
 		t.Fatalf("an unset allowlist must refuse and tell the admin what to set, got %v", err)
 	}
 }

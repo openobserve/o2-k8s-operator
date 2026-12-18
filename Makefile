@@ -32,10 +32,21 @@ lint:
 fmt:
 	gofmt -s -w .
 
-# Regenerates manifests/crds.yaml and manifests/install.yaml from the numbered files.
+# Regenerates manifests/crds.yaml, manifests/install.yaml and the chart's CRD templates from the numbered files.
 .PHONY: manifests
 manifests:
 	scripts/bundle-manifests.sh
+
+# Renders templates/ into docs/, with field tables from the CRD schemas, and copies the verified examples into the skill.
+.PHONY: docs
+docs:
+	go run ./internal/tools/crddocs
+	scripts/sync-skill-examples.sh
+
+# helm lint --strict plus helm template across a values matrix, validated and asserted.
+.PHONY: chart-test
+chart-test:
+	scripts/chart-test.sh
 
 .PHONY: docker-build
 docker-build:
@@ -46,7 +57,7 @@ docker-build:
 run:
 	go run ./cmd/operator --enable-webhooks=false
 
-# Spins up kind + OpenObserve, deploys the operator and applies the examples. See test/e2e/README.md.
+# Spins up kind + OpenObserve, installs the operator (INSTALL_METHOD=helm|manifests) and applies the examples. See test/e2e/README.md.
 .PHONY: e2e
 e2e:
 	test/e2e/run.sh

@@ -55,7 +55,8 @@ Template constructs OpenObserve can't express, such as `{{ $value | humanize }}`
 or `{{ if … }}`, are reported as `TranslationWarning` events on the
 PrometheusRule. The alert is still created.
 
-To see exactly what will be sent, without a cluster:
+To see exactly what will be sent, without a cluster, use the
+[o2 CLI](https://github.com/openobserve/o2-cli):
 
 ```bash
 o2 promrule render -f examples/prometheusrules/prometheusrule-example.yaml \
@@ -90,10 +91,11 @@ o2 promrule render -f examples/prometheusrules/prometheusrule-example.yaml \
 
 A binding reads PrometheusRules only from its own namespace unless the operator
 grants its namespace cross-namespace reads. The operator reads rules with its
-own cluster-wide permissions, so the grant is the administrator's decision: set
+own cluster-wide permissions, so the grant is the administrator's decision:
+with Helm, set `config.promruleCrossNamespaceBindings` to a list of namespaces
+(`"*"` for all) and run `helm upgrade`; with the manifests, set
 `O2_PROMRULE_CROSS_NAMESPACE_BINDINGS` in the `openobserve-operator-config`
-ConfigMap to a comma-separated list of namespaces (`"*"` for all) and restart
-the operator.
+ConfigMap to a comma-separated list and restart the operator.
 
 A binding whose `namespaceSelector` selects another namespace without the grant
 reports `Ready=False` with reason `CrossNamespaceNotAllowed` and changes

@@ -1,0 +1,89 @@
+---
+page_title: "Prometheus rules"
+subcategory: "Guides"
+description: |-
+  Turn Prometheus Operator PrometheusRule objects into OpenObserve alerts with a PrometheusRuleBinding.
+---
+
+# Prometheus rules
+
+A [`PrometheusRuleBinding`](../resources/prometheus_rule_binding.md) turns
+existing Prometheus Operator `PrometheusRule` objects into OpenObserve alerts.
+The rules are only read: the operator never adds a finalizer, status or
+annotation to them, so the same objects keep working in Prometheus and with
+`promtool test rules`. The binding supplies what a stock rule does not carry:
+the `Config`, the folder, the destinations and defaults.
+
+The `PrometheusRule` CRD must be installed (by prometheus-operator or
+kube-prometheus-stack). The destinations the binding names must exist.
+
+{{ example "examples/prometheusrules/prometheusrule-example.yaml" }}
+
+{{ example "examples/prometheusrules/prometheusrule-binding.yaml" }}
+
+```bash
+kubectl apply -f examples/prometheusrules/prometheusrule-example.yaml
+kubectl apply -f examples/prometheusrules/prometheusrule-binding.yaml
+kubectl get prb -n o2operator
+```
+
+## How a rule becomes an alert
+
+The rule's `expr` is sent to OpenObserve unchanged, and each series it returns
+fires its own alert, as in Prometheus. `for` becomes the pending period, the
+group `interval` the evaluation frequency, `labels` the context attributes
+(`severity` also sets the priority), `annotations.summary` the row template and
+`annotations.description` the description. Prometheus template references to
+`$labels.x` and `$value` become `{x}` and `{value}`; constructs OpenObserve
+cannot express are reported as `TranslationWarning` events on the
+`PrometheusRule`, and the alert is still created. Recording rules are skipped
+and counted in the status.
+
+A rule can carry its own alert settings in `openobserve_*` annotations
+(`openobserve_silence`, `openobserve_period`, `openobserve_frequency`,
+`openobserve_per_series_multi_alert`, `openobserve_dedup_fields`,
+`openobserve_notify_on_recovery`, `openobserve_priority`). The binding's
+`defaults` apply first, then the rule's annotation, then the binding's
+`overrides[]` entry for the alert.
+
+The full mapping, every binding field, the annotation spellings, and the
+differences from Prometheus are in
+[examples/prometheusrules/README.md](../../examples/prometheusrules/README.md).
+To preview what will be sent without a cluster, use
+`o2 promrule render` from the [o2 CLI](https://github.com/openobserve/o2-cli).
+
+## Namespaces
+
+A binding reads rules only from its own namespace. To let it select rules in
+other namespaces through `spec.namespaceSelector`, the administrator lists its
+namespace in `config.promruleCrossNamespaceBindings` (Helm) or
+`O2_PROMRULE_CROSS_NAMESPACE_BINDINGS` (manifests), `*` for all. Without the
+grant the binding reports `Ready=False` with reason `CrossNamespaceNotAllowed`
+and changes nothing; alerts it created earlier are kept.
+
+## Ownership
+
+Each managed alert carries the tags `managed-by:o2-operator`,
+`o2-binding:<cluster>/<namespace>/<name>`, `o2-rule:<key>`, `o2-hash:<hash>` and
+`o2-name:<hash>`, and is owned by the user the `Config` signs in as. Alerts
+people created, including UI clones, are never modified or deleted. Removing a
+rule, or relabelling its object out of the selector, deletes that rule's alert;
+deleting the binding deletes all of its alerts. If the selector matches nothing,
+nothing is deleted and a `NoRulesSelected` warning is raised.
+
+Set `config.clusterName` (`CLUSTER_NAME`) when several clusters bind rules into
+the same OpenObserve organization; otherwise the `kube-system` namespace UID
+identifies the cluster.
+
+## Status and metrics
+
+```text
+NAME              RULES   ALERTS   FAILED   READY   AGE
+platform-alerts   2       2        0        True    30s
+```
+
+`status.managedAlerts`, `status.failedRules` and `status.failures` say what was
+synced. The operator exports `o2_operator_promrule_alerts`,
+`o2_operator_promrule_rule_failures`, `o2_operator_promrule_ready` and
+`o2_operator_promrule_sync_total`. Bindings resync every
+`config.promruleReconcileIntervalSeconds` (60).

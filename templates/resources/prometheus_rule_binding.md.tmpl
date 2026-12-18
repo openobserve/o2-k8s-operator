@@ -1,0 +1,34 @@
+---
+page_title: "PrometheusRuleBinding"
+subcategory: "Resources"
+description: |-
+  Syncs Prometheus Operator PrometheusRule objects into OpenObserve alerts.
+---
+
+# PrometheusRuleBinding ({{ .Group }}/{{ .Version }})
+
+A `PrometheusRuleBinding` selects `PrometheusRule` objects by label and keeps
+one OpenObserve PromQL alert per alerting rule. The rules are only read: the
+operator never writes to them, so they keep working in Prometheus. The binding
+supplies what a rule does not carry: the `Config`, folder, destinations and
+defaults. Recording rules are skipped.
+
+A binding reads rules only from its own namespace unless its namespace is listed
+in the operator's `O2_PROMRULE_CROSS_NAMESPACE_BINDINGS`
+(`config.promruleCrossNamespaceBindings` in the Helm chart). There is no
+admission webhook for this kind. See the
+[Prometheus rules guide](../guides/prometheus-rules.md).
+
+Short names: {{ range $i, $n := .ShortNames }}{{ if $i }}, {{ end }}`{{ $n }}`{{ end }}. Scope: {{ .Scope }}.
+
+## Example Usage
+
+{{ example "examples/prometheusrules/prometheusrule-binding.yaml" }}
+
+## Spec
+
+{{ fields }}
+
+## Status
+
+{{ status }}

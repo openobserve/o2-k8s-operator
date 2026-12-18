@@ -2,9 +2,9 @@
 #
 # Extract the CHANGELOG section for a release, and fail if it is not there.
 #
-# The release workflow runs this before GoReleaser and feeds the result to
-# `--release-notes`, so a tag without a written entry stops the release instead
-# of publishing a list of commit subjects nobody can act on.
+# The release workflow runs this before anything is published and uses the
+# result as the GitHub release notes, so a tag without a written entry stops the
+# release instead of publishing a list of commit subjects nobody can act on.
 #
 # Usage:
 #   scripts/release-notes.sh v1.4.1            # writes to stdout

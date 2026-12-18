@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Copies examples/ files into skills/openobserve-k8s-operator/examples/, in apply order, so the skill ships the
+# same manifests the e2e suite applies against a live OpenObserve (all but configs/ and prometheusrules/).
+# Usage: scripts/sync-skill-examples.sh
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+dst="${root}/skills/openobserve-k8s-operator/examples"
+
+# source under examples/  ->  destination under the skill's examples/
+files=(
+  "configs/service-account-example.yaml          complete-stack/01-config.yaml"
+  "alerttemplates/http-alert-template.yaml       complete-stack/02-alert-template.yaml"
+  "destinations/http-alert-destination.yaml      complete-stack/03-alert-destination.yaml"
+  "destinations/pipeline-openobserve-destination.yaml complete-stack/03-pipeline-destination.yaml"
+  "functions/basic-function.yaml                 complete-stack/04-function.yaml"
+  "alerts/scheduled-sql-logs-alert.yaml          complete-stack/05-alert-sql.yaml"
+  "alerts/scheduled-promql-alert.yaml            complete-stack/05-alert-promql.yaml"
+  "alerts/real-time-logs-alert.yaml              complete-stack/05-alert-realtime.yaml"
+  "pipelines/real-time-pipeline2.yaml            complete-stack/06-pipeline-realtime.yaml"
+  "pipelines/sql-query-pipeline1.yaml            complete-stack/06-pipeline-scheduled-sql.yaml"
+  "dashboards/dashboardWithVariables.yaml        complete-stack/07-dashboard.yaml"
+  "functions/function-test-failure-example.yaml  rejected/function-test-failure.yaml"
+  "prometheusrules/prometheusrule-example.yaml   prometheus-rules/prometheusrule.yaml"
+  "prometheusrules/prometheusrule-binding.yaml   prometheus-rules/binding.yaml"
+)
+
+rm -rf "${dst:?}/complete-stack" "${dst}/rejected" "${dst}/prometheus-rules"
+for entry in "${files[@]}"; do
+  read -r src out <<<"$entry"
+  mkdir -p "$(dirname "${dst}/${out}")"
+  cp "${root}/examples/${src}" "${dst}/${out}"
+done

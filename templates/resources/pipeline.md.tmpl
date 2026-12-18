@@ -1,0 +1,35 @@
+---
+page_title: "Pipeline"
+subcategory: "Resources"
+description: |-
+  Real-time and scheduled pipelines that route and transform records between streams.
+---
+
+# Pipeline ({{ .Group }}/{{ .Version }})
+
+A `Pipeline` reads from a source and sends records through `condition` and
+`function` nodes to `stream` or `remote_stream` outputs. The source is a
+stream processed in real time (`source.sourceType: realtime`) or a scheduled
+SQL or PromQL query (`scheduled`). Do not add the source as a node: the
+operator creates it from `spec.source` and connects it to every node with no
+incoming edge, so a single-output pipeline needs `edges: []`.
+
+The webhook checks that functions and pipeline destinations named by nodes
+exist, and that no other real-time pipeline, in OpenObserve or in the cluster,
+reads the same source stream. See the [Pipelines guide](../guides/pipelines.md).
+
+`spec.name` is immutable.
+
+Short names: {{ range $i, $n := .ShortNames }}{{ if $i }}, {{ end }}`{{ $n }}`{{ end }}. Scope: {{ .Scope }}.
+
+## Example Usage
+
+{{ example "examples/pipelines/real-time-pipeline2.yaml" }}
+
+## Spec
+
+{{ fields }}
+
+## Status
+
+{{ status }}

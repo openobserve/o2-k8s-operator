@@ -77,8 +77,9 @@ func (p Policy) Check(endpoint string, tlsVerify bool) error {
 		return nil
 	}
 	if len(p.AllowedEndpoints) == 0 {
-		return fmt.Errorf("%w: the operator has no endpoint allowlist; the administrator must set %s in the "+
-			"openobserve-operator-config ConfigMap (or %s=true to accept any endpoint) and restart the operator",
+		return fmt.Errorf("%w: the operator has no endpoint allowlist; the administrator must set %s "+
+			"(Helm value config.allowedEndpoints, or the openobserve-operator-config ConfigMap) "+
+			"or %s=true to accept any endpoint, and restart the operator",
 			ErrEndpointRefused, EnvAllowedEndpoints, EnvAllowAny)
 	}
 	for _, prefix := range p.AllowedEndpoints {

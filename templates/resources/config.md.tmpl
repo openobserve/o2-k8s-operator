@@ -1,0 +1,58 @@
+---
+page_title: "Config"
+subcategory: "Resources"
+description: |-
+  Connection, organization and credentials for one OpenObserve organization.
+---
+
+# Config ({{ .Group }}/{{ .Version }})
+
+A `Config` tells the operator where an OpenObserve organization is and how to
+log in to it. Every other resource names a `Config` in `spec.configRef`.
+
+The credentials come from a Secret in the `Config`'s own namespace. With
+`credentialsSecretRef.key: token` the Secret needs `username` (the service
+account email) and `token`; with `password`, `username` or no key it needs
+`username` and `password`. Both are sent with HTTP Basic authentication.
+
+The endpoint must match the operator's allowlist (`config.allowedEndpoints` in
+the Helm chart, `O2_ALLOWED_ENDPOINTS` in the manifests). Until it does, the
+`Config` is `Ready=False` with reason `EndpointRefused` and no credentials are
+read. `http://` endpoints and `tlsVerify: false` also need
+`allowInsecureEndpoints`. See [Security](../guides/security.md).
+
+A resource may use only a `Config` in its own namespace, unless the `Config`
+lists the resource's namespace in `spec.allowedNamespaces` (`"*"` for all).
+Writing a `Config` is privileged: it decides where its namespace's credentials
+are sent.
+
+Short names: {{ range $i, $n := .ShortNames }}{{ if $i }}, {{ end }}`{{ $n }}`{{ end }}. Scope: {{ .Scope }}.
+
+## Example Usage
+
+{{ example "examples/configs/service-account-example.yaml" }}
+
+OpenObserve Cloud uses the endpoint `https://api.openobserve.ai`, the
+organization identifier, and a service account token:
+
+{{ example "examples/configs/cloud-service-account-example.yaml" }}
+
+## Spec
+
+{{ fields }}
+
+## Status
+
+{{ status }}
+
+## Behaviour
+
+- The operator checks the endpoint against its policy, then reads `/config`
+  (falling back to `/api/{org}/config` when a proxy exposes only `/api/*`) and
+  lists organizations with the credentials.
+- The check runs on create and update (at most once a minute), every 15
+  minutes while Ready and every 5 minutes while not. Resources whose `Config`
+  is not Ready are not synced.
+- A `Config` cannot be deleted while alerts or pipelines reference it.
+- The webhook never contacts the endpoint; it checks the spec and that the
+  Secrets hold the expected keys.

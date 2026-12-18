@@ -8,17 +8,20 @@ on:
 permissions:
   contents: read
 
-# Actions are pinned to commits and GoReleaser to an exact version, so a newly
+# Actions are pinned to commits and tools to exact versions, so a newly
 # published version never runs in a release before it has been reviewed.
 #
 # Images go to ghcr.io/openobserve/o2-k8s-operator. They also go to
 # public.ecr.aws/zinclabs/o2operator when the repository variable
 # AWS_RELEASE_ROLE_ARN names an IAM role this workflow may assume through OIDC.
-# The CLI's Homebrew cask is published when the secret HOMEBREW_TAP_TOKEN is set.
+# The Helm chart goes to oci://ghcr.io/openobserve/charts/o2-k8s-operator.
 
 env:
   GHCR_IMAGE: ghcr.io/openobserve/o2-k8s-operator
   ECR_IMAGE: public.ecr.aws/zinclabs/o2operator
+  CHART_REPO: oci://ghcr.io/openobserve/charts
+  CHART_NAME: o2-k8s-operator
+  HELM_VERSION: v3.18.2
 
 jobs:
   preflight:
@@ -115,19 +118,18 @@ jobs:
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
 
-  goreleaser:
-    name: CLI and release
+  release:
+    name: Chart and GitHub release
     needs: image
     runs-on: ubuntu-latest
     environment: release
     permissions:
       contents: write
+      packages: write
       id-token: write
       attestations: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          fetch-depth: 0
 
       - name: Release notes
         run: scripts/release-notes.sh "${GITHUB_REF_NAME}" release-notes.md
@@ -135,26 +137,56 @@ jobs:
       - name: Install manifests pinned to this release's image
         run: scripts/release-assets.sh "${{ needs.image.outputs.image }}"
 
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
-          go-version-file: go.mod
-          # No shared cache in a job that publishes.
-          cache: false
+          version: ${{ env.HELM_VERSION }}
 
-      - name: Run GoReleaser
-        uses: goreleaser/goreleaser-action@e435ccd777264be153ace6237001ef4d979d3a7a # v6.4.0
-        with:
-          distribution: goreleaser
-          version: "v2.20.6"
-          args: release --clean --release-notes=release-notes.md
+      # Chart version is the tag without its "v"; appVersion is the tag, which is also the image tag.
+      - name: Package the chart
+        id: chart
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          helm lint --strict charts/${CHART_NAME}
+          helm package charts/${CHART_NAME} --version "${version}" --app-version "${GITHUB_REF_NAME}" --destination dist/
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "package=dist/${CHART_NAME}-${version}.tgz" >> "$GITHUB_OUTPUT"
+
+      - name: Push the chart
+        id: push
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PACKAGE: ${{ steps.chart.outputs.package }}
+        run: |
+          echo "${GH_TOKEN}" | helm registry login ghcr.io --username "${{ github.actor }}" --password-stdin
+          helm push "${PACKAGE}" "${CHART_REPO}" 2>&1 | tee push.log
+          digest=$(sed -n 's/^Digest: //p' push.log)
+          if [[ -z "$digest" ]]; then
+            echo "::error::helm push printed no digest"
+            exit 1
+          fi
+          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
 
-      - name: Attest the CLI archives
+      - name: Attest the chart in the registry
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/openobserve/charts/${{ env.CHART_NAME }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
+      - name: Attest the release files
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
-            dist/*.tar.gz
-            dist/*.zip
+            dist/*.tgz
             release-assets/*.yaml
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PACKAGE: ${{ steps.chart.outputs.package }}
+        run: |
+          flags=()
+          [[ "${GITHUB_REF_NAME}" == *-* ]] && flags+=(--prerelease)
+          gh release create "${GITHUB_REF_NAME}" --verify-tag --title "${GITHUB_REF_NAME}" \
+            --notes-file release-notes.md "${flags[@]}" \
+            release-assets/install.yaml release-assets/crds.yaml "${PACKAGE}"

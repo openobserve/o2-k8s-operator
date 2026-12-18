@@ -1,10 +1,14 @@
 blank_issues_enabled: true
 
 contact_links:
+  - name: o2 CLI bug or feature
+    url: https://github.com/openobserve/o2-cli/issues
+    about: The o2 command-line tool lives in its own repository.
+
   - name: OpenObserve server bug or feature
     url: https://github.com/openobserve/openobserve/issues
     about: >-
-      For behaviour of OpenObserve itself rather than the operator or the CLI.
+      For behaviour of OpenObserve itself rather than the operator.
       If the same request fails with curl, it belongs upstream.
 
   - name: OpenObserve documentation

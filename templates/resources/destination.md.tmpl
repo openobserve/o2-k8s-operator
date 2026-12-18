@@ -1,0 +1,45 @@
+---
+page_title: "Destination"
+subcategory: "Resources"
+description: |-
+  Alert destinations (HTTP, email, SNS) and pipeline destinations.
+---
+
+# Destination ({{ .Group }}/{{ .Version }})
+
+A `Destination` is either an **alert destination**, where notifications go,
+or a **pipeline destination**, where a pipeline's `remote_stream` node sends
+data. The operator records which one in `status.destinationCategory`.
+
+- Alert destinations: `type` is `http`, `email` or `sns`, with no
+  `destinationTypeName`. `template` is required and must exist (the built-in
+  `prebuilt_slack` and `prebuilt_email` work). `http` needs `url`;
+  `email` needs `emails`, SMTP configured on the server, and recipients that
+  are users of the organization; `sns` needs `awsRegion`, `snsTopicArn` and
+  `actionId`.
+- Pipeline destinations: `type: http`, `destinationTypeName` set
+  (`openobserve`, `splunk`, `elasticsearch`, `datadog`, `dynatrace`,
+  `newrelic` or `custom`) and no `template`. The webhook checks the output
+  format and headers each service needs; see
+  [examples/destinations](../../examples/destinations/README.md#pipeline-destinations).
+
+`spec.name` is immutable. A destination cannot be deleted while an `Alert`
+uses it.
+
+Short names: {{ range $i, $n := .ShortNames }}{{ if $i }}, {{ end }}`{{ $n }}`{{ end }}. Scope: {{ .Scope }}.
+
+## Example Usage
+
+{{ example "examples/destinations/http-alert-destination.yaml" }}
+
+A pipeline destination that forwards to another OpenObserve:
+
+{{ example "examples/destinations/pipeline-openobserve-destination.yaml" }}
+
+## Spec
+
+{{ fields }}
+
+## Status
+
+{{ status }}

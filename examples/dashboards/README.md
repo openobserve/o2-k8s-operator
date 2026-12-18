@@ -94,8 +94,8 @@ and `custom` (fixed options).
 - On create, a dashboard with the same title in the target folder is adopted
   rather than duplicated.
 - Updates keep the dashboard's ID. Changing `folderName` moves it to the new folder.
-- Deleting the resource deletes every dashboard with that title in its folder,
-  which also removes duplicates created by hand.
+- Deleting the resource deletes only the dashboard it created
+  (`status.dashboardId`); same-titled dashboards made by others are left alone.
 - Quote YAML keys such as `"x"`, `"y"` and `"z"`; unquoted `y` can be read as a
   boolean by some YAML parsers.
 
@@ -103,9 +103,9 @@ and `custom` (fixed options).
 
 ```bash
 kubectl -n o2operator describe dashboards.openobserve.ai <name>
-kubectl -n o2operator logs deployment/openobserve-operator | grep <name>
+kubectl -n o2operator logs deployment/o2-k8s-operator | grep <name>   # openobserve-operator for a manifest install
 ```
 
 - A variable that fails in OpenObserve usually names a stream or field that does
   not exist; try a `constant` or `textbox` variable to isolate it.
-- For stuck deletions, see [Troubleshooting](../../docs/operator/TROUBLESHOOTING.md#a-deletion-is-stuck).
+- For stuck deletions, see [Troubleshooting](../../docs/guides/troubleshooting.md#a-deletion-is-stuck).

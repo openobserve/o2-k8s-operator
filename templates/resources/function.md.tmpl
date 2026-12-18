@@ -1,0 +1,36 @@
+---
+page_title: "Function"
+subcategory: "Resources"
+description: |-
+  VRL functions that pipelines run on records in flight.
+---
+
+# Function ({{ .Group }}/{{ .Version }})
+
+A `Function` is a VRL program. Pipelines run it through a `function` node
+that names its `spec.name`. With `spec.test.enabled: true`, the webhook asks
+OpenObserve to run the function on `spec.test.events` and rejects the resource
+if the run fails, so a broken function never reaches a pipeline
+([function-test-failure-example.yaml](../../examples/functions/function-test-failure-example.yaml)
+is rejected by design).
+
+`spec.name` is immutable. A function cannot be deleted while OpenObserve
+reports pipelines using it; `status.dependencies` lists them.
+
+Short names: {{ range $i, $n := .ShortNames }}{{ if $i }}, {{ end }}`{{ $n }}`{{ end }}. Scope: {{ .Scope }}.
+
+## Example Usage
+
+{{ example "examples/functions/basic-function.yaml" }}
+
+With a test that must pass before the function is stored:
+
+{{ example "examples/functions/function-with-test.yaml" }}
+
+## Spec
+
+{{ fields }}
+
+## Status
+
+{{ status }}

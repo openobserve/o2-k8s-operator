@@ -1,7 +1,7 @@
 # Alert examples
 
 One `Alert` per stream type and query type. For the rules behind each query
-type, see [Alert query types](../../docs/operator/ALERT_QUERY_TYPES.md).
+type, see the [Alerts guide](../../docs/guides/alerts.md).
 
 ## Before you apply
 
@@ -93,4 +93,4 @@ spec:
   be deleted.
 
 See also [alert templates](../alerttemplates/), [destinations](../destinations/)
-and [Troubleshooting](../../docs/operator/TROUBLESHOOTING.md).
+and [Troubleshooting](../../docs/guides/troubleshooting.md).

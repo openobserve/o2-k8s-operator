@@ -1,0 +1,89 @@
+# Errors, decoded
+
+Message fragments are quoted as the operator produces them
+(`internal/webhook/`, `internal/configref/`, controllers). Webhook rejections
+appear on `kubectl apply`; controller errors in the resource's `Ready`
+condition (`kubectl describe`).
+
+## Config: Ready=False
+
+| Reason / message | Cause | Fix |
+|---|---|---|
+| `EndpointRefused` ... `the operator has no endpoint allowlist` | `O2_ALLOWED_ENDPOINTS` empty | Helm: `--set 'config.allowedEndpoints={https://...}'`; manifests: set it in `openobserve-operator-config` and restart |
+| `EndpointRefused` ... `is not in O2_ALLOWED_ENDPOINTS` | Endpoint outside the allowlist | Add the prefix (scheme, host, port exact) |
+| `EndpointRefused` ... `uses plain http` | `http://` endpoint | Use https, or `config.allowInsecureEndpoints=true` (not in production) |
+| `EndpointRefused` ... `tlsVerify: false is refused` | TLS verification off | Use `caBundleSecretRef` for a private CA |
+| `credentialsSecretRef.key must be one of: token, username, password` | Bad `key` | Use `token` (service account) or `password` |
+| `authentication failed` / `invalid credentials` | 401/403 from `GET /api/organizations` | Fix the Secret; on Cloud, give the service account a role |
+| `forbidden` reading the Secret | Secret access narrowed (`rbac.secretsClusterWide=false`) | Add the namespace to `rbac.secretNamespaces` |
+| `Organization '...' not found` | Wrong organization | Use the identifier (Cloud) or exact name |
+
+## Any resource
+
+| Message | Cause | Fix |
+|---|---|---|
+| `ConfigNotPermitted` / `does not list namespace '...' in spec.allowedNamespaces` | `configRef` to another namespace's Config | Add the namespace to that Config's `allowedNamespaces` |
+| `OpenObserveConfig '...' is not ready` | The Config is not Ready | Fix the Config first |
+| `Failed to connect to OpenObserve` | Server unreachable at admission (alerts, templates, destinations) | Fix connectivity, re-apply |
+| `spec.name is the object's name in OpenObserve and cannot be changed` | Rename attempted | New resource, delete the old |
+| `failed calling webhook` ... `connection refused` | Operator not yet behind its Service (seconds after install) or not running | Wait / check pods |
+| `failed calling webhook` ... `x509` | `caBundle` does not match the serving cert | Helm: delete `<fullname>-webhook-cert`, `helm upgrade`; cert-manager: check the Certificate |
+
+## Alerts
+
+| Message | Fix |
+|---|---|
+| `Stream '...' of type '...' does not exist in OpenObserve` | Ingest into the stream first, or fix `streamName`/`streamType` |
+| `Destination '...' does not exist` / `At least one destination is required` | Create the Destination first; list 1-10 names |
+| `For SQL query type, '...' field must be null or empty` (and PromQL, custom, Real-time variants) | Remove the field; see the table in alerts.md |
+| `alert queries must start with SELECT` / `dangerous SQL operation` | Write a `SELECT`; no DROP/DELETE/TRUNCATE |
+| `alert name must be at least 3 characters long` / `must start with alphanumeric` | 3-100 chars, `^[a-zA-Z0-9][a-zA-Z0-9_-]*$` |
+| `Frequency must be between 1 and 1440` / `Period cannot exceed 1440` / `Silence period cannot exceed 10080` | Stay within the limits |
+| `cron is required when ... frequencyType is cron` / `cron expression must have 5 or 6 fields` | Add a valid `cron` |
+| `Real-time alerts cannot have deduplication enabled` | Drop `deduplication` |
+| Warning: `frequencyType "hours" is deprecated; it is sent as ... minutes` | Use `minutes` or `cron` |
+
+## Templates and destinations
+
+| Message | Fix |
+|---|---|
+| `Alert template '...' does not exist in organization '...'` | Create the AlertTemplate, or use `prebuilt_slack`/`prebuilt_email` |
+| `Email destination recipients must be registered users in the organization` | Use organization users |
+| Email destinations need SMTP | Configure SMTP on the OpenObserve server |
+| `Pipeline destinations cannot have a template` | Remove `template` when `destinationTypeName` is set |
+| `Splunk destination outputFormat must be 'nestedevent'` (and Datadog, Dynatrace, New Relic, OpenObserve `json`) | Use the format in destinations-and-templates.md |
+| `Template is in use by destination ...` / `Destination is in use by alert ...` on delete | Delete the dependants first |
+
+## Functions and pipelines
+
+| Message | Fix |
+|---|---|
+| `FUNCTION TEST FAILED` | Fix the VRL; the server's error follows |
+| `function should return a value (typically ends with '.')` | End the program with `.` |
+| `Function '...' does not exist in OpenObserve` | Create the Function first (use its `spec.name`) |
+| `Stream '...' of type '...' is already in use by pipeline '...'` / `a realtime pipeline '...' ... already uses source stream` | One real-time pipeline per source stream |
+| `For scheduled pipelines, frequency (..) and period (..) must be the same` | Set them equal |
+| `pipeline contains cycles` / `edge N: source node '...' does not exist` | Fix `edges`; never add the source as a node |
+| `cannot delete function: it is currently used by N dependencies` | Delete or edit the pipelines first |
+
+## Dashboards
+
+| Message | Fix |
+|---|---|
+| `dashboard must have at least one tab` / `tab N missing required field 'name'` | Add `tabs[].tabId` and `name` |
+| Panel missing a required key | Include all of `id type title description config queryType queries layout htmlContent markdownContent customChartContent` |
+
+## PrometheusRuleBinding (status, no webhook)
+
+| Reason | Fix |
+|---|---|
+| `CrossNamespaceNotAllowed` | Add the binding's namespace to `config.promruleCrossNamespaceBindings`, or drop `namespaceSelector` |
+| `NoRulesSelected` | Label the PrometheusRules to match `ruleSelector` |
+| `DuplicateIgnored` | Delete all but one of the duplicated alerts in OpenObserve |
+| `TranslationWarning` event | A Prometheus template construct with no OpenObserve equivalent; alert still created |
+
+## Rate limits
+
+HTTP 429 `rate_limit_exceeded` is retried up to 5 times with backoff
+(`Retry-After` honoured). If syncs still fail, lower `config.rateLimit.rps` or
+the controller concurrency.

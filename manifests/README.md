@@ -1,7 +1,12 @@
 # Manifests
 
+> **Notice:** Helm ([charts/o2-k8s-operator](../charts/o2-k8s-operator/)) is the
+> recommended install. The plain-manifest install (`install.yaml`, `deploy.sh`
+> and these files) keeps working and will be deprecated in a future release.
+
 Kubernetes manifests for the operator. The numbered files are the sources;
-`crds.yaml` and `install.yaml` are generated from them by
+`crds.yaml`, `install.yaml` and the Helm chart's CRD templates
+(`charts/o2-k8s-operator/templates/crds/`) are generated from them by
 `scripts/bundle-manifests.sh` (`make manifests`) and must not be edited by hand.
 
 | File | Contents |
@@ -25,8 +30,7 @@ Kubernetes manifests for the operator. The numbered files are the sources;
 - **Without cert-manager**: run `./deploy.sh` from the repository root. It
   generates the webhook certificate and works on a temporary copy of these files.
 
-See [Installing](../docs/operator/MANUAL_DEPLOYMENT.md) and
-[deploy.sh](../docs/operator/DEPLOY_SCRIPT_USAGE.md).
+See [Installation](../docs/guides/installation.md).
 
 ## Webhook certificate
 
@@ -45,12 +49,14 @@ webhook in `04-webhook.yaml` has a placeholder `caBundle` and the annotation
 make manifests    # needs mikefarah yq v4
 ```
 
-The CRD schemas must match the Go types in `api/v1`; change both together. The
+The CRD schemas must match the Go types in `api/v1`; change both together, then
+run `make manifests docs` so the chart and the resource reference follow. The
 release workflow builds its own `install.yaml` and `crds.yaml` with
 `scripts/release-assets.sh`, which pins the image to the release.
 
 ## Configuration
 
 `02-configmap.yaml` holds the operator's environment variables. See
-[Production settings](../docs/operator/PRODUCTION_DEPLOYMENT.md#operator-configuration)
-for every variable and its default.
+[Configuration](../docs/guides/configuration.md) for every variable, its
+default and the matching Helm value. The chart's ClusterRole must keep the same
+rules as `02-rbac.yaml`; `scripts/chart-test.sh` fails when they differ.

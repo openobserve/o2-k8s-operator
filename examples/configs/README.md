@@ -109,4 +109,4 @@ kubectl -n o2operator describe configs.openobserve.ai openobserve-account
 - `authentication failed: invalid credentials`: OpenObserve returned 401 or 403.
 - A `Config` cannot be deleted while alerts or pipelines reference it.
 
-See [Troubleshooting](../../docs/operator/TROUBLESHOOTING.md#the-config-is-not-ready).
+See [Troubleshooting](../../docs/guides/troubleshooting.md#the-config-is-not-ready).

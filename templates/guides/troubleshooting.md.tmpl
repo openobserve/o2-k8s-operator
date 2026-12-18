@@ -1,10 +1,26 @@
+---
+page_title: "Troubleshooting"
+subcategory: "Guides"
+description: |-
+  Reading resource status, webhook rejections, stuck deletions, and an operator that will not start.
+---
+
 # Troubleshooting
 
-Commands assume the operator runs in namespace `o2operator`. Use full resource
-names such as `alerts.openobserve.ai`: other operators in a cluster may also
-define a resource called `alerts`.
+Commands assume the operator runs in namespace `o2operator`. Object names
+depend on the install method:
 
-## Resource names
+| | Helm (release `o2-k8s-operator`) | Manifests and `deploy.sh` |
+|---|---|---|
+| Deployment | `o2-k8s-operator` | `openobserve-operator` |
+| ConfigMap | `o2-k8s-operator-config` | `openobserve-operator-config` |
+| Webhook configuration | `o2-k8s-operator-validating-webhook` | `openobserve-validating-webhook` |
+| Webhook certificate Secret | `o2-k8s-operator-webhook-cert` | `openobserve-webhook-server-cert` |
+| Pod label | `app.kubernetes.io/name=o2-k8s-operator` | `app=openobserve-operator` |
+
+The examples below use the Helm names. Use full resource names such as
+`alerts.openobserve.ai`: other operators may also define a resource called
+`alerts`.
 
 | Kind | Resource | Short names |
 |------|----------|-------------|
@@ -33,9 +49,7 @@ kubectl get alerts.openobserve.ai -A -o json | \
   jq -r '.items[] | select(any(.status.conditions[]?; .type=="Ready" and .status=="False")) | "\(.metadata.namespace)/\(.metadata.name)"'
 ```
 
-Useful status fields:
-
-| Kind | Fields |
+| Kind | Useful status fields |
 |------|--------|
 | `Alert` | `openobserveId`, `organization`, `lastSyncTime`, `observedGeneration` |
 | `Dashboard` | `dashboardId`, `folderId`, `organization` |
@@ -44,11 +58,11 @@ Useful status fields:
 | `Pipeline` | `openobservePipelineId`, `lastError`, `pausedAt` |
 | `PrometheusRuleBinding` | `managedAlerts`, `failedRules`, `failures` |
 
-If `metadata.generation` is ahead of `status.observedGeneration`, the latest spec
-has not been synced yet; the `Ready` message says why.
+If `metadata.generation` is ahead of `status.observedGeneration`, the latest
+spec has not been synced yet; the `Ready` message says why.
 
 ```bash
-kubectl logs -n o2operator deployment/openobserve-operator --tail=200 | grep my-alert
+kubectl -n o2operator logs deployment/o2-k8s-operator --tail=200 | grep my-alert
 ```
 
 ## The Config is not Ready
@@ -57,25 +71,29 @@ kubectl logs -n o2operator deployment/openobserve-operator --tail=200 | grep my-
 kubectl describe configs.openobserve.ai openobserve-account -n o2operator
 ```
 
+- **`EndpointRefused`**: the endpoint is not in the allowlist
+  (`config.allowedEndpoints` / `O2_ALLOWED_ENDPOINTS`, empty by default), or it
+  uses `http://` or `tlsVerify: false` without `allowInsecureEndpoints`. See
+  [Security](security.md).
 - **Secret problems**: the Secret must be in the `Config`'s namespace. With
   `key: token` it needs `username` and `token`; otherwise `username` and
   `password`. `key` must be `token`, `username`, `password` or empty.
+- **`forbidden`** reading the Secret: Secret access was narrowed
+  (`rbac.secretsClusterWide=false`) and this namespace is not granted.
 - **`authentication failed: invalid credentials`**: OpenObserve answered 401 or
   403 to `GET /api/organizations`. Check the credentials and, on OpenObserve
   Cloud, that the service account has a role.
-- **Connection errors**: check that the endpoint is reachable from the operator
-  pod. For a private or self-signed CA, set `caBundleSecretRef`.
-- **`EndpointRefused`**: the endpoint uses `http://` or `tlsVerify: false`
-  (allowed only with `O2_ALLOW_INSECURE_ENDPOINTS=true` on the operator), or is
-  not in `O2_ALLOWED_ENDPOINTS`.
-- **`ConfigNotPermitted`** on a resource: its `configRef` points at a `Config`
-  in another namespace that does not list the resource's namespace in
-  `spec.allowedNamespaces`.
+- **Connection errors**: check the endpoint is reachable from the operator pod.
+  For a private or self-signed CA, set `caBundleSecretRef`.
 - The operator reads `/config`, and `/api/{org}/config` if `/config` returns an
   HTTP error, so a proxy that exposes only `/api/*` works.
 
 A failed `Config` is re-checked every 5 minutes. Editing it triggers a check
 sooner, at most once a minute.
+
+**`ConfigNotPermitted`** on another resource: its `configRef` points at a
+`Config` in another namespace that does not list the resource's namespace in
+`spec.allowedNamespaces`.
 
 ## The webhook rejects a resource
 
@@ -89,24 +107,28 @@ The message names the problem. Common causes:
   requests are validated against the live server and are rejected while it is
   unreachable.
 - **`spec.name is the object's name in OpenObserve and cannot be changed`**:
-  `spec.name` is immutable on `Pipeline`, `Function`, `AlertTemplate` and
-  `Destination`. Create a new resource with the new name and delete the old one.
+  create a new resource with the new name and delete the old one.
 - **`Stream '...' is already in use by pipeline '...'`**: OpenObserve allows one
   real-time pipeline per source stream.
-- **Function test failed**: with `spec.test.enabled: true`, the function is run
-  on `spec.test.events` by OpenObserve and must succeed.
+- **`FUNCTION TEST FAILED`**: with `spec.test.enabled: true`, the function is
+  run on `spec.test.events` by OpenObserve and must succeed.
 - **Email destination errors**: recipients must be users of the organization,
   and SMTP must be configured in OpenObserve.
+- **`Alert template '...' does not exist in organization '...'`**: create the
+  template first.
 
-Warnings (not rejections) are printed by `kubectl apply` for deprecated fields:
-`frequencyType: hours|days`, `rowTemplateType: json`, `deduplication`, and a
-PromQL alert without `promqlCondition`. See
-[Deprecated fields](README.md#deprecated-fields).
+Warnings (not rejections) are printed by `kubectl apply` for deprecated fields;
+see [Deprecated fields](../index.md#deprecated-fields).
 
-If every request fails with a TLS or `x509` error, the webhook's `caBundle` does
-not match its certificate. With cert-manager, check the `Certificate`
-`openobserve-webhook-serving-cert` is Ready; with `deploy.sh`, run it again
-without `--skip-certs`.
+**Every request fails with `failed calling webhook`:**
+
+- `connect: connection refused` or `no endpoints available`: the operator pods
+  are not running or not yet behind the webhook Service. Right after an install
+  this lasts a few seconds.
+- A TLS or `x509` error: the webhook's `caBundle` does not match its
+  certificate. With Helm, delete the certificate Secret and run `helm upgrade`
+  to issue a new pair; with cert-manager, check the `Certificate` is Ready; with
+  `deploy.sh`, run it again without `--skip-certs`.
 
 ## A resource does not update in OpenObserve
 
@@ -114,8 +136,8 @@ without `--skip-certs`.
   annotation does not push it again.
 - An alert or dashboard deleted from OpenObserve by hand is recreated the next
   time the resource's spec changes.
-- Alert updates keep fields the CRD does not cover, as stored in OpenObserve.
-  Fields the CRD covers are overwritten from the spec.
+- Alert updates keep fields the resource does not cover, as stored in
+  OpenObserve. Fields it covers are overwritten from the spec.
 
 To force a push without a real change, delete and re-apply the resource. For an
 alert or dashboard this creates a new OpenObserve ID.
@@ -123,9 +145,9 @@ alert or dashboard this creates a new OpenObserve ID.
 ## Rate limiting
 
 `rate_limit_exceeded` responses (HTTP 429) are retried up to 5 times with
-backoff; `kubectl logs` at `O2OPERATOR_LOG_LEVEL=debug` shows each retry. If
-syncs still fail with 429, lower `O2_RATE_LIMIT_RPS` or the controller
-concurrency. See [Production settings](PRODUCTION_DEPLOYMENT.md#rate-limits-and-retries).
+backoff; at `config.logLevel=debug` the log shows each retry. If syncs still
+fail with 429, lower the rate limit or the controller concurrency; see
+[Configuration](configuration.md#rate-limits-and-retries).
 
 ## A deletion is stuck
 
@@ -144,7 +166,7 @@ Delete the dependants first. If a resource stays in `Terminating`:
 ```bash
 kubectl describe alerts.openobserve.ai my-alert -n o2operator
 kubectl get alerts.openobserve.ai my-alert -n o2operator -o jsonpath='{.status.deletionRetryCount}'
-kubectl logs -n o2operator deployment/openobserve-operator --tail=200 | grep my-alert
+kubectl -n o2operator logs deployment/o2-k8s-operator --tail=200 | grep my-alert
 ```
 
 As a last resort, remove the finalizer. The object is then left in OpenObserve
@@ -158,27 +180,30 @@ kubectl patch alerts.openobserve.ai my-alert -n o2operator \
 ## The operator is not running
 
 ```bash
-kubectl -n o2operator get pods -l app=openobserve-operator
-kubectl -n o2operator describe pods -l app=openobserve-operator
-kubectl -n o2operator logs deployment/openobserve-operator --previous
+kubectl -n o2operator get pods -l app.kubernetes.io/name=o2-k8s-operator
+kubectl -n o2operator describe pods -l app.kubernetes.io/name=o2-k8s-operator
+kubectl -n o2operator logs deployment/o2-k8s-operator --previous
 ```
 
-- **Pods stay in `ContainerCreating`**: the Secret
-  `openobserve-webhook-server-cert` does not exist. Install cert-manager and
-  `manifests/05-cert-manager.yaml`, or run `deploy.sh`.
+- **Pods stay in `ContainerCreating`**: the webhook certificate Secret does not
+  exist. With cert-manager, check the `Certificate`; with the manifests, install
+  cert-manager and `manifests/05-cert-manager.yaml`, or run `deploy.sh`.
 - **`cannot read the kube-system namespace`**: the operator reads the
-  `kube-system` namespace UID at startup to identify the cluster. Grant that, or
-  set `CLUSTER_NAME`.
-- **Image pull errors**: check the image name and tag in the Deployment.
+  `kube-system` namespace UID at start to identify the cluster. Grant that, or
+  set `config.clusterName` (`CLUSTER_NAME`).
+- **Image pull errors**: check `image.repository`, `image.tag` and
+  `imagePullSecrets`.
+- **`helm install` fails on a values error**: the chart's schema rejects unknown
+  keys and wrong types; the message names the key.
 
 ## When the operator is gone
 
-If the operator has been removed but custom resources remain with finalizers,
-or the webhook blocks every change, remove the webhook configuration and the
+If the operator was removed but custom resources remain with finalizers, or the
+webhook blocks every change, remove the webhook configuration and the
 finalizers. Objects in OpenObserve are not deleted.
 
 ```bash
-kubectl delete validatingwebhookconfiguration openobserve-validating-webhook
+kubectl delete validatingwebhookconfiguration o2-k8s-operator-validating-webhook
 
 for kind in alerts pipelines functions destinations alerttemplates dashboards prometheusrulebindings configs; do
   kubectl get "${kind}.openobserve.ai" -A -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name --no-headers |
@@ -188,14 +213,13 @@ for kind in alerts pipelines functions destinations alerttemplates dashboards pr
 done
 ```
 
-Reapply `manifests/04-webhook.yaml` (with a valid `caBundle`) when the operator
-is reinstalled. `./deploy.sh --uninstall` does this cleanup as part of removing
-the operator, CRDs and namespace.
+`./deploy.sh --uninstall` does this cleanup as part of removing a manifest
+install.
 
 ## Reporting a problem
 
 Open an issue at
 [openobserve/o2-k8s-operator](https://github.com/openobserve/o2-k8s-operator/issues)
-with the operator version (logged at startup), the OpenObserve version, the
-resource YAML with secrets removed, its status, and operator logs at
-`O2OPERATOR_LOG_LEVEL=debug`.
+with the operator version (logged at start), the chart version if you used Helm,
+the OpenObserve version, the resource YAML with secrets removed, its status, and
+operator logs at `config.logLevel=debug`.
