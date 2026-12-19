@@ -86,6 +86,67 @@ type OpenObserveAlertSpec struct {
 	// Deduplication is deprecated and ignored by OpenObserve; use the organization's alert deduplication instead
 	// +optional
 	Deduplication *Deduplication `json:"deduplication,omitempty"`
+
+	// The fields below are sent only when set; left unset, an update keeps the server's value, so settings made in
+	// the UI survive. List fields are pointers so that an explicit empty list (clear) differs from unset (keep).
+
+	// Template overrides every destination's own template for this alert
+	// +optional
+	Template *string `json:"template,omitempty"`
+
+	// PendingPeriodSec is how long, in seconds, the condition must hold before the alert fires; not for real-time alerts
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	PendingPeriodSec *int64 `json:"pendingPeriodSec,omitempty"`
+
+	// NotifyOnRecovery sends a notification when a firing alert recovers; not for real-time alerts
+	// +optional
+	NotifyOnRecovery *bool `json:"notifyOnRecovery,omitempty"`
+
+	// RecoveryDestinations receive the recovery notification instead of destinations; needs notifyOnRecovery
+	// +optional
+	RecoveryDestinations *[]string `json:"recoveryDestinations,omitempty"`
+
+	// KeepFiringFor is how many seconds the condition must stay clear before the alert recovers (0 to 86400)
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=86400
+	// +optional
+	KeepFiringFor *int64 `json:"keepFiringFor,omitempty"`
+
+	// SuppressRepeats notifies once per state change instead of on every firing evaluation (honoured by Enterprise)
+	// +optional
+	SuppressRepeats *bool `json:"suppressRepeats,omitempty"`
+
+	// WarningDestinations receive warning-level notifications instead of destinations (OpenObserve v1.3.0-rc1+)
+	// +optional
+	WarningDestinations *[]string `json:"warningDestinations,omitempty"`
+
+	// RunbookURL is an http(s) link to the runbook; "" removes it
+	// +kubebuilder:validation:MaxLength=2048
+	// +optional
+	RunbookURL *string `json:"runbookUrl,omitempty"`
+
+	// Priority is the triage priority from 1 (most urgent) to 5
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=5
+	// +optional
+	Priority *int64 `json:"priority,omitempty"`
+
+	// Tags are selection tags such as prod or service:checkout
+	// +optional
+	Tags *[]string `json:"tags,omitempty"`
+
+	// CreatesIncident routes firings through the incident system (Enterprise)
+	// +optional
+	CreatesIncident *bool `json:"createsIncident,omitempty"`
+
+	// Workflows are workflow IDs triggered when the alert fires (Enterprise)
+	// +optional
+	Workflows *[]string `json:"workflows,omitempty"`
+
+	// OncallTeam is the on-call team ID this alert pages; "" returns to ownership discovery (Enterprise)
+	// +optional
+	OncallTeam *string `json:"oncallTeam,omitempty"`
 }
 
 // ConfigReference references an OpenObserveConfig
@@ -132,8 +193,8 @@ type Deduplication struct {
 
 // QueryCondition defines the query for the alert
 type QueryCondition struct {
-	// Type is the query type (custom, sql, promql)
-	// +kubebuilder:validation:Enum=custom;sql;promql
+	// Type is the query type (custom, sql, promql, slo)
+	// +kubebuilder:validation:Enum=custom;sql;promql;slo
 	// +kubebuilder:default=custom
 	Type string `json:"type" yaml:"type"`
 
@@ -168,6 +229,56 @@ type QueryCondition struct {
 	// MultiTimeRange allows querying multiple time ranges
 	// +optional
 	MultiTimeRange []TimeRangeOffset `json:"multiTimeRange,omitempty"`
+
+	// PromQLWarningValue is the warning-level value for the PromQL comparison, sharing its operator
+	// +optional
+	PromQLWarningValue *float64 `json:"promqlWarningValue,omitempty"`
+
+	// PromQLRuleMode evaluates promql like a Prometheus alerting rule: every returned series fires
+	// +optional
+	PromQLRuleMode *bool `json:"promqlRuleMode,omitempty"`
+
+	// PromQLMultiAlert evaluates and notifies per returned series
+	// +optional
+	PromQLMultiAlert *bool `json:"promqlMultiAlert,omitempty"`
+
+	// SloCondition is what to watch on an SLO; required when type is slo
+	// +optional
+	SloCondition *SloCondition `json:"sloCondition,omitempty"`
+}
+
+// SloCondition fires on an SLO's error budget or burn rate instead of a query result
+type SloCondition struct {
+	// SloID is the objective to watch
+	// +kubebuilder:validation:MinLength=1
+	SloID string `json:"sloId"`
+
+	// Kind is what the threshold applies to: error_budget or burn_rate
+	// +kubebuilder:validation:Enum=error_budget;burn_rate
+	Kind string `json:"kind"`
+
+	// Operator compares against the thresholds: > or >=
+	// +kubebuilder:validation:Enum=>;>=
+	Operator string `json:"operator"`
+
+	// Critical is the critical threshold; must be greater than zero
+	Critical float64 `json:"critical"`
+
+	// Warning is the warning threshold, sharing operator with critical
+	// +optional
+	Warning *float64 `json:"warning,omitempty"`
+
+	// LongWindowSecs is the long evaluation window of a burn_rate alert
+	// +optional
+	LongWindowSecs *int64 `json:"longWindowSecs,omitempty"`
+
+	// ShortWindowSecs is the short evaluation window of a burn_rate alert, required with longWindowSecs
+	// +optional
+	ShortWindowSecs *int64 `json:"shortWindowSecs,omitempty"`
+
+	// MultiAlert evaluates and notifies per SLO group
+	// +optional
+	MultiAlert *bool `json:"multiAlert,omitempty"`
 }
 
 // TimeRangeOffset defines a time range offset for multi-time-range queries
@@ -190,6 +301,14 @@ type Aggregation struct {
 	// Having defines conditions on aggregated results
 	// +optional
 	Having *HavingCondition `json:"having,omitempty"`
+
+	// WarningValue is the warning-level threshold for the aggregate, sharing the operator and column of having
+	// +optional
+	WarningValue *float64 `json:"warningValue,omitempty"`
+
+	// MultiAlert evaluates and notifies per group instead of collapsing to one result
+	// +optional
+	MultiAlert *bool `json:"multiAlert,omitempty"`
 }
 
 // HavingCondition defines conditions on aggregated results
@@ -260,6 +379,14 @@ type TriggerCondition struct {
 	// +kubebuilder:default=false
 	// +optional
 	AlignTime bool `json:"alignTime,omitempty"`
+
+	// WarningThreshold is the warning threshold sharing operator with threshold; not on aggregation alerts
+	// +optional
+	WarningThreshold *int64 `json:"warningThreshold,omitempty"`
+
+	// NotifyOnWarning controls whether a warning-level match sends a notification (server default true)
+	// +optional
+	NotifyOnWarning *bool `json:"notifyOnWarning,omitempty"`
 }
 
 // OpenObserveAlertStatus defines the observed state of OpenObserveAlert
@@ -404,6 +531,27 @@ func (in *QueryCondition) DeepCopyInto(out *QueryCondition) {
 		*out = make([]TimeRangeOffset, len(*in))
 		copy(*out, *in)
 	}
+	out.PromQLWarningValue = copyPtr(in.PromQLWarningValue)
+	out.PromQLRuleMode = copyPtr(in.PromQLRuleMode)
+	out.PromQLMultiAlert = copyPtr(in.PromQLMultiAlert)
+	out.SloCondition = in.SloCondition.DeepCopy()
+}
+
+func (in *SloCondition) DeepCopyInto(out *SloCondition) {
+	*out = *in
+	out.Warning = copyPtr(in.Warning)
+	out.LongWindowSecs = copyPtr(in.LongWindowSecs)
+	out.ShortWindowSecs = copyPtr(in.ShortWindowSecs)
+	out.MultiAlert = copyPtr(in.MultiAlert)
+}
+
+func (in *SloCondition) DeepCopy() *SloCondition {
+	if in == nil {
+		return nil
+	}
+	out := new(SloCondition)
+	in.DeepCopyInto(out)
+	return out
 }
 
 func (in *QueryCondition) DeepCopy() *QueryCondition {
@@ -427,6 +575,8 @@ func (in *Aggregation) DeepCopyInto(out *Aggregation) {
 		*out = new(HavingCondition)
 		**out = **in
 	}
+	out.WarningValue = copyPtr(in.WarningValue)
+	out.MultiAlert = copyPtr(in.MultiAlert)
 }
 
 func (in *Aggregation) DeepCopy() *Aggregation {
@@ -471,6 +621,8 @@ func (in *TriggerCondition) DeepCopyInto(out *TriggerCondition) {
 		*out = new(int64)
 		**out = **in
 	}
+	out.WarningThreshold = copyPtr(in.WarningThreshold)
+	out.NotifyOnWarning = copyPtr(in.NotifyOnWarning)
 }
 
 func (in *TriggerCondition) DeepCopy() *TriggerCondition {
@@ -509,6 +661,19 @@ func (in *OpenObserveAlertSpec) DeepCopyInto(out *OpenObserveAlertSpec) {
 		*out = new(Deduplication)
 		(*in).DeepCopyInto(*out)
 	}
+	out.Template = copyPtr(in.Template)
+	out.PendingPeriodSec = copyPtr(in.PendingPeriodSec)
+	out.NotifyOnRecovery = copyPtr(in.NotifyOnRecovery)
+	out.RecoveryDestinations = copySlicePtr(in.RecoveryDestinations)
+	out.KeepFiringFor = copyPtr(in.KeepFiringFor)
+	out.SuppressRepeats = copyPtr(in.SuppressRepeats)
+	out.WarningDestinations = copySlicePtr(in.WarningDestinations)
+	out.RunbookURL = copyPtr(in.RunbookURL)
+	out.Priority = copyPtr(in.Priority)
+	out.Tags = copySlicePtr(in.Tags)
+	out.CreatesIncident = copyPtr(in.CreatesIncident)
+	out.Workflows = copySlicePtr(in.Workflows)
+	out.OncallTeam = copyPtr(in.OncallTeam)
 }
 
 func (in *OpenObserveAlertSpec) DeepCopy() *OpenObserveAlertSpec {

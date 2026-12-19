@@ -162,6 +162,21 @@ func TestRateLimitRetryGivesUpAfterMaxRetries(t *testing.T) {
 	}
 }
 
+func TestRateLimitRetriesFollowMaxRetries(t *testing.T) {
+	for _, tc := range []struct{ maxRetries, wantRequests int }{{0, maxRateLimitRetries + 1}, {2, 3}, {-1, 1}} {
+		rec, c := newRecorder(t, map[string]http.HandlerFunc{
+			"GET /api/default/functions": reply(http.StatusTooManyRequests, `{"error":"rate_limit_exceeded"}`),
+		})
+		c.MaxRetries = tc.maxRetries
+		if _, err := c.ListFunctions(context.Background(), "default"); err == nil {
+			t.Fatalf("MaxRetries %d: expected a 429 error", tc.maxRetries)
+		}
+		if n := rec.count(); n != tc.wantRequests {
+			t.Fatalf("MaxRetries %d: %d requests, want %d", tc.maxRetries, n, tc.wantRequests)
+		}
+	}
+}
+
 func TestOtherTooManyRequestsIsNotRetried(t *testing.T) {
 	rec, c := newRecorder(t, map[string]http.HandlerFunc{
 		"GET /api/default/functions": reply(http.StatusTooManyRequests, `{"error":"too many login attempts"}`),

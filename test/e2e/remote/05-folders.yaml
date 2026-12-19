@@ -1,0 +1,23 @@
+# Folders of this run, declared before the alerts and dashboards that use them by name.
+apiVersion: openobserve.ai/v1alpha1
+kind: Folder
+metadata:
+  name: __K__-folder-alerts
+spec:
+  configRef:
+    name: __K__-config
+  type: alerts
+  name: __P___alerts
+  description: o2e2e alerts folder
+  icon: "🧪"
+---
+apiVersion: openobserve.ai/v1alpha1
+kind: Folder
+metadata:
+  name: __K__-folder-dash-a
+spec:
+  configRef:
+    name: __K__-config
+  type: dashboards
+  name: __P___dash_a
+  description: o2e2e dashboards folder

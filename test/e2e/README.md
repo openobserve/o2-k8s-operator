@@ -17,10 +17,16 @@
    dependency order (all but `configs/` and `prometheusrules/`).
    `function-test-failure-example.yaml` must be rejected.
 6. Checks the operator logged no RBAC errors, `checks.sh` confirms every
-   resource exists in OpenObserve, and `updates.sh` confirms edits and folder
-   changes keep IDs and that renames are refused.
+   resource exists in OpenObserve (folders included), and `updates.sh` confirms
+   edits and folder changes keep IDs and that renames are refused.
+   `settings.sh` reads each optional alert setting, template kind and folder
+   icon back from the server, sets values through the API (as the UI would) and
+   checks an operator update keeps the ones the spec leaves unset, checks a
+   `Folder` that still holds alerts is not deleted (`FolderNotEmpty`), and
+   changes a template in OpenObserve and waits for the resync to undo it (the
+   suite runs the operator with `RESYNC_INTERVAL_SECONDS=60`).
 7. Deletes every resource and confirms OpenObserve is clean. In Helm mode it
-   then runs `helm uninstall` and checks the eight CRDs are kept
+   then runs `helm uninstall` and checks the nine CRDs are kept
    (`helm.sh/resource-policy: keep`) and no cluster-scoped object of the
    release remains.
 
@@ -93,9 +99,13 @@ The target is usually shared, so the script enforces its own safety rules:
   responses are retried with backoff and counted.
 
 It checks, per run: the server's `build_type` is accepted and the `Config` is
-Ready; every kind (`remote/*.yaml`: template, alert and pipeline destinations, a
-function with test events, five alerts, two pipelines, two dashboards, a
-`PrometheusRule` with its binding) becomes Ready; the server shows each object,
+Ready; every kind (`remote/*.yaml`: two folders, a custom and a content
+template, alert and pipeline destinations, a function with test events, six
+alerts including one with every optional notification setting, two pipelines,
+two dashboards, a `PrometheusRule` with its binding) becomes Ready; each set
+setting reaches the server and values set through the API survive an operator
+update; a `Folder` holding alerts is not deleted; a changed template is restored
+by the resync; on Enterprise, `createsIncident` reaches the server; the server shows each object,
 alerts disabled in their folder; a dashboard edit and folder move, an alert
 folder move and an alert field update keep the OpenObserve ID; `spec.name` is
 immutable; deleting the resources removes them from the server.

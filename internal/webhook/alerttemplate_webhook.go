@@ -3,6 +3,7 @@ package webhook
 import (
 	"context"
 	"fmt"
+	"k8s.io/apimachinery/pkg/api/equality"
 	"net/http"
 	"strings"
 
@@ -123,12 +124,7 @@ func (v *AlertTemplateValidator) Handle(ctx context.Context, req admission.Reque
 		if err := v.decoder.DecodeRaw(req.OldObject, oldTemplate); err == nil {
 			if err := v.decoder.Decode(req, newTemplate); err == nil {
 				// If only status or metadata changed, skip validation
-				if oldTemplate.Spec.Name == newTemplate.Spec.Name &&
-					oldTemplate.Spec.Title == newTemplate.Spec.Title &&
-					oldTemplate.Spec.Body == newTemplate.Spec.Body &&
-					oldTemplate.Spec.Type == newTemplate.Spec.Type &&
-					oldTemplate.Spec.Org == newTemplate.Spec.Org &&
-					oldTemplate.Spec.ConfigRef == newTemplate.Spec.ConfigRef {
+				if equality.Semantic.DeepEqual(oldTemplate.Spec, newTemplate.Spec) {
 					// Specs are the same, likely just a status update
 					log.V(1).Info("Skipping validation for status/metadata update",
 						"alertTemplate", newTemplate.Name)
@@ -223,7 +219,7 @@ func (v *AlertTemplateValidator) performComprehensiveValidation(ctx context.Cont
 	}
 
 	// 4. Validate template type
-	validTypes := []string{"http", "email"}
+	validTypes := []string{"http", "email", "sns"}
 	if alertTemplate.Spec.Type == "" {
 		errors = append(errors, "Alert template type cannot be empty")
 	} else if !contains(validTypes, alertTemplate.Spec.Type) {

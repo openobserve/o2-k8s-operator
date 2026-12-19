@@ -111,6 +111,7 @@ if [[ "$install_method" == helm ]]; then
   helm upgrade --install "$release" "$chart" --namespace "$ns" --create-namespace \
     --set image.repository=o2operator --set image.tag=e2e --set image.pullPolicy=IfNotPresent \
     --set "config.allowedEndpoints={${endpoint}}" --set config.allowInsecureEndpoints=true \
+    --set config.resyncIntervalSeconds=60 \
     --wait --timeout 5m
   kubectl -n "$ns" rollout status "deploy/${deploy}" --timeout=120s
 
@@ -127,6 +128,10 @@ if [[ "$install_method" == helm ]]; then
 else
   "${root}/deploy.sh" --image o2operator --tag e2e --image-pull-policy IfNotPresent \
     --allowed-endpoints "$endpoint" --allow-insecure-endpoints
+  # A short drift-correction interval, so settings.sh can watch a change made in OpenObserve being undone.
+  kubectl -n "$ns" patch configmap openobserve-operator-config --type merge -p '{"data":{"RESYNC_INTERVAL_SECONDS":"60"}}' >/dev/null
+  kubectl -n "$ns" rollout restart "deploy/${deploy}" >/dev/null
+  kubectl -n "$ns" rollout status "deploy/${deploy}" --timeout=180s
 fi
 
 # A Ready pod is not yet behind the Service: wait until the API server can reach the webhook.
@@ -208,6 +213,7 @@ apply_dir() {
 }
 
 log "examples"
+apply_dir folders.openobserve.ai folders
 apply_dir alerttemplates alerttemplates
 apply_dir destinations destinations
 apply_dir functions functions
@@ -228,10 +234,13 @@ log "server state"
 log "updates keep identity"
 "${root}/test/e2e/updates.sh" "$local_port" "$oo_user" "$oo_pass" "$ns" || fail "updates.sh"
 
+log "optional settings, UI-set values, folders and drift correction"
+"${root}/test/e2e/settings.sh" "$local_port" "$oo_user" "$oo_pass" "$ns" || fail "settings.sh"
+
 
 if [[ "${KEEP:-0}" != 1 ]]; then
   log "delete everything and check the server is clean"
-  for kind in dashboards pipelines alerts functions destinations alerttemplates; do
+  for kind in dashboards pipelines alerts functions destinations alerttemplates folders.openobserve.ai; do
     kubectl -n "$ns" delete "$kind" --all --wait=true --timeout=180s >/dev/null || fail "delete ${kind}"
   done
   "${root}/test/e2e/checks.sh" --deleted "$local_port" "$oo_user" "$oo_pass" "$ns" || fail "server not clean after delete"
@@ -241,10 +250,10 @@ if [[ "${KEEP:-0}" != 1 ]]; then
     kubectl -n "$ns" delete configs.openobserve.ai --all --wait=true --timeout=120s >/dev/null || fail "delete configs"
     helm uninstall "$release" --namespace "$ns" --wait --timeout 3m || fail "helm uninstall"
     kept=$(kubectl get crds -o name | grep -c '\.openobserve\.ai$' || true)
-    if [[ "$kept" == 8 ]]; then
-      echo "all 8 openobserve.ai CRDs kept (helm.sh/resource-policy: keep)"
+    if [[ "$kept" == 9 ]]; then
+      echo "all 9 openobserve.ai CRDs kept (helm.sh/resource-policy: keep)"
     else
-      fail "expected 8 openobserve.ai CRDs after helm uninstall, found ${kept}"
+      fail "expected 9 openobserve.ai CRDs after helm uninstall, found ${kept}"
     fi
     if left=$(kubectl get clusterroles,clusterrolebindings,validatingwebhookconfigurations -o name | grep "${release}") && [[ -n "$left" ]]; then
       fail "helm uninstall left cluster objects: ${left}"

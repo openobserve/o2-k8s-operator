@@ -145,7 +145,9 @@ func buildAlertPayload(alert *o2v1alpha1.OpenObserveAlert) map[string]interface{
 		queryCondition["aggregation"] = nil
 		queryCondition["search_event_type"] = nil
 
-		if cond, _, _, err := openobserve.AlertPromQLCondition(alert); err == nil {
+		if rm := alert.Spec.QueryCondition.PromQLRuleMode; rm != nil && *rm {
+			queryCondition["promql_rule_mode"] = true
+		} else if cond, _, _, err := openobserve.AlertPromQLCondition(alert); err == nil {
 			queryCondition["promql_condition"] = cond
 		}
 
@@ -243,6 +245,10 @@ func validateAlertPayloadSchema(payload map[string]interface{}) error {
 			return fmt.Errorf("promql query type requires non-empty 'promql' field")
 		}
 
+		// Rule mode carries no value comparison, so there is no promql_condition to check.
+		if ruleMode, _ := queryCondition["promql_rule_mode"].(bool); ruleMode {
+			break
+		}
 		// Validate promql_condition (required fields per schema)
 		promqlCond, ok := queryCondition["promql_condition"].(map[string]interface{})
 		if !ok {

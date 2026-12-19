@@ -26,7 +26,10 @@ the function and `spec.test.events` to OpenObserve's function test API before
 the resource is stored, and rejects it with `FUNCTION TEST FAILED` and the
 server's error if the run fails. The test checks that the function runs; it does
 not compare the output with expected values. If OpenObserve cannot be reached,
-the test is skipped. Each event is a YAML object or a string containing JSON;
+the test is skipped. OpenObserve Cloud blocks the test API (HTTP 403 `Access to
+this endpoint is blocked`): there the function is admitted with a warning that
+the test was not run, and the `TestPassed` condition is `Unknown` with reason
+`TestUnavailable`. Each event is a YAML object or a string containing JSON;
 the result is recorded in `status.testResults`.
 
 {{ example "examples/functions/function-with-test.yaml" }}

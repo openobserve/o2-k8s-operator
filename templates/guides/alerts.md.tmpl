@@ -98,6 +98,49 @@ Without `promqlCondition`, the operator uses `triggerCondition.operator` and
 `threshold` as the PromQL value comparison, sends a series gate of `>= 1`, and
 the webhook warns. Older manifests written that way keep working.
 
+`promqlWarningValue` adds a warning level sharing the operator of
+`promqlCondition`, and `promqlMultiAlert: true` evaluates and notifies per
+returned series.
+
+#### Rule mode
+
+`promqlRuleMode: true` evaluates the expression like a Prometheus alerting rule:
+every series it returns is firing, so the comparison belongs in the expression
+itself and the server refuses `promqlCondition`, `promqlWarningValue`,
+`aggregation`, `multiTimeRange` and `triggerCondition.warningThreshold` next to
+it. It needs `streamType: metrics` and a `>= 1` (or `> 0`) trigger, which is
+what the operator sends when `operator` and `threshold` are left out. With a
+`pendingPeriodSec`, set `promqlMultiAlert: true`: the server makes such an
+alert a per-series multi-alert, and refuses `createsIncident` on it.
+
+{{ example "examples/alerts/scheduled-promql-rule-mode-alert.yaml" }}
+
+### SLO
+
+`queryCondition.type: slo` reads a precomputed SLO instead of running a query,
+so it costs nothing to evaluate and fires on the numbers the SLO page shows.
+`queryCondition.sloCondition` names the SLO (`sloId`), what the threshold applies
+to (`kind: error_budget`, the percentage of the budget consumed, or
+`burn_rate`, multiples of the budget-neutral rate), `operator` (`>` or `>=`),
+`critical` (greater than zero) and an optional `warning`. A `burn_rate` alert
+needs both `longWindowSecs` and `shortWindowSecs`; an `error_budget` alert takes
+neither. An SLO alert has no count gate, so leave `triggerCondition.operator`
+and `threshold` out. The SLO itself is created in OpenObserve (or with the
+Terraform provider); the operator does not manage SLOs.
+
+```yaml
+queryCondition:
+  type: slo
+  sloCondition:
+    sloId: 3NfXyAbCdEf             # the SLO's ID in OpenObserve
+    kind: burn_rate
+    operator: ">"
+    critical: 14.4
+    warning: 6
+    longWindowSecs: 3600
+    shortWindowSecs: 300
+```
+
 ### Multiple time ranges
 
 `multiTimeRange` compares the query against earlier windows. Each `offset` is a
@@ -111,6 +154,14 @@ queryCondition:
     - offset: 1h
     - offset: 1d
 ```
+
+### Aggregation levels
+
+A custom alert's `aggregation` can carry a warning level, `warningValue`,
+sharing the operator and column of `having`, and `multiAlert: true` to evaluate
+and notify per `groupBy` group (the list must not be empty).
+
+{{ example "examples/alerts/scheduled-custom-multi-alert.yaml" }}
 
 ## Schedule
 
@@ -131,6 +182,33 @@ queryCondition:
 `frequencyType: hours` and `days` are deprecated. They are still accepted,
 converted to minutes (`frequency` x 60 or x 1440) and sent as `minutes`, and
 the webhook warns. Scheduled pipelines use the same rules.
+
+## Notification settings
+
+Each of these is sent only when set. Left unset, an update keeps the value
+stored on the server, so a setting made in the UI survives the operator and an
+operator upgrade. Lists take `[]` to clear them.
+
+| Field | Meaning |
+|---|---|
+| `triggerCondition.warningThreshold` | Warning level sharing `operator` with `threshold`; must be less severe. Not on aggregation alerts (use `aggregation.warningValue`) |
+| `triggerCondition.notifyOnWarning` | Whether a warning sends a notification (server default `true`) |
+| `warningDestinations` | Where warnings go instead of `destinations` (OpenObserve v1.3.0-rc1 or later) |
+| `template` | Template for every destination, overriding each destination's own |
+| `pendingPeriodSec` | Seconds the condition must hold before the alert fires |
+| `notifyOnRecovery` | Notify when a firing alert recovers (`false` on a new alert) |
+| `recoveryDestinations` | Where the recovery goes instead of `destinations`; needs `notifyOnRecovery: true` |
+| `keepFiringFor` | Seconds the condition must stay clear before recovering, 0 to 86400 |
+| `suppressRepeats` | Notify once per state change; honoured by Enterprise |
+| `runbookUrl` | An `http(s)` URL with a host, at most 2048 characters; `""` removes it |
+| `priority` | 1 (most urgent) to 5 |
+| `tags` | Selection tags |
+| `createsIncident`, `workflows`, `oncallTeam` | Incident and on-call integration (Enterprise) |
+
+A real-time alert takes none of the recovery settings, no pending period and no
+warning destinations; the webhook refuses them.
+
+{{ example "examples/alerts/scheduled-sql-alert-notification-settings.yaml" }}
 
 ## Other fields
 

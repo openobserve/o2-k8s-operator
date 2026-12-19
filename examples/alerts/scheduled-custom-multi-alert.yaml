@@ -1,0 +1,44 @@
+# A custom aggregation alert that evaluates each group separately (multiAlert) and has a
+# warning level (warningValue) below the critical having.value.
+apiVersion: openobserve.ai/v1alpha1
+kind: Alert
+metadata:
+  name: scheduled-custom-multi-alert
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-account
+  name: scheduled-custom-multi-alert
+  enabled: true
+  description: Error count per container
+  streamName: default
+  streamType: logs
+  isRealTime: false
+  folderName: test_alerts
+  queryCondition:
+    type: custom
+    conditions:
+      and:
+        - column: level
+          operator: "="
+          value: error
+          ignore_case: false
+    aggregation:
+      groupBy:
+        - k8s_container_name     # a multi-alert groups by these columns, so the list must not be empty
+      function: count
+      having:
+        column: _count
+        operator: ">="
+        value: 100               # critical
+      warningValue: 50           # warning, sharing operator and column
+      multiAlert: true
+  triggerCondition:
+    frequency: 5
+    frequencyType: minutes
+    period: 10
+    operator: ">="
+    threshold: 1
+    silence: 30
+  destinations:
+    - webhook-alert-dest

@@ -133,10 +133,12 @@ see [Deprecated fields](../index.md#deprecated-fields).
 
 ## A resource does not update in OpenObserve
 
-- The operator pushes a resource when its spec changes. Changing a label or
-  annotation does not push it again.
-- An alert or dashboard deleted from OpenObserve by hand is recreated the next
-  time the resource's spec changes.
+- The operator pushes a resource when its spec changes and again every
+  `RESYNC_INTERVAL_SECONDS` (10 minutes by default). Changing a label or
+  annotation does not push it sooner.
+- An alert or dashboard deleted from OpenObserve by hand is recreated at the
+  next spec change or resync.
+- A setting the spec leaves unset is never pushed: the server's value is kept.
 - Alert updates keep fields the resource does not cover, as stored in
   OpenObserve. Fields it covers are overwritten from the spec.
 
@@ -161,6 +163,7 @@ OpenObserve. Some deletions are blocked on purpose:
 | `AlertTemplate` | a destination uses it |
 | `Destination` | an alert uses it |
 | `Function` | OpenObserve reports pipelines using it |
+| `Folder` | the folder still holds dashboards, alerts or other objects (`Ready=False`, reason `FolderNotEmpty`, retried every minute) |
 
 Delete the dependants first. If a resource stays in `Terminating`:
 

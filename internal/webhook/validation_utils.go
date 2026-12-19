@@ -255,7 +255,7 @@ func TriggerScheduleErrors(field string, tc *v1.TriggerCondition) []string {
 
 // ValidateQueryType validates query type
 func (v *ValidationUtils) ValidateQueryType(queryType string) error {
-	validTypes := []string{"custom", "sql", "promql"}
+	validTypes := []string{"custom", "sql", "promql", "slo"}
 	for _, valid := range validTypes {
 		if queryType == valid {
 			return nil

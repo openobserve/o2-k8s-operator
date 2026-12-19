@@ -31,6 +31,8 @@ type PipelineReconciler struct {
 	Scheme      *runtime.Scheme
 	Recorder    record.EventRecorder
 	Concurrency int // Maximum number of concurrent reconciles
+	// ResyncInterval is how often a synced object is written again to correct drift; 0 turns it off
+	ResyncInterval time.Duration
 }
 
 // +kubebuilder:rbac:groups=openobserve.ai,resources=pipelines,verbs=get;list;watch;create;update;patch;delete
@@ -213,7 +215,8 @@ func (r *PipelineReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	}
 
 	// Check if pipeline needs to be synced (created or updated)
-	needsSync := pipeline.Status.OpenObservePipelineID == "" || pipeline.Status.ObservedGeneration != pipeline.Generation
+	needsSync := pipeline.Status.OpenObservePipelineID == "" || pipeline.Status.ObservedGeneration != pipeline.Generation ||
+		resyncDue(pipeline.Status.LastSyncTime, r.ResyncInterval)
 
 	if needsSync {
 		// Check if pipeline already exists in OpenObserve by listing and comparing names
@@ -347,7 +350,7 @@ func (r *PipelineReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		log.Info("Pipeline synced successfully")
 	}
 
-	return ctrl.Result{}, nil
+	return resyncResult(r.ResyncInterval), nil
 }
 
 func (r *PipelineReconciler) resolveConfig(ctx context.Context, pipeline *o2operator.OpenObservePipeline) (*o2operator.OpenObserveConfig, error) {

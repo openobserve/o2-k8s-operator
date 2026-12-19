@@ -1,0 +1,14 @@
+# A template for SNS destinations (type: sns).
+apiVersion: openobserve.ai/v1alpha1
+kind: AlertTemplate
+metadata:
+  name: sns-alert-template
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-account
+  name: sns-alert-notification
+  type: sns
+  title: "Alert {alert_name}"
+  body: |
+    Alert {alert_name} fired on {stream_name}: {alert_count} rows matched.

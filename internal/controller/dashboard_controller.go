@@ -27,6 +27,8 @@ type DashboardReconciler struct {
 	client.Client
 	Scheme      *runtime.Scheme
 	Concurrency int // Maximum number of concurrent reconciles
+	// ResyncInterval is how often a synced object is written again to correct drift; 0 turns it off
+	ResyncInterval time.Duration
 }
 
 // +kubebuilder:rbac:groups=openobserve.ai,resources=dashboards,verbs=get;list;watch;create;update;patch;delete
@@ -223,7 +225,8 @@ func (r *DashboardReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	log.Info("Resolved folder", "folderName", folderName, "folderID", folderID)
 
 	// Check if dashboard needs to be synced (created or updated)
-	needsSync := dashboard.Status.DashboardID == "" || dashboard.Status.ObservedGeneration != dashboard.Generation
+	needsSync := dashboard.Status.DashboardID == "" || dashboard.Status.ObservedGeneration != dashboard.Generation ||
+		resyncDue(dashboard.Status.LastSyncTime, r.ResyncInterval)
 
 	if needsSync {
 		// Create or update dashboard in OpenObserve
@@ -365,7 +368,7 @@ func (r *DashboardReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 		log.Info("Dashboard synced successfully")
 	}
 
-	return ctrl.Result{}, nil
+	return resyncResult(r.ResyncInterval), nil
 }
 
 // failSync records a failed sync on the dashboard's status and returns err for a retry

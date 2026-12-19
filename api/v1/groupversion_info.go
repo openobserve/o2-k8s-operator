@@ -26,6 +26,8 @@ func addToScheme(s *runtime.Scheme) error {
 	s.AddKnownTypeWithName(GroupVersion.WithKind("FunctionList"), &OpenObserveFunctionList{})
 	s.AddKnownTypeWithName(GroupVersion.WithKind("Pipeline"), &OpenObservePipeline{})
 	s.AddKnownTypeWithName(GroupVersion.WithKind("PipelineList"), &OpenObservePipelineList{})
+	s.AddKnownTypeWithName(GroupVersion.WithKind("Folder"), &OpenObserveFolder{})
+	s.AddKnownTypeWithName(GroupVersion.WithKind("FolderList"), &OpenObserveFolderList{})
 	s.AddKnownTypeWithName(GroupVersion.WithKind("PrometheusRuleBinding"), &PrometheusRuleBinding{})
 	s.AddKnownTypeWithName(GroupVersion.WithKind("PrometheusRuleBindingList"), &PrometheusRuleBindingList{})
 	metav1.AddToGroupVersion(s, GroupVersion)

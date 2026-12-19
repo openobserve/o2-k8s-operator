@@ -68,6 +68,7 @@ All kinds: `apiVersion: openobserve.ai/v1alpha1`, namespaced.
 | `Pipeline` | `o2pipeline` | Real-time or scheduled pipeline | [pipelines](references/pipelines.md) |
 | `Dashboard` | `o2dash` | Dashboard in a folder | [dashboards](references/dashboards.md) |
 | `PrometheusRuleBinding` | `prb` | OpenObserve alerts from `PrometheusRule`s | [prometheus-rules](references/prometheus-rules.md) |
+| `Folder` | `o2folder` | Folder of dashboards, alerts, reports, synthetics or downtimes | [folders](references/folders.md) |
 
 Every kind except `Config` has `spec.configRef.name` (and `namespace` for a
 `Config` elsewhere that lists this namespace in `spec.allowedNamespaces`).
@@ -87,8 +88,13 @@ Every kind except `Config` has `spec.configRef.name` (and `namespace` for a
 - **Status.** Every resource has a `Ready` condition whose message is the
   server's error. `metadata.generation` ahead of `status.observedGeneration`
   means the latest spec has not synced.
-- **Only spec changes push.** Labels and annotations do not. Updates keep the
-  OpenObserve ID of alerts and dashboards; folder changes move them.
+- **Spec changes push, and so does the resync** every `RESYNC_INTERVAL_SECONDS`
+  (default 600), which undoes changes made in the UI to fields the spec sets.
+  Labels and annotations do not push. Updates keep the OpenObserve ID of alerts
+  and dashboards; folder changes move them.
+- **Unset optional fields keep the server's value.** An alert's notification
+  settings, a template's `kind` and a folder's `icon` are sent only when set,
+  so a value made in the UI survives. Lists take `[]` to clear.
 - **Deprecated, accepted with a warning:** `frequencyType: hours|days` (sent as
   minutes), `rowTemplateType: json` (sent as `Json`), `Alert.spec.deduplication`
   (ignored by OpenObserve), a PromQL alert without `promqlCondition`.

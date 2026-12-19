@@ -1,0 +1,14 @@
+# An alerts folder. The alert examples put their alerts in "test_alerts", so this resource
+# owns that folder: it is created before the alerts and deleted once they are gone.
+apiVersion: openobserve.ai/v1alpha1
+kind: Folder
+metadata:
+  name: test-alerts-folder
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-account
+  type: alerts                 # dashboards, alerts, reports, synthetics or downtimes; cannot be changed
+  name: test_alerts            # the folder's name in OpenObserve; changing it renames the folder
+  description: Alerts managed by the Kubernetes operator
+  icon: "🚨"                   # an emoji or an o2: icon reference; "" removes it, unset keeps the UI's choice

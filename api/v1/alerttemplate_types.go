@@ -29,10 +29,16 @@ type OpenObserveAlertTemplateSpec struct {
 	// +kubebuilder:validation:Required
 	Body string `json:"body"`
 
-	// Type is the type of alert template (http or email only)
+	// Type is the channel the template renders for: http, email or sns
 	// +kubebuilder:validation:Required
-	// +kubebuilder:validation:Enum=http;email
+	// +kubebuilder:validation:Enum=http;email;sns
 	Type string `json:"type"`
+
+	// Kind is how OpenObserve renders the template: custom sends body as written, content renders a content spec
+	// per destination. Unset keeps the server's kind (custom on create).
+	// +kubebuilder:validation:Enum=custom;content
+	// +optional
+	Kind *string `json:"kind,omitempty"`
 
 	// IsDefault indicates if this is a default template
 	// +kubebuilder:default=false
@@ -89,6 +95,11 @@ type OpenObserveAlertTemplateList struct {
 func (in *OpenObserveAlertTemplateSpec) DeepCopyInto(out *OpenObserveAlertTemplateSpec) {
 	*out = *in
 	in.ConfigRef.DeepCopyInto(&out.ConfigRef)
+	if in.Kind != nil {
+		in, out := &in.Kind, &out.Kind
+		*out = new(string)
+		**out = **in
+	}
 }
 
 func (in *OpenObserveAlertTemplateSpec) DeepCopy() *OpenObserveAlertTemplateSpec {

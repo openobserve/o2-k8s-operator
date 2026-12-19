@@ -222,6 +222,8 @@ type OpenObservePipelineList struct {
 // DeepCopy methods
 func (in *PipelineSource) DeepCopyInto(out *PipelineSource) {
 	*out = *in
+	out.QueryCondition = in.QueryCondition.DeepCopy()
+	out.TriggerCondition = in.TriggerCondition.DeepCopy()
 }
 
 func (in *PipelineSource) DeepCopy() *PipelineSource {
@@ -307,7 +309,7 @@ func (in *OpenObservePipelineSpec) DeepCopyInto(out *OpenObservePipelineSpec) {
 		*out = new(int64)
 		**out = **in
 	}
-	out.Source = in.Source
+	in.Source.DeepCopyInto(&out.Source)
 	if in.Nodes != nil {
 		in, out := &in.Nodes, &out.Nodes
 		*out = make([]PipelineNode, len(*in))

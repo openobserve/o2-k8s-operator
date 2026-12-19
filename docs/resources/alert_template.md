@@ -15,6 +15,12 @@ filled in by OpenObserve when it sends a notification; each key of an alert's
 `contextAttributes` is also available. For `http` templates the body is the
 request payload, so quote placeholders where a JSON string is expected.
 
+`type` is `http`, `email` or `sns`. `kind` is `custom` (the body is sent as
+written) or `content` (the body is a content spec, a JSON object with a
+`title`, that OpenObserve renders into each destination's format). Left unset,
+`kind` keeps the server's value: `custom` on create, and a kind chosen in the UI
+afterwards. It needs OpenObserve v1.0.0 or later.
+
 `spec.name` is immutable: to rename a template, create a new resource and
 delete the old one. A template cannot be deleted while a `Destination` uses it.
 
@@ -76,6 +82,28 @@ spec:
   isDefault: false              # Whether this is the default template for this type
 ```
 
+A content template:
+
+```yaml
+# A content template: the body is a content spec (a JSON object with a title) that
+# OpenObserve renders into each destination's own message format. kind unset keeps the
+# server's kind (custom on create), so a kind chosen in the UI survives.
+apiVersion: openobserve.ai/v1alpha1
+kind: AlertTemplate
+metadata:
+  name: http-content-template
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-account
+  name: http-content-template
+  type: http
+  kind: content                # custom or content; needs OpenObserve v1.0.0 or later
+  title: "Alert {alert_name}"
+  body: |
+    {"title": "{alert_name} fired on {stream_name}", "text": "{alert_count} rows matched"}
+```
+
 ## Spec
 
 | Field | Type | Required | Default | Enum | Description |
@@ -85,10 +113,11 @@ spec:
 | `spec.configRef.name` | string | yes |  |  | Name of the OpenObserveConfig resource. |
 | `spec.configRef.namespace` | string |  |  |  | Namespace of the OpenObserveConfig resource (defaults to same namespace). |
 | `spec.isDefault` | boolean |  | `false` |  | Whether this is a default template. |
+| `spec.kind` | string |  |  | `custom`, `content` | How OpenObserve renders the template. custom sends body as written; content treats body as a content spec (a JSON object with a title) rendered into each destination's format. Unset keeps the server's kind (custom on create), so a kind set in the UI survives. Needs OpenObserve v1.0.0 or later. |
 | `spec.name` | string | yes |  |  | Unique identifier for the alert template. Constraints: pattern `^[a-zA-Z0-9_-]+$`; spec.name is the object's name in OpenObserve and cannot be changed; create a new resource instead. |
 | `spec.org` | string |  |  |  | Organization name to create the alert template in. If not specified, uses the organization from ConfigRef. |
 | `spec.title` | string | yes |  |  | Title of the alert template. |
-| `spec.type` | string | yes |  | `http`, `email` | Type of alert template (http or email only). |
+| `spec.type` | string | yes |  | `http`, `email`, `sns` | Channel the template renders for (http, email or sns). |
 
 ## Status
 

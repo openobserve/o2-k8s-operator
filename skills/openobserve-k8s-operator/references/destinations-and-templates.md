@@ -16,7 +16,8 @@ spec:
   configRef:
     name: openobserve-account
   name: slack-template         # immutable; at most 255 chars
-  type: http                   # http | email
+  type: http                   # http | email | sns
+  kind: custom                 # optional: custom | content; unset keeps the server's kind
   title: "Alert: {alert_name}" # required for email (subject); at most 500 chars
   body: |
     {"text": "{alert_name} fired on {stream_name}: {alert_count} rows"}
@@ -31,6 +32,9 @@ spec:
   `{severity}` are empty unless the alert defines them.
 - An `http` body is the request payload: write valid JSON and quote
   placeholders used as strings.
+- `kind: content` treats `body` as a content spec (a JSON object with a
+  `title`) rendered per destination; `custom` sends it as written. Needs server
+  v1.0.0+.
 - Built-in templates `prebuilt_slack` and `prebuilt_email` exist on the server
   and need no resource.
 - Cannot be deleted while a `Destination` uses it

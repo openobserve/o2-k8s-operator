@@ -172,6 +172,9 @@ func (v *AlertValidator) performComprehensiveValidation(ctx context.Context, ale
 		return errors
 	}
 
+	// 1a. Optional settings the server refuses in combination
+	errors = append(errors, alertSettingsErrors(alert, alert.Status.OpenObserveID == "")...)
+
 	// 2. Validate Alert Name
 	if err := validator.ValidateAlertName(alert.Spec.Name); err != nil {
 		errors = append(errors, fmt.Sprintf("Invalid alert name: %v", err))
@@ -531,9 +534,11 @@ func (v *AlertValidator) performComprehensiveValidation(ctx context.Context, ale
 	}
 	errors = append(errors, TriggerScheduleErrors("spec.triggerCondition", &tc)...)
 
-	// Validate operator
-	if err := validator.ValidateOperator(tc.Operator); err != nil {
-		errors = append(errors, err.Error())
+	// Validate operator; an slo alert compares in sloCondition and has none here
+	if alert.Spec.QueryCondition.Type != "slo" {
+		if err := validator.ValidateOperator(tc.Operator); err != nil {
+			errors = append(errors, err.Error())
+		}
 	}
 
 	// Validate silence period

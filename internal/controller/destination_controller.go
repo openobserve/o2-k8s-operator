@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -26,6 +27,8 @@ type DestinationReconciler struct {
 	client.Client
 	Scheme      *runtime.Scheme
 	Concurrency int // Maximum number of concurrent reconciles
+	// ResyncInterval is how often a synced object is written again to correct drift; 0 turns it off
+	ResyncInterval time.Duration
 }
 
 // +kubebuilder:rbac:groups=openobserve.ai,resources=destinations,verbs=get;list;watch;create;update;patch;delete
@@ -228,7 +231,8 @@ func (r *DestinationReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	}
 
 	// Check if destination needs to be synced (created or updated)
-	needsSync := destination.Status.ObservedGeneration != destination.Generation || orgChanged
+	needsSync := destination.Status.ObservedGeneration != destination.Generation || orgChanged ||
+		resyncDue(destination.Status.LastSyncTime, r.ResyncInterval)
 
 	if needsSync {
 		// Check if a destination with this name already exists
@@ -320,7 +324,7 @@ func (r *DestinationReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		}
 	}
 
-	return ctrl.Result{}, nil
+	return resyncResult(r.ResyncInterval), nil
 }
 
 // validateDestination validates the destination configuration

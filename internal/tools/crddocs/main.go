@@ -28,6 +28,7 @@ var resourceCRDs = map[string]string{
 	"pipeline":                "01-o2pipelines.crd.yaml",
 	"dashboard":               "01-o2dashboards.crd.yaml",
 	"prometheus_rule_binding": "01-o2prometheusrulebindings.crd.yaml",
+	"folder":                  "01-o2folders.crd.yaml",
 }
 
 // Schema is the subset of an OpenAPI v3 schema the reference tables show.

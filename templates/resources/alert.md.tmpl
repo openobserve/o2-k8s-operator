@@ -30,6 +30,19 @@ the trigger threshold is then the number of matching series:
 
 {{ example "examples/alerts/scheduled-promql-alert.yaml" }}
 
+A scheduled alert can also carry notification settings: warning levels, a
+pending period, recovery notifications, a per-alert template, a runbook link,
+priority and tags. Each is sent only when the spec sets it; left unset, an
+update keeps the value stored on the server, so a setting made in the UI
+survives the operator (and an operator upgrade). Lists such as `tags` take `[]`
+to clear them.
+
+{{ example "examples/alerts/scheduled-sql-alert-notification-settings.yaml" }}
+
+A PromQL alert in rule mode fires on every series the expression returns:
+
+{{ example "examples/alerts/scheduled-promql-rule-mode-alert.yaml" }}
+
 ## Spec
 
 {{ fields }}
@@ -51,3 +64,13 @@ the trigger threshold is then the number of matching series:
   `deduplication` (ignored by OpenObserve), and a PromQL alert without
   `promqlCondition`.
 - A `Destination` cannot be deleted while an alert uses it; delete the alert first.
+- `queryCondition.type: slo` watches an SLO's error budget or burn rate through
+  `queryCondition.sloCondition` and has no `triggerCondition` operator or
+  threshold. The SLO itself is created outside the operator.
+- The webhook refuses the combinations the server refuses: recovery settings,
+  a pending period or warning destinations on a real-time alert, recovery
+  destinations without `notifyOnRecovery`, `keepFiringFor` above a day, a
+  `warningThreshold` on an aggregation alert, rule mode outside a metrics
+  PromQL alert or next to a value comparison, and a runbook link that is not an
+  `http(s)` URL with a host.
+- `createsIncident`, `workflows` and `oncallTeam` need OpenObserve Enterprise.

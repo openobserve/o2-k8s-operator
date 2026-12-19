@@ -82,6 +82,21 @@ var alertTriggerCRDKeys = []string{
 	"timezone", "tolerance_in_secs",
 }
 
+// alertOptionalKeys, alertQueryOptionalKeys and alertTriggerOptionalKeys are owned only when the spec sets them;
+// an unset one keeps the stored value, so a setting made in the UI survives an operator update or upgrade.
+var alertOptionalKeys = []string{
+	"template", "pending_period_sec", "notify_on_recovery", "recovery_destinations", "keep_firing_for",
+	"suppress_repeats", "warning_destinations", "runbook_url", "priority", "tags", "creates_incident", "workflows",
+	"oncall_team",
+}
+
+var alertQueryOptionalKeys = []string{"promql_warning_value", "promql_rule_mode", "promql_multi_alert", "slo_condition"}
+
+var alertTriggerOptionalKeys = []string{"warning_threshold", "notify_on_warning"}
+
+// alertAggregationOptionalKeys are aggregation fields kept from the stored alert when the spec leaves them unset.
+var alertAggregationOptionalKeys = []string{"warning_value", "multi_alert"}
+
 // alertReadOnlyKeys are server-maintained fields that an update must not send back.
 var alertReadOnlyKeys = []string{"id", "owner", "last_triggered_at", "last_satisfied_at", "updated_at", "last_edited_by"}
 
@@ -163,6 +178,9 @@ type Client struct {
 	sleep func(ctx context.Context, d time.Duration) error
 	// MaxResponseBytes caps every response body read through the client; 0 means the default
 	MaxResponseBytes int64
+	// MaxRetries is how often a rate-limited request (429 rate_limit_exceeded) is retried; 0 means the default of
+	// 5, a negative value turns retries off
+	MaxRetries int
 	// ctx bounds the methods that take no context; nil means context.Background()
 	ctx context.Context
 }
@@ -259,6 +277,21 @@ type AlertPayload struct {
 	OrgID             string                `json:"org_id"`
 	FolderID          string                `json:"folder_id,omitempty"`
 	Deduplication     interface{}           `json:"deduplication,omitempty"`
+
+	// Optional settings, sent only when the spec sets them (see alertOptionalKeys)
+	Template             *string   `json:"template,omitempty"`
+	PendingPeriodSec     *int64    `json:"pending_period_sec,omitempty"`
+	NotifyOnRecovery     *bool     `json:"notify_on_recovery,omitempty"`
+	RecoveryDestinations *[]string `json:"recovery_destinations,omitempty"`
+	KeepFiringFor        *int64    `json:"keep_firing_for,omitempty"`
+	SuppressRepeats      *bool     `json:"suppress_repeats,omitempty"`
+	WarningDestinations  *[]string `json:"warning_destinations,omitempty"`
+	RunbookURL           *string   `json:"runbook_url,omitempty"`
+	Priority             *int64    `json:"priority,omitempty"`
+	Tags                 *[]string `json:"tags,omitempty"`
+	CreatesIncident      *bool     `json:"creates_incident,omitempty"`
+	Workflows            *[]string `json:"workflows,omitempty"`
+	OncallTeam           *string   `json:"oncall_team,omitempty"`
 }
 
 // AlertQueryCondition represents the query condition (matches o2api.json schema)
@@ -272,6 +305,11 @@ type AlertQueryCondition struct {
 	VRLFunction     *string     `json:"vrl_function,omitempty"`
 	SearchEventType interface{} `json:"search_event_type,omitempty"`
 	MultiTimeRange  interface{} `json:"multi_time_range,omitempty"`
+
+	PromQLWarningValue *float64    `json:"promql_warning_value,omitempty"`
+	PromQLRuleMode     *bool       `json:"promql_rule_mode,omitempty"`
+	PromQLMultiAlert   *bool       `json:"promql_multi_alert,omitempty"`
+	SloCondition       interface{} `json:"slo_condition,omitempty"`
 }
 
 // AlertAggregation represents aggregation settings
@@ -301,6 +339,9 @@ type AlertTriggerCondition struct {
 	Threshold       int64   `json:"threshold"`
 	Timezone        *string `json:"timezone"`
 	ToleranceInSecs *int64  `json:"tolerance_in_secs"`
+
+	WarningThreshold *int64 `json:"warning_threshold,omitempty"`
+	NotifyOnWarning  *bool  `json:"notify_on_warning,omitempty"`
 }
 
 // AlertResponse represents the API response
@@ -315,6 +356,8 @@ type FolderResponse struct {
 	FolderID    string `json:"folderId"`
 	Name        string `json:"name"`
 	Description string `json:"description"`
+	// Icon is a Unicode emoji or an "o2:" icon reference; nil when the server has none
+	Icon *string `json:"icon,omitempty"`
 }
 
 // FolderListResponse represents the API response for listing folders
@@ -355,6 +398,17 @@ func (c *Client) Do(ctx context.Context, req *http.Request) (*http.Response, err
 	return c.doRequest(ctx, req)
 }
 
+// maxRetries resolves MaxRetries: 0 is the default, a negative value is none.
+func (c *Client) maxRetries() int {
+	switch {
+	case c.MaxRetries < 0:
+		return 0
+	case c.MaxRetries == 0:
+		return maxRateLimitRetries
+	}
+	return c.MaxRetries
+}
+
 // doRequest executes an HTTP request with rate limiting, retrying OpenObserve rate-limit refusals
 func (c *Client) doRequest(ctx context.Context, req *http.Request) (*http.Response, error) {
 	if ctx == nil {
@@ -372,7 +426,7 @@ func (c *Client) doRequest(ctx context.Context, req *http.Request) (*http.Respon
 			return resp, err
 		}
 		resp.Body = c.limitBody(resp.Body)
-		if resp.StatusCode != http.StatusTooManyRequests || attempt >= maxRateLimitRetries {
+		if resp.StatusCode != http.StatusTooManyRequests || attempt >= c.maxRetries() {
 			return resp, nil
 		}
 
@@ -635,6 +689,7 @@ func MergeAlertForUpdate(current, desired map[string]interface{}) map[string]int
 		delete(body, k)
 	}
 	overlayKeys(body, desired, alertCRDKeys)
+	overlayIfSet(body, desired, alertOptionalKeys)
 
 	curQC, _ := current["query_condition"].(map[string]interface{})
 	desQC, _ := desired["query_condition"].(map[string]interface{})
@@ -647,7 +702,9 @@ func MergeAlertForUpdate(current, desired map[string]interface{}) map[string]int
 			}
 		}
 		overlayKeys(qc, desQC, alertQueryCRDKeys)
+		overlayIfSet(qc, desQC, alertQueryOptionalKeys)
 		keepSQLAggregation(qc, curQC)
+		keepAggregationSettings(qc, curQC)
 		body["query_condition"] = qc
 	}
 
@@ -659,6 +716,7 @@ func MergeAlertForUpdate(current, desired map[string]interface{}) map[string]int
 			tc[k] = v
 		}
 		overlayKeys(tc, desTC, alertTriggerCRDKeys)
+		overlayIfSet(tc, desTC, alertTriggerOptionalKeys)
 		body["trigger_condition"] = tc
 	}
 
@@ -678,6 +736,35 @@ func overlayKeys(dst, src map[string]interface{}, keys []string) {
 			dst[k] = v
 		} else {
 			delete(dst, k)
+		}
+	}
+}
+
+// overlayIfSet sets each key that src sets on dst and leaves the others as stored
+func overlayIfSet(dst, src map[string]interface{}, keys []string) {
+	for _, k := range keys {
+		if v, ok := src[k]; ok {
+			dst[k] = v
+		}
+	}
+}
+
+// keepAggregationSettings carries the stored aggregation's warning value and multi-alert flag into a desired
+// aggregation of the same query type that leaves them unset.
+func keepAggregationSettings(qc, current map[string]interface{}) {
+	if current == nil || current["type"] != qc["type"] {
+		return
+	}
+	des, _ := qc["aggregation"].(map[string]interface{})
+	cur, _ := current["aggregation"].(map[string]interface{})
+	if des == nil || cur == nil {
+		return
+	}
+	for _, k := range alertAggregationOptionalKeys {
+		if _, set := des[k]; !set {
+			if v, ok := cur[k]; ok {
+				des[k] = v
+			}
 		}
 	}
 }
@@ -1815,6 +1902,20 @@ func (c *Client) buildAlertPayload(org string, alert *o2operator.OpenObserveAler
 		payload.TzOffset = *alert.Spec.TzOffset
 	}
 
+	payload.Template = alert.Spec.Template
+	payload.PendingPeriodSec = alert.Spec.PendingPeriodSec
+	payload.NotifyOnRecovery = alert.Spec.NotifyOnRecovery
+	payload.RecoveryDestinations = alert.Spec.RecoveryDestinations
+	payload.KeepFiringFor = alert.Spec.KeepFiringFor
+	payload.SuppressRepeats = alert.Spec.SuppressRepeats
+	payload.WarningDestinations = alert.Spec.WarningDestinations
+	payload.RunbookURL = alert.Spec.RunbookURL
+	payload.Priority = alert.Spec.Priority
+	payload.Tags = alert.Spec.Tags
+	payload.CreatesIncident = alert.Spec.CreatesIncident
+	payload.Workflows = alert.Spec.Workflows
+	payload.OncallTeam = alert.Spec.OncallTeam
+
 	// Real-time alerts only support the "custom" query type.
 	queryType := alert.Spec.QueryCondition.Type
 	if alert.Spec.IsRealTime && queryType != "custom" {
@@ -1834,12 +1935,37 @@ func (c *Client) buildAlertPayload(org string, alert *o2operator.OpenObserveAler
 	case "promql":
 		promql := alert.Spec.QueryCondition.PromQL
 		payload.QueryCondition.PromQL = &promql
-		cond, op, threshold, err := AlertPromQLCondition(alert)
-		if err != nil {
-			return nil, err
+		if rm := alert.Spec.QueryCondition.PromQLRuleMode; rm != nil && *rm {
+			// Rule mode fires on every returned series, so the server refuses a value comparison and wants ">= 1".
+			if triggerOperator == "" {
+				triggerOperator = ">="
+			}
+			if triggerOperator == ">=" && triggerThreshold == 0 {
+				triggerThreshold = 1
+			}
+		} else {
+			cond, op, threshold, err := AlertPromQLCondition(alert)
+			if err != nil {
+				return nil, err
+			}
+			payload.QueryCondition.PromQLCondition = cond
+			triggerOperator, triggerThreshold = op, threshold
 		}
-		payload.QueryCondition.PromQLCondition = cond
-		triggerOperator, triggerThreshold = op, threshold
+		payload.QueryCondition.PromQLWarningValue = alert.Spec.QueryCondition.PromQLWarningValue
+		payload.QueryCondition.PromQLRuleMode = alert.Spec.QueryCondition.PromQLRuleMode
+		payload.QueryCondition.PromQLMultiAlert = alert.Spec.QueryCondition.PromQLMultiAlert
+
+	case "slo":
+		if sc := alert.Spec.QueryCondition.SloCondition; sc != nil {
+			payload.QueryCondition.SloCondition = sloConditionPayload(sc)
+		}
+		// An SLO alert has no count gate; send the neutral trigger the server expects when none is set.
+		if triggerOperator == "" {
+			triggerOperator = ">="
+		}
+		if triggerThreshold == 0 {
+			triggerThreshold = 1
+		}
 
 	case "custom":
 		if alert.Spec.QueryCondition.SQL != "" {
@@ -1891,6 +2017,12 @@ func (c *Client) buildAlertPayload(org string, alert *o2operator.OpenObserveAler
 				"ignore_case": agg.Having.IgnoreCase,
 			}
 		}
+		if agg.WarningValue != nil {
+			aggregationMap["warning_value"] = *agg.WarningValue
+		}
+		if agg.MultiAlert != nil {
+			aggregationMap["multi_alert"] = *agg.MultiAlert
+		}
 		payload.QueryCondition.Aggregation = aggregationMap
 	}
 
@@ -1912,9 +2044,35 @@ func (c *Client) buildAlertPayload(org string, alert *o2operator.OpenObserveAler
 		Threshold:       triggerThreshold,
 		Timezone:        timezone,
 		ToleranceInSecs: alert.Spec.TriggerCondition.ToleranceInSecs,
+
+		WarningThreshold: alert.Spec.TriggerCondition.WarningThreshold,
+		NotifyOnWarning:  alert.Spec.TriggerCondition.NotifyOnWarning,
 	}
 
 	return payload, nil
+}
+
+// sloConditionPayload is the wire form of an SLO condition; optional fields are sent only when set.
+func sloConditionPayload(sc *o2operator.SloCondition) map[string]interface{} {
+	out := map[string]interface{}{
+		"slo_id":   sc.SloID,
+		"kind":     sc.Kind,
+		"operator": sc.Operator,
+		"critical": sc.Critical,
+	}
+	if sc.Warning != nil {
+		out["warning"] = *sc.Warning
+	}
+	if sc.LongWindowSecs != nil {
+		out["long_window_secs"] = *sc.LongWindowSecs
+	}
+	if sc.ShortWindowSecs != nil {
+		out["short_window_secs"] = *sc.ShortWindowSecs
+	}
+	if sc.MultiAlert != nil {
+		out["multi_alert"] = *sc.MultiAlert
+	}
+	return out
 }
 
 // encodeVRL base64-encodes a VRL function as the server expects, or returns nil when empty
@@ -2569,7 +2727,18 @@ func (c *Client) ResolveOrgIdentifier(ctx context.Context, orgName string) (stri
 	if orgName == "default" || orgName == "" {
 		return "default", nil
 	}
+	if id, ok := c.cachedOrgIdentifier(orgName); ok {
+		return id, nil
+	}
+	id, err := c.resolveOrgIdentifier(ctx, orgName)
+	if err == nil {
+		c.storeOrgIdentifier(orgName, id)
+	}
+	return id, err
+}
 
+// resolveOrgIdentifier lists the organizations and matches orgName by name, then by identifier.
+func (c *Client) resolveOrgIdentifier(ctx context.Context, orgName string) (string, error) {
 	orgsResp, err := c.ListOrganizations(ctx)
 	if err != nil {
 		return "", fmt.Errorf("failed to list organizations: %w", err)
@@ -3495,6 +3664,9 @@ func (c *Client) GetFunctionDependencies(ctx context.Context, org, functionName 
 	return depResp.List, nil
 }
 
+// ErrFunctionTestUnavailable marks a server that blocks the function test API, as OpenObserve Cloud does.
+var ErrFunctionTestUnavailable = errors.New("the server does not allow function test runs")
+
 // TestFunction tests a VRL function with provided events
 func (c *Client) TestFunction(ctx context.Context, org, functionCode string, events []interface{}) (string, error) {
 	return c.TestFunctionWithType(ctx, org, functionCode, 0, events)
@@ -3532,6 +3704,9 @@ func (c *Client) TestFunctionWithType(ctx context.Context, org, functionCode str
 		return "", fmt.Errorf("failed to read response: %w", readErr)
 	}
 
+	if resp.StatusCode == http.StatusForbidden && strings.Contains(string(body), "Access to this endpoint is blocked") {
+		return "", fmt.Errorf("%w: status %d, body: %s", ErrFunctionTestUnavailable, resp.StatusCode, string(body))
+	}
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("function test failed: status %d, body: %s", resp.StatusCode, string(body))
 	}
@@ -3572,6 +3747,8 @@ type AlertTemplate struct {
 	Body      string `json:"body"`
 	Type      string `json:"type"`
 	IsDefault bool   `json:"isDefault"`
+	// Kind is custom or content; left out, the server picks custom on create and keeps the stored kind on update
+	Kind *string `json:"kind,omitempty"`
 }
 
 // AlertTemplateResponse represents the API response for alert templates
@@ -3676,6 +3853,7 @@ func (c *Client) CreateAlertTemplate(ctx context.Context, org string, alertTempl
 		Body:      alertTemplate.Spec.Body,
 		Type:      alertTemplate.Spec.Type,
 		IsDefault: alertTemplate.Spec.IsDefault,
+		Kind:      alertTemplate.Spec.Kind,
 	}
 
 	body, err := json.Marshal(payload)
@@ -3727,6 +3905,7 @@ func (c *Client) UpdateAlertTemplate(ctx context.Context, org, templateName stri
 		Body:      alertTemplate.Spec.Body,
 		Type:      alertTemplate.Spec.Type,
 		IsDefault: alertTemplate.Spec.IsDefault,
+		Kind:      alertTemplate.Spec.Kind,
 	}
 
 	body, err := json.Marshal(payload)

@@ -10,6 +10,7 @@ dst="${root}/skills/openobserve-k8s-operator/examples"
 # source under examples/  ->  destination under the skill's examples/
 files=(
   "configs/service-account-example.yaml          complete-stack/01-config.yaml"
+  "folders/alerts-folder.yaml                    complete-stack/01-folder.yaml"
   "alerttemplates/http-alert-template.yaml       complete-stack/02-alert-template.yaml"
   "destinations/http-alert-destination.yaml      complete-stack/03-alert-destination.yaml"
   "destinations/pipeline-openobserve-destination.yaml complete-stack/03-pipeline-destination.yaml"
@@ -17,6 +18,8 @@ files=(
   "alerts/scheduled-sql-logs-alert.yaml          complete-stack/05-alert-sql.yaml"
   "alerts/scheduled-promql-alert.yaml            complete-stack/05-alert-promql.yaml"
   "alerts/real-time-logs-alert.yaml              complete-stack/05-alert-realtime.yaml"
+  "alerts/scheduled-sql-alert-notification-settings.yaml complete-stack/05-alert-notification-settings.yaml"
+  "alerts/scheduled-promql-rule-mode-alert.yaml  complete-stack/05-alert-promql-rule-mode.yaml"
   "pipelines/real-time-pipeline2.yaml            complete-stack/06-pipeline-realtime.yaml"
   "pipelines/sql-query-pipeline1.yaml            complete-stack/06-pipeline-scheduled-sql.yaml"
   "dashboards/dashboardWithVariables.yaml        complete-stack/07-dashboard.yaml"

@@ -40,8 +40,23 @@ condition (`kubectl describe`).
 | `alert name must be at least 3 characters long` / `must start with alphanumeric` | 3-100 chars, `^[a-zA-Z0-9][a-zA-Z0-9_-]*$` |
 | `Frequency must be between 1 and 1440` / `Period cannot exceed 1440` / `Silence period cannot exceed 10080` | Stay within the limits |
 | `cron is required when ... frequencyType is cron` / `cron expression must have 5 or 6 fields` | Add a valid `cron` |
+| `spec.recoveryDestinations: a new alert starts with recovery notifications off` | Set `notifyOnRecovery: true` |
+| `spec.<field>: a real-time alert ...` (pendingPeriodSec, notifyOnRecovery, keepFiringFor, suppressRepeats, warningDestinations, recoveryDestinations) | Remove it or make the alert scheduled |
+| `spec.queryCondition.promqlRuleMode: ...` | See the rule-mode rules in alerts.md |
+| `spec.queryCondition.sloCondition: ...` / `an slo alert has no count gate` | See the SLO rules in alerts.md |
+| `spec.runbookUrl: ...` | An `http(s)://` URL with a host |
+| `429 Request limit reached for organizations` (Cloud) | Fixed by the operator's org cache (`O2_ORG_CACHE_TTL`); with an older operator apply objects one at a time |
 | `Real-time alerts cannot have deduplication enabled` | Drop `deduplication` |
 | Warning: `frequencyType "hours" is deprecated; it is sent as ... minutes` | Use `minutes` or `cron` |
+
+## Folders
+
+| Reason / message | Fix |
+|---|---|
+| `FolderExists` ... `set spec.adopt: true to manage it` | Adopt it, or pick another name |
+| `FolderNotEmpty` ... `still holds N alerts` | Move or delete the folder's contents; deletion is retried every minute |
+| `default is the built-in folder` | Do not manage the default folder |
+| `spec.type cannot be changed` | Create a new Folder |
 
 ## Templates and destinations
 
@@ -59,6 +74,7 @@ condition (`kubectl describe`).
 | Message | Fix |
 |---|---|
 | `FUNCTION TEST FAILED` | Fix the VRL; the server's error follows |
+| Warning `spec.test was not run: the OpenObserve server does not allow function test runs` | OpenObserve Cloud blocks the test API; the function is stored untested (`TestPassed` Unknown, `TestUnavailable`) |
 | `function should return a value (typically ends with '.')` | End the program with `.` |
 | `Function '...' does not exist in OpenObserve` | Create the Function first (use its `spec.name`) |
 | `Stream '...' of type '...' is already in use by pipeline '...'` / `a realtime pipeline '...' ... already uses source stream` | One real-time pipeline per source stream |

@@ -3,6 +3,7 @@ package webhook
 import (
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -128,21 +129,22 @@ func (v *FunctionValidator) Handle(ctx context.Context, req admission.Request) a
 	}
 
 	// Perform all validations
-	validationErrors := v.performComprehensiveValidation(ctx, function, o2Client, org)
+	var warnings []string
+	validationErrors := v.performComprehensiveValidation(ctx, function, o2Client, org, &warnings)
 
 	if len(validationErrors) > 0 {
 		errMsg := fmt.Sprintf("Validation failed:\n%s", strings.Join(validationErrors, "\n"))
 		log.Info("Denying function due to validation errors",
 			"function", function.Name,
 			"errors", validationErrors)
-		return admission.Denied(errMsg)
+		return admission.Denied(errMsg).WithWarnings(warnings...)
 	}
 
 	log.Info("All validations passed successfully", "function", function.Name)
-	return admission.Allowed("")
+	return admission.Allowed("").WithWarnings(warnings...)
 }
 
-func (v *FunctionValidator) performComprehensiveValidation(ctx context.Context, function *o2operator.OpenObserveFunction, o2Client *openobserve.Client, org string) []string {
+func (v *FunctionValidator) performComprehensiveValidation(ctx context.Context, function *o2operator.OpenObserveFunction, o2Client *openobserve.Client, org string, warnings *[]string) []string {
 	var errors []string
 	log := log.FromContext(ctx)
 	var orgIdentifier string // Initialize to empty string
@@ -228,7 +230,10 @@ func (v *FunctionValidator) performComprehensiveValidation(ctx context.Context, 
 				}
 
 				testResult, err := o2Client.TestFunctionWithType(ctx, orgIdentifier, function.Spec.Function, function.Spec.TransType, testEvents)
-				if err != nil {
+				if stderrors.Is(err, openobserve.ErrFunctionTestUnavailable) {
+					// OpenObserve Cloud blocks the test API; the function is still stored, just untested.
+					*warnings = append(*warnings, fmt.Sprintf("spec.test was not run: the OpenObserve server does not allow function test runs (%v)", err))
+				} else if err != nil {
 					// Don't fail on test errors if it's a connectivity issue
 					if strings.Contains(err.Error(), "context deadline exceeded") ||
 						strings.Contains(err.Error(), "connection refused") {

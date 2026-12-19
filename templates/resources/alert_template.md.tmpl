@@ -14,6 +14,12 @@ filled in by OpenObserve when it sends a notification; each key of an alert's
 `contextAttributes` is also available. For `http` templates the body is the
 request payload, so quote placeholders where a JSON string is expected.
 
+`type` is `http`, `email` or `sns`. `kind` is `custom` (the body is sent as
+written) or `content` (the body is a content spec, a JSON object with a
+`title`, that OpenObserve renders into each destination's format). Left unset,
+`kind` keeps the server's value: `custom` on create, and a kind chosen in the UI
+afterwards. It needs OpenObserve v1.0.0 or later.
+
 `spec.name` is immutable: to rename a template, create a new resource and
 delete the old one. A template cannot be deleted while a `Destination` uses it.
 
@@ -22,6 +28,10 @@ Short names: {{ range $i, $n := .ShortNames }}{{ if $i }}, {{ end }}`{{ $n }}`{{
 ## Example Usage
 
 {{ example "examples/alerttemplates/http-alert-template.yaml" }}
+
+A content template:
+
+{{ example "examples/alerttemplates/http-content-template.yaml" }}
 
 ## Spec
 

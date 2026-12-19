@@ -12,7 +12,9 @@ that names its `spec.name`. With `spec.test.enabled: true`, the webhook asks
 OpenObserve to run the function on `spec.test.events` and rejects the resource
 if the run fails, so a broken function never reaches a pipeline
 ([function-test-failure-example.yaml](../../examples/functions/function-test-failure-example.yaml)
-is rejected by design).
+is rejected by design). On a server that blocks the test API, such as
+OpenObserve Cloud, the function is admitted with a warning instead, and its
+`TestPassed` condition is `Unknown` with reason `TestUnavailable`.
 
 `spec.name` is immutable. A function cannot be deleted while OpenObserve
 reports pipelines using it; `status.dependencies` lists them.

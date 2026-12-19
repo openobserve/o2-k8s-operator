@@ -29,6 +29,8 @@ type AlertReconciler struct {
 	Scheme            *runtime.Scheme
 	Concurrency       int           // Maximum number of concurrent reconciles
 	ReconcileInterval time.Duration // How often to reconcile (default: 1 minute)
+	// ResyncInterval is how often a synced alert is written again to correct drift; 0 turns it off
+	ResyncInterval time.Duration
 }
 
 // +kubebuilder:rbac:groups=openobserve.ai,resources=alerts,verbs=get;list;watch;create;update;patch;delete
@@ -208,7 +210,8 @@ func (r *AlertReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	// 2. Update if generation changed (spec was modified)
 	// The controller will reconcile based on ReconcileInterval (default 1 minute)
 	// External deletions will be detected during update (404 error)
-	needsSync := alert.Status.OpenObserveID == "" || alert.Status.ObservedGeneration != alert.Generation
+	needsSync := alert.Status.OpenObserveID == "" || alert.Status.ObservedGeneration != alert.Generation ||
+		resyncDue(alert.Status.LastSyncTime, r.ResyncInterval)
 
 	if !needsSync {
 		// Already in sync - skip unnecessary API calls

@@ -154,3 +154,46 @@ spec:
     silence: 60
   destinations:
     - __P___dest
+---
+apiVersion: openobserve.ai/v1alpha1
+kind: Alert
+metadata:
+  name: __K__-alert-settings
+spec:
+  configRef:
+    name: __K__-config
+  name: __P___alert_settings
+  enabled: false
+  description: o2e2e notification settings
+  streamName: __P___logs
+  streamType: logs
+  isRealTime: false
+  folderName: __P___alerts
+  queryCondition:
+    type: sql
+    sql: SELECT count(*) AS total FROM "__P___logs" WHERE level = 'error'
+  triggerCondition:
+    frequency: 60
+    frequencyType: minutes
+    period: 60
+    operator: ">="
+    threshold: 1000000
+    warningThreshold: 500000
+    notifyOnWarning: true
+    silence: 60
+  destinations:
+    - __P___dest
+  warningDestinations:
+    - __P___dest
+  template: __P___tpl
+  pendingPeriodSec: 300
+  notifyOnRecovery: true
+  recoveryDestinations:
+    - __P___dest
+  keepFiringFor: 600
+  suppressRepeats: true
+  runbookUrl: https://example.com/o2e2e/runbook
+  priority: 3
+  tags:
+    - o2e2e
+    - __P__

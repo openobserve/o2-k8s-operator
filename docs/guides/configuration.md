@@ -51,6 +51,7 @@ Each controller processes this many resources in parallel.
 | `config.concurrency.config` | `CONFIG_CONTROLLER_CONCURRENCY` | 1 |
 | `config.concurrency.dashboard` | `DASHBOARD_CONTROLLER_CONCURRENCY` | 1 |
 | `config.concurrency.promrule` | `PROMRULE_CONTROLLER_CONCURRENCY` | 1 |
+| `config.concurrency.folder` | `FOLDER_CONTROLLER_CONCURRENCY` | 1 |
 
 ## Intervals
 
@@ -58,6 +59,26 @@ Each controller processes this many resources in parallel.
 |------------|----------|---------|---------|
 | `config.reconcileIntervalSeconds` | `RECONCILE_INTERVAL_SECONDS` | 60 | How often each `Alert` is requeued |
 | `config.promruleReconcileIntervalSeconds` | `PROMRULE_RECONCILE_INTERVAL_SECONDS` | 60 | How often each `PrometheusRuleBinding` resyncs |
+| `config.resyncIntervalSeconds` | `RESYNC_INTERVAL_SECONDS` | 600 | Drift correction: how often a synced object is written again; 0 turns it off |
+| `config.orgCacheTTL` | `O2_ORG_CACHE_TTL` | `5m` | How long a resolved organization identifier is reused; `0` turns the cache off |
+
+### Drift correction
+
+Every synced alert, alert template, destination, function, pipeline, dashboard
+and folder is written to OpenObserve again once `RESYNC_INTERVAL_SECONDS` have
+passed since its last sync, which undoes changes made in the UI or the API to
+the fields its spec sets. Fields the spec leaves unset are read back and kept,
+as on any update. The checks are spread by up to a tenth of the interval, and
+each write costs one or two API calls per object, paced by the rate limit
+below; raise the interval for a large number of objects, or set `0` to sync only
+on spec changes. A `PrometheusRuleBinding` resyncs on its own interval.
+
+### Organization lookups
+
+Webhooks and controllers turn an organization name into its identifier by
+listing `/api/organizations`. The answer is cached per endpoint and credential
+for `O2_ORG_CACHE_TTL`, because OpenObserve Cloud rate-limits that endpoint
+(`429 Request limit reached for organizations`). Failed lookups are not cached.
 
 ## HTTP client
 

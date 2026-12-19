@@ -119,6 +119,30 @@ installed with a Helm chart, and lives in its own repository.
 
 ### Added
 
+- **`Folder`** (`folders.openobserve.ai`): a folder of dashboards, alerts,
+  reports, synthetics or downtimes with its description and icon. An existing
+  folder of the same name is adopted only with `spec.adopt: true`
+  (`Ready=False`, reason `FolderExists`, otherwise), and a folder that still
+  holds anything is not deleted (`FolderNotEmpty`). Other resources keep
+  `folderName`.
+- **Alert notification settings**, at parity with the Terraform provider:
+  `template`, `pendingPeriodSec`, `notifyOnRecovery`, `recoveryDestinations`,
+  `keepFiringFor`, `suppressRepeats`, `warningDestinations`, `runbookUrl`,
+  `priority`, `tags`, `triggerCondition.warningThreshold` and
+  `notifyOnWarning`, `queryCondition.promqlWarningValue`, `promqlRuleMode`,
+  `promqlMultiAlert`, `aggregation.warningValue` and `multiAlert`, SLO alerts
+  (`queryCondition.type: slo` with `sloCondition`), and the Enterprise
+  `createsIncident`, `workflows` and `oncallTeam`. Each is sent only when set,
+  so a value set in the UI survives the operator and its upgrade; the webhook
+  refuses the combinations the server refuses.
+- `AlertTemplate` `kind` (`custom` or `content`; unset keeps the server's) and
+  `type: sns`.
+- `pkg/openobserve`: `Client.MaxRetries` sets how often a request refused with
+  429 `rate_limit_exceeded` is retried (0 keeps the default of 5, a negative
+  value turns retries off), for callers such as the `o2` CLI.
+- **Drift correction**: every synced alert, template, destination, function,
+  pipeline, dashboard and folder is written again every
+  `RESYNC_INTERVAL_SECONDS` (default 600; `0` turns it off).
 - `scheduled` alerts and pipelines accept `frequencyType: cron` with a cron
   expression.
 - SNS alert destinations (`sns_topic_arn`, `aws_region`).
@@ -130,6 +154,16 @@ installed with a Helm chart, and lives in its own repository.
 
 ### Fixed
 
+- **Organization lookups are cached** per endpoint and credential for
+  `O2_ORG_CACHE_TTL` (default 5m). Every webhook call and reconcile used to list
+  `/api/organizations`, which OpenObserve Cloud rate-limits, so applying a few
+  resources at once was refused with `429 Request limit reached for
+  organizations`.
+- **A `Function` with `spec.test` is admitted on servers that block the test
+  API** (OpenObserve Cloud answers 403 `Access to this endpoint is blocked`),
+  with a warning that the test was not run, instead of being rejected.
+- A deep copy of a `Pipeline` shared its scheduled source's query and trigger
+  with the original.
 - **A `Dashboard` without `spec.org` now goes to its `Config`'s organization.**
   The CRD defaulted `spec.org` to `default`, so the Config fallback never
   applied: on OpenObserve Cloud, or any server whose organization is not

@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"strings"
 	"time"
@@ -29,6 +30,8 @@ type FunctionReconciler struct {
 	client.Client
 	Scheme      *runtime.Scheme
 	Concurrency int // Maximum number of concurrent reconciles
+	// ResyncInterval is how often a synced object is written again to correct drift; 0 turns it off
+	ResyncInterval time.Duration
 }
 
 // +kubebuilder:rbac:groups=openobserve.ai,resources=functions,verbs=get;list;watch;create;update;patch;delete
@@ -222,7 +225,16 @@ func (r *FunctionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	if function.Spec.Test != nil && function.Spec.Test.Enabled && function.Status.TestResults == nil {
 		log.Info("Running function test during reconciliation", "functionName", function.Spec.Name)
 		testResult, err := r.testFunction(ctx, o2Client, org, function)
-		if err != nil {
+		if stderrors.Is(err, openobserve.ErrFunctionTestUnavailable) {
+			// The server blocks test runs (OpenObserve Cloud); store the function untested rather than never.
+			function.Status.TestResults = &o2operator.TestResults{
+				Success:  false,
+				TestedAt: &metav1.Time{Time: metav1.Now().Time},
+				Message:  "not run: the OpenObserve server does not allow function test runs",
+			}
+			r.setCondition(function, "TestPassed", metav1.ConditionUnknown, "TestUnavailable",
+				"The OpenObserve server does not allow function test runs, so spec.test was skipped")
+		} else if err != nil {
 			log.Error(err, "Function test failed during reconciliation")
 			function.Status.TestResults = &o2operator.TestResults{
 				Success:  false,
@@ -238,19 +250,22 @@ func (r *FunctionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 			return ctrl.Result{}, err
 		}
 
-		function.Status.TestResults = &o2operator.TestResults{
-			Success:  true,
-			TestedAt: &metav1.Time{Time: metav1.Now().Time},
-			Message:  testResult,
+		if err == nil {
+			function.Status.TestResults = &o2operator.TestResults{
+				Success:  true,
+				TestedAt: &metav1.Time{Time: metav1.Now().Time},
+				Message:  testResult,
+			}
+			r.setCondition(function, "TestPassed", metav1.ConditionTrue, "TestSucceeded", "Function test passed successfully")
+			log.Info("Function test passed during reconciliation", "functionName", function.Spec.Name)
 		}
-		r.setCondition(function, "TestPassed", metav1.ConditionTrue, "TestSucceeded", "Function test passed successfully")
-		log.Info("Function test passed during reconciliation", "functionName", function.Spec.Name)
 	} else if function.Spec.Test != nil && function.Spec.Test.Enabled {
 		log.V(1).Info("Skipping test during reconciliation - already tested by webhook", "functionName", function.Spec.Name)
 	}
 
 	// Check if function needs to be synced (created or updated)
-	needsSync := function.Status.OpenObserveFunctionID == "" || function.Status.ObservedGeneration != function.Generation
+	needsSync := function.Status.OpenObserveFunctionID == "" || function.Status.ObservedGeneration != function.Generation ||
+		resyncDue(function.Status.LastSyncTime, r.ResyncInterval)
 
 	if needsSync {
 		// Create or update function in OpenObserve
@@ -344,7 +359,7 @@ func (r *FunctionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		}
 	}
 
-	return ctrl.Result{}, nil
+	return resyncResult(r.ResyncInterval), nil
 }
 
 // checkAndDeleteFunction checks for dependencies and deletes the function

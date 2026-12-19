@@ -610,6 +610,83 @@ Without `promqlCondition`, the operator uses `triggerCondition.operator` and
 `threshold` as the PromQL value comparison, sends a series gate of `>= 1`, and
 the webhook warns. Older manifests written that way keep working.
 
+`promqlWarningValue` adds a warning level sharing the operator of
+`promqlCondition`, and `promqlMultiAlert: true` evaluates and notifies per
+returned series.
+
+#### Rule mode
+
+`promqlRuleMode: true` evaluates the expression like a Prometheus alerting rule:
+every series it returns is firing, so the comparison belongs in the expression
+itself and the server refuses `promqlCondition`, `promqlWarningValue`,
+`aggregation`, `multiTimeRange` and `triggerCondition.warningThreshold` next to
+it. It needs `streamType: metrics` and a `>= 1` (or `> 0`) trigger, which is
+what the operator sends when `operator` and `threshold` are left out. With a
+`pendingPeriodSec`, set `promqlMultiAlert: true`: the server makes such an
+alert a per-series multi-alert, and refuses `createsIncident` on it.
+
+```yaml
+# A PromQL alert in rule mode: every series the expression returns fires, as in a
+# Prometheus alerting rule, so the comparison is part of the expression and there is
+# no promqlCondition. The trigger must stay ">= 1" (or "> 0").
+apiVersion: openobserve.ai/v1alpha1
+kind: Alert
+metadata:
+  name: scheduled-promql-rule-mode-alert
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-account
+  name: scheduled-promql-rule-mode-alert
+  enabled: true
+  description: Any instance above 90% CPU
+  streamName: cpu_usage_seconds_total
+  streamType: metrics          # rule mode needs a metrics stream
+  isRealTime: false
+  folderName: test_alerts
+  queryCondition:
+    type: promql
+    promql: cpu_usage_seconds_total > 0.9
+    promqlRuleMode: true
+    promqlMultiAlert: true     # one alert per series; required with pendingPeriodSec in rule mode
+  triggerCondition:
+    frequency: 5
+    frequencyType: minutes
+    period: 5
+    operator: ">="
+    threshold: 1
+    silence: 30
+  pendingPeriodSec: 120
+  destinations:
+    - webhook-alert-dest
+```
+
+### SLO
+
+`queryCondition.type: slo` reads a precomputed SLO instead of running a query,
+so it costs nothing to evaluate and fires on the numbers the SLO page shows.
+`queryCondition.sloCondition` names the SLO (`sloId`), what the threshold applies
+to (`kind: error_budget`, the percentage of the budget consumed, or
+`burn_rate`, multiples of the budget-neutral rate), `operator` (`>` or `>=`),
+`critical` (greater than zero) and an optional `warning`. A `burn_rate` alert
+needs both `longWindowSecs` and `shortWindowSecs`; an `error_budget` alert takes
+neither. An SLO alert has no count gate, so leave `triggerCondition.operator`
+and `threshold` out. The SLO itself is created in OpenObserve (or with the
+Terraform provider); the operator does not manage SLOs.
+
+```yaml
+queryCondition:
+  type: slo
+  sloCondition:
+    sloId: 3NfXyAbCdEf             # the SLO's ID in OpenObserve
+    kind: burn_rate
+    operator: ">"
+    critical: 14.4
+    warning: 6
+    longWindowSecs: 3600
+    shortWindowSecs: 300
+```
+
 ### Multiple time ranges
 
 `multiTimeRange` compares the query against earlier windows. Each `offset` is a
@@ -622,6 +699,59 @@ queryCondition:
   multiTimeRange:
     - offset: 1h
     - offset: 1d
+```
+
+### Aggregation levels
+
+A custom alert's `aggregation` can carry a warning level, `warningValue`,
+sharing the operator and column of `having`, and `multiAlert: true` to evaluate
+and notify per `groupBy` group (the list must not be empty).
+
+```yaml
+# A custom aggregation alert that evaluates each group separately (multiAlert) and has a
+# warning level (warningValue) below the critical having.value.
+apiVersion: openobserve.ai/v1alpha1
+kind: Alert
+metadata:
+  name: scheduled-custom-multi-alert
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-account
+  name: scheduled-custom-multi-alert
+  enabled: true
+  description: Error count per container
+  streamName: default
+  streamType: logs
+  isRealTime: false
+  folderName: test_alerts
+  queryCondition:
+    type: custom
+    conditions:
+      and:
+        - column: level
+          operator: "="
+          value: error
+          ignore_case: false
+    aggregation:
+      groupBy:
+        - k8s_container_name     # a multi-alert groups by these columns, so the list must not be empty
+      function: count
+      having:
+        column: _count
+        operator: ">="
+        value: 100               # critical
+      warningValue: 50           # warning, sharing operator and column
+      multiAlert: true
+  triggerCondition:
+    frequency: 5
+    frequencyType: minutes
+    period: 10
+    operator: ">="
+    threshold: 1
+    silence: 30
+  destinations:
+    - webhook-alert-dest
 ```
 
 ## Schedule
@@ -643,6 +773,80 @@ queryCondition:
 `frequencyType: hours` and `days` are deprecated. They are still accepted,
 converted to minutes (`frequency` x 60 or x 1440) and sent as `minutes`, and
 the webhook warns. Scheduled pipelines use the same rules.
+
+## Notification settings
+
+Each of these is sent only when set. Left unset, an update keeps the value
+stored on the server, so a setting made in the UI survives the operator and an
+operator upgrade. Lists take `[]` to clear them.
+
+| Field | Meaning |
+|---|---|
+| `triggerCondition.warningThreshold` | Warning level sharing `operator` with `threshold`; must be less severe. Not on aggregation alerts (use `aggregation.warningValue`) |
+| `triggerCondition.notifyOnWarning` | Whether a warning sends a notification (server default `true`) |
+| `warningDestinations` | Where warnings go instead of `destinations` (OpenObserve v1.3.0-rc1 or later) |
+| `template` | Template for every destination, overriding each destination's own |
+| `pendingPeriodSec` | Seconds the condition must hold before the alert fires |
+| `notifyOnRecovery` | Notify when a firing alert recovers (`false` on a new alert) |
+| `recoveryDestinations` | Where the recovery goes instead of `destinations`; needs `notifyOnRecovery: true` |
+| `keepFiringFor` | Seconds the condition must stay clear before recovering, 0 to 86400 |
+| `suppressRepeats` | Notify once per state change; honoured by Enterprise |
+| `runbookUrl` | An `http(s)` URL with a host, at most 2048 characters; `""` removes it |
+| `priority` | 1 (most urgent) to 5 |
+| `tags` | Selection tags |
+| `createsIncident`, `workflows`, `oncallTeam` | Incident and on-call integration (Enterprise) |
+
+A real-time alert takes none of the recovery settings, no pending period and no
+warning destinations; the webhook refuses them.
+
+```yaml
+# A scheduled SQL alert with the optional notification settings. Each one is sent only
+# when set: left out, an update keeps the value on the server, so a setting made in the
+# UI survives the operator.
+apiVersion: openobserve.ai/v1alpha1
+kind: Alert
+metadata:
+  name: scheduled-sql-settings-alert
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-account
+  name: scheduled-sql-settings-alert
+  enabled: true
+  description: Error rate with warning and critical levels
+  streamName: default
+  streamType: logs
+  isRealTime: false
+  folderName: test_alerts
+  queryCondition:
+    type: sql
+    sql: SELECT count(*) AS total FROM "default" WHERE level = 'error'
+  triggerCondition:
+    frequency: 5
+    frequencyType: minutes
+    period: 10
+    operator: ">="
+    threshold: 100             # critical
+    warningThreshold: 50       # warning, sharing the operator; must be less severe
+    notifyOnWarning: true
+    silence: 30
+  destinations:
+    - webhook-alert-dest
+  warningDestinations:         # warnings go here instead of destinations
+    - webhook-alert-dest
+  template: http-critical-alert   # overrides each destination's own template
+  pendingPeriodSec: 300        # the condition must hold for 5 minutes before firing
+  notifyOnRecovery: true
+  recoveryDestinations:
+    - webhook-alert-dest
+  keepFiringFor: 600           # stay firing until the condition has been clear for 10 minutes
+  suppressRepeats: true        # notify once per state change (honoured by Enterprise)
+  runbookUrl: https://runbooks.example.com/error-rate
+  priority: 2                  # 1 (most urgent) to 5
+  tags:
+    - team:platform
+    - env:prod
+```
 
 ## Other fields
 

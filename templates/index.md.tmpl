@@ -81,6 +81,7 @@ All kinds are in the `openobserve.ai/v1alpha1` API group and are namespaced.
 | [`Pipeline`](resources/pipeline.md) | `o2pipeline` | Real-time and scheduled pipelines |
 | [`Dashboard`](resources/dashboard.md) | `o2dash`, `o2dashboard` | Dashboards, placed in a folder |
 | [`PrometheusRuleBinding`](resources/prometheus_rule_binding.md) | `prb` | Syncs `PrometheusRule` objects into OpenObserve alerts |
+| [`Folder`](resources/folder.md) | `o2folder` | Folders of dashboards, alerts, reports, synthetics or downtimes |
 
 Every resource other than `Config` names its `Config` in `spec.configRef`
 (`name`, plus `namespace` when the `Config` is in another namespace and grants
@@ -89,8 +90,13 @@ suite applies them against a live OpenObserve on every change.
 
 ## How changes are applied
 
-- A resource is pushed to OpenObserve when it is created and whenever its spec
-  changes (`metadata.generation`). Label and annotation changes do not push it.
+- A resource is pushed to OpenObserve when it is created, whenever its spec
+  changes (`metadata.generation`), and again every `RESYNC_INTERVAL_SECONDS`
+  (10 minutes by default) to undo changes made outside Kubernetes. Label and
+  annotation changes do not push it.
+- Optional settings a spec leaves unset (an alert's priority, a template's
+  kind, a folder's icon) keep the value stored on the server, so a value set in
+  the UI survives the operator.
 - Updating an `Alert` or `Dashboard` keeps its OpenObserve ID. Alert updates read
   the stored alert first, so settings the resource does not cover (for example,
   ones made in the UI) are kept.

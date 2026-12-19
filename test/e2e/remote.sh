@@ -68,7 +68,8 @@ call() {
   for attempt in 1 2 3 4; do
     sleep 0.3
     CODE="$(printf 'user = "%s:%s"\n' "$user" "$pass" |
-      curl -sS -K - -X "$method" -o "${work}/body" -w '%{http_code}' --max-time 60 "$@" "${endpoint}${path}" || echo 000)"
+      curl -sS -K - -X "$method" -o "${work}/body" -w '%{http_code}' --max-time 60 "$@" "${endpoint}${path}" || true)"
+    [[ "$CODE" =~ ^[0-9]{3}$ ]] || CODE=000
     BODY="$(cat "${work}/body" 2>/dev/null || true)"
     [[ "$CODE" == 429 ]] || break
     throttled=$((throttled + 1))
@@ -78,13 +79,40 @@ call() {
   rm -f "${work}/body"
 }
 
-# get PATH: GET that must succeed.
+# get PATH: GET that must succeed; a dropped connection or a 5xx is tried again, since a GET changes nothing.
 get() {
-  call GET "$1"
-  [[ "$CODE" == 2* ]] || { echo "GET $1 answered ${CODE}: ${BODY:0:300}" >&2; return 1; }
+  local try
+  for try in 1 2 3; do
+    call GET "$1"
+    [[ "$CODE" == 2* ]] && return 0
+    [[ "$CODE" == 000 || "$CODE" == 5* ]] || break
+    echo "GET $1 answered ${CODE} (try ${try}), retrying" >&2
+    sleep $((try * 3))
+  done
+  echo "GET $1 answered ${CODE}: ${BODY:0:300}" >&2
+  return 1
 }
 
 is_ours() { [[ -n "$1" && "$1" == "${P}"* ]]; }
+
+# guarded_put NAME PATH BODY: replaces an object of this run, standing in for a change made in the UI.
+guarded_put() {
+  local name="$1" path="$2" body="$3"
+  if ! is_ours "$name"; then
+    echo "REFUSED to change '${name}': it does not start with ${P}" >&2
+    failures=$((failures + 1))
+    return 1
+  fi
+  call PUT "$path" -H 'Content-Type: application/json' --data-binary "$body"
+  [[ "$CODE" == 2* ]] || { echo "PUT ${name} answered ${CODE}: ${BODY:0:300}" >&2; return 1; }
+}
+
+# expect LABEL JSON JQ WANT records whether the jq expression over JSON prints WANT.
+expect() {
+  local got
+  got=$(jq -c "$3" <<<"$2" 2>/dev/null || echo "<jq error>")
+  if [[ "$got" == "$4" ]]; then pass "$1 = $got"; else failc "$1 = $got, want $4"; fi
+}
 
 # guarded_delete NAME PATH: deletes only objects whose name starts with the run prefix.
 guarded_delete() {
@@ -245,7 +273,7 @@ teardown() {
   trap - EXIT
   if ((cluster_up)); then
     log "teardown: delete the custom resources through the operator"
-    for kind in prometheusrulebindings dashboards pipelines alerts functions destinations alerttemplates; do
+    for kind in prometheusrulebindings dashboards pipelines alerts functions destinations alerttemplates folders.openobserve.ai; do
       kubectl -n "$ns" delete "$kind" --all --wait=true --timeout=180s >/dev/null 2>&1 || echo "delete ${kind} did not finish"
     done
   fi
@@ -364,6 +392,7 @@ kubectl wait --for condition=established --timeout=60s crd/prometheusrules.monit
 helm upgrade --install "$release" "$chart" --namespace "$ns" --create-namespace \
   --set image.repository=o2operator --set image.tag=e2e --set image.pullPolicy=IfNotPresent \
   --set "config.allowedEndpoints={${endpoint}}" --set config.allowInsecureEndpoints=false \
+  --set config.resyncIntervalSeconds=60 \
   --wait --timeout 5m >/dev/null
 kubectl -n "$ns" rollout status "deploy/${release}" --timeout=120s
 
@@ -437,7 +466,7 @@ for d in "${work}"/docs/*.yaml; do
   fi
   sleep 3
 done
-for kind in alerttemplates destinations functions alerts pipelines dashboards prometheusrulebindings; do
+for kind in folders.openobserve.ai alerttemplates destinations functions alerts pipelines dashboards prometheusrulebindings; do
   for res in $(kget "$kind" -o name); do
     if kubectl -n "$ns" wait --for=condition=Ready "$res" --timeout=180s >/dev/null 2>&1; then
       pass "ready: ${res}"
@@ -535,8 +564,135 @@ for res in "function/${K}-fn" "pipeline/${K}-pipe-sql" "alerttemplate/${K}-tpl" 
   fi
 done
 
+log "optional settings reach the server"
+aid=$(kget alert/"${K}-alert-settings" -o jsonpath='{.status.openobserveId}')
+get "/api/v2/${org}/alerts/${aid}" >/dev/null || true
+a="$BODY"
+expect "settings: template" "$a" .template "\"${P}_tpl\""
+expect "settings: pending_period_sec" "$a" .pending_period_sec 300
+expect "settings: notify_on_recovery" "$a" .notify_on_recovery true
+expect "settings: recovery_destinations" "$a" .recovery_destinations "[\"${P}_dest\"]"
+expect "settings: keep_firing_for" "$a" .keep_firing_for 600
+expect "settings: suppress_repeats" "$a" .suppress_repeats true
+if [[ "$(jq -c .warning_destinations <<<"$a")" == null ]]; then
+  diffc "settings: warning_destinations dropped by this server (needs OpenObserve v1.3.0-rc1 or later)"
+else
+  expect "settings: warning_destinations" "$a" .warning_destinations "[\"${P}_dest\"]"
+fi
+expect "settings: runbook_url" "$a" .runbook_url '"https://example.com/o2e2e/runbook"'
+expect "settings: priority" "$a" .priority 3
+expect "settings: tags" "$a" '.tags | sort' "[\"o2e2e\",\"${P}\"]"
+expect "settings: trigger warning_threshold" "$a" .trigger_condition.warning_threshold 500000
+expect "settings: trigger notify_on_warning" "$a" .trigger_condition.notify_on_warning true
+expect "settings: still disabled" "$a" .enabled false
+get "/api/${org}/alerts/templates/${P}_tpl_content" >/dev/null || true
+expect "template kind content" "$BODY" .kind '"content"'
+fid=$(kget folder.openobserve.ai/"${K}-folder-alerts" -o jsonpath='{.status.folderId}')
+get "/api/v2/${org}/folders/alerts/${fid}" >/dev/null || true
+expect "folder icon from the spec" "$BODY" .icon '"🧪"'
+
+if [[ "$edition" == enterprise ]]; then
+  log "Enterprise-only alert setting: createsIncident"
+  incident="apiVersion: openobserve.ai/v1alpha1
+kind: Alert
+metadata:
+  name: ${K}-alert-incident
+spec:
+  configRef:
+    name: ${K}-config
+  name: ${P}_alert_incident
+  enabled: false
+  createsIncident: true
+  streamName: ${P}_logs
+  streamType: logs
+  isRealTime: false
+  folderName: ${P}_alerts
+  queryCondition:
+    type: sql
+    sql: SELECT count(*) AS total FROM \"${P}_logs\"
+  triggerCondition: {frequency: 60, frequencyType: minutes, period: 60, operator: \">=\", threshold: 1000000, silence: 60}
+  destinations: [${P}_dest]"
+  if apply_doc "$incident" 2>"${work}/err"; then
+    if kubectl -n "$ns" wait --for=condition=Ready "alert/${K}-alert-incident" --timeout=120s >/dev/null 2>&1; then
+      get "/api/v2/${org}/alerts/$(kget "alert/${K}-alert-incident" -o jsonpath='{.status.openobserveId}')" >/dev/null || true
+      expect "enterprise: creates_incident" "$BODY" .creates_incident true
+    else
+      diffc "enterprise: createsIncident alert not Ready: $(kget "alert/${K}-alert-incident" -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}')"
+    fi
+  else
+    diffc "enterprise: createsIncident refused at admission: $(head -c 300 "${work}/err")"
+  fi
+fi
+
+log "a value set in the UI survives an operator update when the spec leaves it unset"
+res="alert/${K}-alert-sql"
+aid=$(kget "$res" -o jsonpath='{.status.openobserveId}')
+afid=$(kget "$res" -o jsonpath='{.status.folderId}')
+if get "/api/v2/${org}/alerts/${aid}" >/dev/null; then
+  ui=$(jq -c 'del(.id, .owner, .last_triggered_at, .last_satisfied_at, .updated_at, .last_edited_by)
+    | .priority = 4 | .tags = ["o2e2e-ui"] | .runbook_url = "https://example.com/o2e2e/ui" | .pending_period_sec = 60' <<<"$BODY")
+  if guarded_put "${P}_alert_sql" "/api/v2/${org}/alerts/${aid}?folder=${afid}" "$ui"; then
+    kubectl -n "$ns" patch "$res" --type=merge -p '{"spec":{"description":"o2e2e edited after a UI change"}}' >/dev/null 2>&1 || true
+    wait_synced "$res" || true
+    get "/api/v2/${org}/alerts/${aid}" >/dev/null || true
+    expect "ui: operator update applied" "$BODY" .description '"o2e2e edited after a UI change"'
+    expect "ui: priority kept" "$BODY" .priority 4
+    expect "ui: tags kept" "$BODY" .tags '["o2e2e-ui"]'
+    expect "ui: runbook_url kept" "$BODY" .runbook_url '"https://example.com/o2e2e/ui"'
+    expect "ui: pending_period_sec kept" "$BODY" .pending_period_sec 60
+    expect "ui: still disabled" "$BODY" .enabled false
+  else
+    failc "ui: could not change ${P}_alert_sql through the API"
+  fi
+fi
+res="alerttemplate/${K}-tpl-content"
+kubectl -n "$ns" patch "$res" --type=json -p '[{"op":"remove","path":"/spec/kind"},{"op":"replace","path":"/spec/body","value":"{\"title\": \"o2e2e edited\"}"}]' >/dev/null 2>&1 || true
+wait_synced "$res" || true
+get "/api/${org}/alerts/templates/${P}_tpl_content" >/dev/null || true
+expect "ui: template edited" "$BODY" '.body | fromjson | .title' '"o2e2e edited"'
+expect "ui: template kind kept when spec.kind is removed" "$BODY" .kind '"content"'
+res="folder.openobserve.ai/${K}-folder-dash-a"
+dfid=$(kget "$res" -o jsonpath='{.status.folderId}')
+if guarded_put "${P}_dash_a" "/api/v2/${org}/folders/dashboards/${dfid}" "{\"name\":\"${P}_dash_a\",\"description\":\"o2e2e dashboards folder\",\"icon\":\"o2:redis\"}"; then
+  kubectl -n "$ns" patch "$res" --type=merge -p '{"spec":{"description":"o2e2e edited after a UI icon change"}}' >/dev/null 2>&1 || true
+  wait_synced "$res" || true
+  get "/api/v2/${org}/folders/dashboards/${dfid}" >/dev/null || true
+  expect "ui: folder description updated" "$BODY" .description '"o2e2e edited after a UI icon change"'
+  expect "ui: folder icon kept" "$BODY" .icon '"o2:redis"'
+fi
+
+log "a Folder that still holds alerts is not deleted"
+kubectl -n "$ns" delete "folder.openobserve.ai/${K}-folder-alerts" --wait=false >/dev/null 2>&1 || true
+reason=""
+for _ in $(seq 1 30); do
+  reason=$(kget "folder.openobserve.ai/${K}-folder-alerts" -o jsonpath='{.status.conditions[?(@.type=="Ready")].reason}')
+  [[ "$reason" == FolderNotEmpty ]] && break
+  sleep 3
+done
+if [[ "$reason" == FolderNotEmpty ]]; then
+  pass "folder: ${P}_alerts reports FolderNotEmpty while it holds alerts"
+else
+  failc "folder: ${P}_alerts reason '${reason}', want FolderNotEmpty"
+fi
+get "/api/v2/${org}/folders/alerts/${fid}" >/dev/null || true
+expect "folder: ${P}_alerts still on the server" "$BODY" .name "\"${P}_alerts\""
+
+log "drift correction undoes a change made in OpenObserve"
+if get "/api/${org}/alerts/templates/${P}_tpl" >/dev/null; then
+  want_body=$(jq -r .body <<<"$BODY")
+  if guarded_put "${P}_tpl" "/api/${org}/alerts/templates/${P}_tpl" "$(jq -c '.body = "{\"o2e2e\":\"drifted\"}"' <<<"$BODY")"; then
+    restored=""
+    for i in $(seq 1 30); do
+      sleep 6
+      get "/api/${org}/alerts/templates/${P}_tpl" >/dev/null || continue
+      if [[ "$(jq -r .body <<<"$BODY")" == "$want_body" ]]; then restored=$i; break; fi
+    done
+    if [[ -n "$restored" ]]; then pass "drift: template body restored by the resync after about $((restored * 6))s"; else failc "drift: template body still changed after 180s"; fi
+  fi
+fi
+
 log "delete through the operator"
-for kind in prometheusrulebindings dashboards pipelines alerts functions destinations alerttemplates; do
+for kind in prometheusrulebindings dashboards pipelines alerts functions destinations alerttemplates folders.openobserve.ai; do
   if kubectl -n "$ns" delete "$kind" --all --wait=true --timeout=180s >/dev/null 2>"${work}/err"; then
     pass "delete: ${kind}"
   else

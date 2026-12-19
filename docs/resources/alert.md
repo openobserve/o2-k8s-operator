@@ -344,6 +344,100 @@ spec:
   tzOffset: null
 ```
 
+A scheduled alert can also carry notification settings: warning levels, a
+pending period, recovery notifications, a per-alert template, a runbook link,
+priority and tags. Each is sent only when the spec sets it; left unset, an
+update keeps the value stored on the server, so a setting made in the UI
+survives the operator (and an operator upgrade). Lists such as `tags` take `[]`
+to clear them.
+
+```yaml
+# A scheduled SQL alert with the optional notification settings. Each one is sent only
+# when set: left out, an update keeps the value on the server, so a setting made in the
+# UI survives the operator.
+apiVersion: openobserve.ai/v1alpha1
+kind: Alert
+metadata:
+  name: scheduled-sql-settings-alert
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-account
+  name: scheduled-sql-settings-alert
+  enabled: true
+  description: Error rate with warning and critical levels
+  streamName: default
+  streamType: logs
+  isRealTime: false
+  folderName: test_alerts
+  queryCondition:
+    type: sql
+    sql: SELECT count(*) AS total FROM "default" WHERE level = 'error'
+  triggerCondition:
+    frequency: 5
+    frequencyType: minutes
+    period: 10
+    operator: ">="
+    threshold: 100             # critical
+    warningThreshold: 50       # warning, sharing the operator; must be less severe
+    notifyOnWarning: true
+    silence: 30
+  destinations:
+    - webhook-alert-dest
+  warningDestinations:         # warnings go here instead of destinations
+    - webhook-alert-dest
+  template: http-critical-alert   # overrides each destination's own template
+  pendingPeriodSec: 300        # the condition must hold for 5 minutes before firing
+  notifyOnRecovery: true
+  recoveryDestinations:
+    - webhook-alert-dest
+  keepFiringFor: 600           # stay firing until the condition has been clear for 10 minutes
+  suppressRepeats: true        # notify once per state change (honoured by Enterprise)
+  runbookUrl: https://runbooks.example.com/error-rate
+  priority: 2                  # 1 (most urgent) to 5
+  tags:
+    - team:platform
+    - env:prod
+```
+
+A PromQL alert in rule mode fires on every series the expression returns:
+
+```yaml
+# A PromQL alert in rule mode: every series the expression returns fires, as in a
+# Prometheus alerting rule, so the comparison is part of the expression and there is
+# no promqlCondition. The trigger must stay ">= 1" (or "> 0").
+apiVersion: openobserve.ai/v1alpha1
+kind: Alert
+metadata:
+  name: scheduled-promql-rule-mode-alert
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-account
+  name: scheduled-promql-rule-mode-alert
+  enabled: true
+  description: Any instance above 90% CPU
+  streamName: cpu_usage_seconds_total
+  streamType: metrics          # rule mode needs a metrics stream
+  isRealTime: false
+  folderName: test_alerts
+  queryCondition:
+    type: promql
+    promql: cpu_usage_seconds_total > 0.9
+    promqlRuleMode: true
+    promqlMultiAlert: true     # one alert per series; required with pendingPeriodSec in rule mode
+  triggerCondition:
+    frequency: 5
+    frequencyType: minutes
+    period: 5
+    operator: ">="
+    threshold: 1
+    silence: 30
+  pendingPeriodSec: 120
+  destinations:
+    - webhook-alert-dest
+```
+
 ## Spec
 
 | Field | Type | Required | Default | Enum | Description |
@@ -355,6 +449,7 @@ spec:
 | `spec.contextAttributes[].key` | string | yes |  |  |  |
 | `spec.contextAttributes[].name` | string | yes |  |  |  |
 | `spec.contextAttributes[].value` | string | yes |  |  |  |
+| `spec.createsIncident` | boolean |  |  |  | Route firings through the incident system instead of direct notifications (OpenObserve Enterprise). Unset keeps the server's value. |
 | `spec.deduplication` | object |  |  |  | Deduplication is deprecated and ignored by OpenObserve; use the organization's alert deduplication instead. |
 | `spec.deduplication.enabled` | boolean |  | `false` |  |  |
 | `spec.deduplication.fingerprintFields` | []string |  |  |  |  |
@@ -365,8 +460,13 @@ spec:
 | `spec.folderId` | string |  | `default` |  |  |
 | `spec.folderName` | string |  |  |  |  |
 | `spec.isRealTime` | boolean |  |  |  |  |
+| `spec.keepFiringFor` | integer (int64) |  |  |  | Seconds the condition must stay clear before a firing alert recovers (0 to 86400). Not for real-time alerts. Unset keeps the server's value. Constraints: minimum 0; maximum 86400. |
 | `spec.name` | string | yes |  |  | Constraints: pattern `^[a-zA-Z0-9_-]+$`. |
+| `spec.notifyOnRecovery` | boolean |  |  |  | Send a notification when a firing alert recovers. Not for real-time alerts. While true the server checks the recovery path on every save. Unset keeps the server's value (false on a new alert). |
+| `spec.oncallTeam` | string |  |  |  | ID of the on-call team this alert pages (OpenObserve Enterprise with on-call); "" returns to ownership discovery. Unset keeps the server's value. |
 | `spec.org` | string |  |  |  | Organization name to create the alert in. If not specified, uses the organization from ConfigRef. |
+| `spec.pendingPeriodSec` | integer (int64) |  |  |  | Seconds the condition must hold before the alert fires; 0 fires on the first breaching evaluation. Not for real-time alerts. Unset keeps the server's value. Constraints: minimum 0. |
+| `spec.priority` | integer (int64) |  |  |  | Triage priority from 1 (most urgent) to 5; display metadata only. Unset keeps the server's value. Constraints: minimum 1; maximum 5. |
 | `spec.queryCondition` | object | yes |  |  |  |
 | `spec.queryCondition.aggregation` | object |  |  |  |  |
 | `spec.queryCondition.aggregation.function` | string |  |  |  |  |
@@ -376,31 +476,54 @@ spec:
 | `spec.queryCondition.aggregation.having.ignoreCase` | boolean |  | `false` |  |  |
 | `spec.queryCondition.aggregation.having.operator` | string |  |  |  |  |
 | `spec.queryCondition.aggregation.having.value` | number |  |  |  |  |
+| `spec.queryCondition.aggregation.multiAlert` | boolean |  |  |  | Evaluate and notify per group instead of collapsing to one result. A custom multi-alert needs a non-empty groupBy. Unset keeps the server's value. |
+| `spec.queryCondition.aggregation.warningValue` | number |  |  |  | Warning-level threshold for the aggregate, sharing the operator and column of having. Must be strictly less severe than the critical value. Unset keeps the server's value. |
 | `spec.queryCondition.conditions` | object (any) |  |  |  |  |
 | `spec.queryCondition.multiTimeRange` | []object |  |  |  |  |
 | `spec.queryCondition.multiTimeRange[].offset` | string |  |  |  | Constraints: pattern `^[0-9]+(h\|d\|m)$`. |
 | `spec.queryCondition.promql` | string |  |  |  |  |
 | `spec.queryCondition.promqlCondition` | object (any) |  |  |  |  |
+| `spec.queryCondition.promqlMultiAlert` | boolean |  |  |  | Evaluate and notify per returned series. promql only. Unset keeps the server's value. |
+| `spec.queryCondition.promqlRuleMode` | boolean |  |  |  | Evaluate promql like a Prometheus alerting rule, so every returned series fires and the comparison belongs in the expression. Needs streamType metrics and a >= 1 (or > 0) trigger; not with promqlCondition, promqlWarningValue, aggregation, multiTimeRange or triggerCondition.warningThreshold. With a pendingPeriodSec set promqlMultiAlert to true. Unset keeps the server's value. |
+| `spec.queryCondition.promqlWarningValue` | number |  |  |  | Warning-level value for the PromQL comparison, sharing the operator of promqlCondition. promql only; not with promqlRuleMode. Unset keeps the server's value. |
 | `spec.queryCondition.searchEventType` | string |  |  |  |  |
+| `spec.queryCondition.sloCondition` | object |  |  |  | What to watch on an SLO; required when type is slo, which reads the SLO's precomputed status instead of running a query and has no triggerCondition operator or threshold. |
+| `spec.queryCondition.sloCondition.critical` | number | yes |  |  | Critical threshold; must be greater than zero. |
+| `spec.queryCondition.sloCondition.kind` | string | yes |  | `error_budget`, `burn_rate` | error_budget (percentage of the budget consumed over the window) or burn_rate (multiples of the budget-neutral rate, in two windows). |
+| `spec.queryCondition.sloCondition.longWindowSecs` | integer (int64) |  |  |  | burn_rate only. The long evaluation window, 1h to 48h. |
+| `spec.queryCondition.sloCondition.multiAlert` | boolean |  |  |  | Evaluate and notify per SLO group; needs a grouped SLO. |
+| `spec.queryCondition.sloCondition.operator` | string | yes |  | `>`, `>=` | Comparison against the thresholds. |
+| `spec.queryCondition.sloCondition.shortWindowSecs` | integer (int64) |  |  |  | burn_rate only, required with longWindowSecs; at least twice the SLO's slice interval. |
+| `spec.queryCondition.sloCondition.sloId` | string | yes |  |  | ID of the objective to watch. Constraints: min length 1. |
+| `spec.queryCondition.sloCondition.warning` | number |  |  |  | Warning threshold sharing operator with critical. |
 | `spec.queryCondition.sql` | string |  |  |  |  |
-| `spec.queryCondition.type` | string | yes |  | `custom`, `sql`, `promql` |  |
+| `spec.queryCondition.type` | string | yes |  | `custom`, `sql`, `promql`, `slo` |  |
 | `spec.queryCondition.vrlFunction` | string |  |  |  |  |
+| `spec.recoveryDestinations` | []string |  |  |  | Destinations the recovery notification goes to instead of destinations; [] sends it to destinations. Needs notifyOnRecovery; not for real-time alerts. Unset keeps the server's list. |
 | `spec.rowTemplate` | string |  |  |  |  |
 | `spec.rowTemplateType` | string |  | `String` | `String`, `Json`, `json` |  |
+| `spec.runbookUrl` | string |  |  |  | Link to the runbook, an http:// or https:// URL with a host; "" removes it. Unset keeps the server's value. Constraints: max length 2048. |
 | `spec.streamName` | string | yes | `default` |  |  |
 | `spec.streamType` | string | yes | `logs` | `logs`, `metrics`, `traces` |  |
+| `spec.suppressRepeats` | boolean |  |  |  | Notify once per state change instead of on every firing evaluation. Honoured by OpenObserve Enterprise; not for real-time alerts. Unset keeps the server's value. |
+| `spec.tags` | []string |  |  |  | Selection tags such as prod or service:checkout; [] clears them. Unset keeps the server's tags. |
+| `spec.template` | string |  |  |  | Template used for every destination, overriding each destination's own. Unset keeps the server's value. |
 | `spec.triggerCondition` | object | yes |  |  |  |
 | `spec.triggerCondition.alignTime` | boolean |  | `false` |  |  |
 | `spec.triggerCondition.cron` | string |  |  |  | Cron expression, used when frequencyType is cron. |
 | `spec.triggerCondition.frequency` | integer (int64) |  | `1` |  | Constraints: minimum 1. |
 | `spec.triggerCondition.frequencyType` | string |  | `minutes` | `minutes`, `cron`, `hours`, `days` | How the schedule is given, minutes (frequency) or cron (cron); hours and days are deprecated and converted to minutes. |
+| `spec.triggerCondition.notifyOnWarning` | boolean |  |  |  | Whether a warning-level match sends a notification (server default true). Unset keeps the server's value. |
 | `spec.triggerCondition.operator` | string |  |  | `=`, `!=`, `>=`, `<=`, `>`, `<` |  |
 | `spec.triggerCondition.period` | integer (int64) |  |  |  | Time window to look back in minutes. |
 | `spec.triggerCondition.silence` | integer (int64) |  |  |  |  |
 | `spec.triggerCondition.threshold` | integer (int64) |  |  |  |  |
 | `spec.triggerCondition.timezone` | string |  |  |  |  |
 | `spec.triggerCondition.toleranceInSecs` | integer (int64) |  |  |  |  |
+| `spec.triggerCondition.warningThreshold` | integer (int64) |  |  |  | Warning threshold sharing operator with threshold; must be strictly less severe. Not on aggregation alerts (use aggregation.warningValue). Unset keeps the server's value. |
 | `spec.tzOffset` | integer (int32) |  |  |  |  |
+| `spec.warningDestinations` | []string |  |  |  | Destinations the warning level notifies instead of destinations; [] clears the list. Needs a warning level and OpenObserve v1.3.0-rc1 or later; not for real-time alerts. Unset keeps the server's list. |
+| `spec.workflows` | []string |  |  |  | Workflow IDs to trigger when the alert fires (OpenObserve Enterprise); [] clears them. Unset keeps the server's list. |
 
 ## Status
 
@@ -434,3 +557,13 @@ spec:
   `deduplication` (ignored by OpenObserve), and a PromQL alert without
   `promqlCondition`.
 - A `Destination` cannot be deleted while an alert uses it; delete the alert first.
+- `queryCondition.type: slo` watches an SLO's error budget or burn rate through
+  `queryCondition.sloCondition` and has no `triggerCondition` operator or
+  threshold. The SLO itself is created outside the operator.
+- The webhook refuses the combinations the server refuses: recovery settings,
+  a pending period or warning destinations on a real-time alert, recovery
+  destinations without `notifyOnRecovery`, `keepFiringFor` above a day, a
+  `warningThreshold` on an aggregation alert, rule mode outside a metrics
+  PromQL alert or next to a value comparison, and a runbook link that is not an
+  `http(s)` URL with a host.
+- `createsIncident`, `workflows` and `oncallTeam` need OpenObserve Enterprise.

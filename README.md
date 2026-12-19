@@ -144,10 +144,12 @@ example against a live OpenObserve.
 | `Pipeline` | Real-time and scheduled pipelines | [pipeline](docs/resources/pipeline.md) |
 | `Dashboard` | Dashboards, placed in a folder | [dashboard](docs/resources/dashboard.md) |
 | `PrometheusRuleBinding` | Syncs `PrometheusRule` objects into OpenObserve alerts | [prometheus_rule_binding](docs/resources/prometheus_rule_binding.md) |
+| `Folder` | Folders of dashboards, alerts, reports, synthetics or downtimes | [folder](docs/resources/folder.md) |
 
 An admission webhook validates each resource against the live server before it
 is stored. Each resource reports a `Ready` condition carrying the server's
-error when a sync fails.
+error when a sync fails, and is written again every 10 minutes to undo changes
+made outside Kubernetes. Settings a spec leaves unset keep the server's value.
 
 ## Documentation
 

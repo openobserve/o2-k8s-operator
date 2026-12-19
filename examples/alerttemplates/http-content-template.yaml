@@ -1,0 +1,17 @@
+# A content template: the body is a content spec (a JSON object with a title) that
+# OpenObserve renders into each destination's own message format. kind unset keeps the
+# server's kind (custom on create), so a kind chosen in the UI survives.
+apiVersion: openobserve.ai/v1alpha1
+kind: AlertTemplate
+metadata:
+  name: http-content-template
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-account
+  name: http-content-template
+  type: http
+  kind: content                # custom or content; needs OpenObserve v1.0.0 or later
+  title: "Alert {alert_name}"
+  body: |
+    {"title": "{alert_name} fired on {stream_name}", "text": "{alert_count} rows matched"}

@@ -85,6 +85,7 @@ spec:
                         - custom
                         - sql
                         - promql
+                        - slo
                     sql:
                       type: string
                     promql:
@@ -114,6 +115,13 @@ spec:
                             ignoreCase:
                               type: boolean
                               default: false
+                        warningValue:
+                          type: number
+                          format: double
+                          description: Warning-level threshold for the aggregate, sharing the operator and column of having. Must be strictly less severe than the critical value. Unset keeps the server's value.
+                        multiAlert:
+                          type: boolean
+                          description: Evaluate and notify per group instead of collapsing to one result. A custom multi-alert needs a non-empty groupBy. Unset keeps the server's value.
                     vrlFunction:
                       type: string
                     searchEventType:
@@ -129,6 +137,60 @@ spec:
                           offset:
                             type: string
                             pattern: "^[0-9]+(h|d|m)$"
+                    promqlWarningValue:
+                      type: number
+                      format: double
+                      description: Warning-level value for the PromQL comparison, sharing the operator of promqlCondition. promql only; not with promqlRuleMode. Unset keeps the server's value.
+                    promqlRuleMode:
+                      type: boolean
+                      description: Evaluate promql like a Prometheus alerting rule, so every returned series fires and the comparison belongs in the expression. Needs streamType metrics and a >= 1 (or > 0) trigger; not with promqlCondition, promqlWarningValue, aggregation, multiTimeRange or triggerCondition.warningThreshold. With a pendingPeriodSec set promqlMultiAlert to true. Unset keeps the server's value.
+                    promqlMultiAlert:
+                      type: boolean
+                      description: Evaluate and notify per returned series. promql only. Unset keeps the server's value.
+                    sloCondition:
+                      type: object
+                      description: What to watch on an SLO; required when type is slo, which reads the SLO's precomputed status instead of running a query and has no triggerCondition operator or threshold.
+                      required:
+                        - sloId
+                        - kind
+                        - operator
+                        - critical
+                      properties:
+                        sloId:
+                          type: string
+                          minLength: 1
+                          description: ID of the objective to watch.
+                        kind:
+                          type: string
+                          enum:
+                            - error_budget
+                            - burn_rate
+                          description: error_budget (percentage of the budget consumed over the window) or burn_rate (multiples of the budget-neutral rate, in two windows).
+                        operator:
+                          type: string
+                          enum:
+                            - ">"
+                            - ">="
+                          description: Comparison against the thresholds.
+                        critical:
+                          type: number
+                          format: double
+                          description: Critical threshold; must be greater than zero.
+                        warning:
+                          type: number
+                          format: double
+                          description: Warning threshold sharing operator with critical.
+                        longWindowSecs:
+                          type: integer
+                          format: int64
+                          description: burn_rate only. The long evaluation window, 1h to 48h.
+                        shortWindowSecs:
+                          type: integer
+                          format: int64
+                          description: burn_rate only, required with longWindowSecs; at least twice the SLO's slice interval.
+                        multiAlert:
+                          type: boolean
+                          description: Evaluate and notify per SLO group; needs a grouped SLO.
                 triggerCondition:
                   type: object
                   properties:
@@ -176,6 +238,13 @@ spec:
                     alignTime:
                       type: boolean
                       default: false
+                    warningThreshold:
+                      type: integer
+                      format: int64
+                      description: Warning threshold sharing operator with threshold; must be strictly less severe. Not on aggregation alerts (use aggregation.warningValue). Unset keeps the server's value.
+                    notifyOnWarning:
+                      type: boolean
+                      description: Whether a warning-level match sends a notification (server default true). Unset keeps the server's value.
                 destinations:
                   type: array
                   minItems: 1
@@ -228,6 +297,62 @@ spec:
                 tzOffset:
                   type: integer
                   format: int32
+                template:
+                  type: string
+                  description: Template used for every destination, overriding each destination's own. Unset keeps the server's value.
+                pendingPeriodSec:
+                  type: integer
+                  format: int64
+                  minimum: 0
+                  description: Seconds the condition must hold before the alert fires; 0 fires on the first breaching evaluation. Not for real-time alerts. Unset keeps the server's value.
+                notifyOnRecovery:
+                  type: boolean
+                  description: Send a notification when a firing alert recovers. Not for real-time alerts. While true the server checks the recovery path on every save. Unset keeps the server's value (false on a new alert).
+                recoveryDestinations:
+                  type: array
+                  items:
+                    type: string
+                  description: Destinations the recovery notification goes to instead of destinations; [] sends it to destinations. Needs notifyOnRecovery; not for real-time alerts. Unset keeps the server's list.
+                keepFiringFor:
+                  type: integer
+                  format: int64
+                  minimum: 0
+                  maximum: 86400
+                  description: Seconds the condition must stay clear before a firing alert recovers (0 to 86400). Not for real-time alerts. Unset keeps the server's value.
+                suppressRepeats:
+                  type: boolean
+                  description: Notify once per state change instead of on every firing evaluation. Honoured by OpenObserve Enterprise; not for real-time alerts. Unset keeps the server's value.
+                warningDestinations:
+                  type: array
+                  items:
+                    type: string
+                  description: Destinations the warning level notifies instead of destinations; [] clears the list. Needs a warning level and OpenObserve v1.3.0-rc1 or later; not for real-time alerts. Unset keeps the server's list.
+                runbookUrl:
+                  type: string
+                  maxLength: 2048
+                  description: Link to the runbook, an http:// or https:// URL with a host; "" removes it. Unset keeps the server's value.
+                priority:
+                  type: integer
+                  format: int64
+                  minimum: 1
+                  maximum: 5
+                  description: Triage priority from 1 (most urgent) to 5; display metadata only. Unset keeps the server's value.
+                tags:
+                  type: array
+                  items:
+                    type: string
+                  description: Selection tags such as prod or service:checkout; [] clears them. Unset keeps the server's tags.
+                createsIncident:
+                  type: boolean
+                  description: Route firings through the incident system instead of direct notifications (OpenObserve Enterprise). Unset keeps the server's value.
+                workflows:
+                  type: array
+                  items:
+                    type: string
+                  description: Workflow IDs to trigger when the alert fires (OpenObserve Enterprise); [] clears them. Unset keeps the server's list.
+                oncallTeam:
+                  type: string
+                  description: ID of the on-call team this alert pages (OpenObserve Enterprise with on-call); "" returns to ownership discovery. Unset keeps the server's value.
             status:
               type: object
               properties:
@@ -353,7 +478,14 @@ spec:
                   enum:
                     - http
                     - email
-                  description: Type of alert template (http or email only)
+                    - sns
+                  description: Channel the template renders for (http, email or sns)
+                kind:
+                  type: string
+                  enum:
+                    - custom
+                    - content
+                  description: How OpenObserve renders the template. custom sends body as written; content treats body as a content spec (a JSON object with a title) rendered into each destination's format. Unset keeps the server's kind (custom on create), so a kind set in the UI survives. Needs OpenObserve v1.0.0 or later.
                 isDefault:
                   type: boolean
                   default: false
@@ -815,6 +947,137 @@ spec:
           jsonPath: .metadata.creationTimestamp
       subresources:
         status: {}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: folders.openobserve.ai
+spec:
+  group: openobserve.ai
+  names:
+    kind: Folder
+    listKind: FolderList
+    plural: folders
+    singular: folder
+    shortNames:
+      - o2folder
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required:
+                - configRef
+                - type
+                - name
+              properties:
+                configRef:
+                  type: object
+                  required:
+                    - name
+                  properties:
+                    name:
+                      type: string
+                      description: Name of the OpenObserveConfig resource
+                    namespace:
+                      type: string
+                      description: Namespace of the OpenObserveConfig resource (defaults to the folder's namespace; the Config must grant it)
+                org:
+                  type: string
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: spec.org cannot be changed; create a new Folder instead
+                  description: Organization to create the folder in. If not specified, uses the organization from ConfigRef.
+                type:
+                  type: string
+                  enum:
+                    - dashboards
+                    - alerts
+                    - reports
+                    - synthetics
+                    - downtimes
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: spec.type cannot be changed; create a new Folder instead
+                  description: What the folder holds. synthetics needs synthetics enabled on the server; reports and downtimes need OpenObserve Enterprise.
+                name:
+                  type: string
+                  minLength: 1
+                  description: The folder's name in OpenObserve; changing it renames the folder and keeps its ID. "default" is the built-in folder and is refused.
+                description:
+                  type: string
+                  description: Description of the folder.
+                icon:
+                  type: string
+                  description: A Unicode emoji or an OpenObserve icon reference such as o2:redis; "" removes the icon. Unset keeps the folder's icon, so one picked in the UI survives. Needs OpenObserve v1.0.0 or later.
+                adopt:
+                  type: boolean
+                  default: false
+                  description: Take over an existing folder of the same type and name instead of reporting FolderExists. Adopted folders are deleted with the resource once empty.
+            status:
+              type: object
+              properties:
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    required:
+                      - type
+                      - status
+                      - lastTransitionTime
+                      - reason
+                      - message
+                    properties:
+                      type:
+                        type: string
+                      status:
+                        type: string
+                      observedGeneration:
+                        type: integer
+                        format: int64
+                      lastTransitionTime:
+                        type: string
+                        format: date-time
+                      reason:
+                        type: string
+                      message:
+                        type: string
+                folderId:
+                  type: string
+                  description: ID OpenObserve assigned to the folder
+                organization:
+                  type: string
+                  description: Organization identifier the folder lives in
+                lastSyncTime:
+                  type: string
+                  format: date-time
+                observedGeneration:
+                  type: integer
+                  format: int64
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Type
+          type: string
+          jsonPath: .spec.type
+        - name: Folder
+          type: string
+          jsonPath: .spec.name
+        - name: ID
+          type: string
+          jsonPath: .status.folderId
+        - name: Ready
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Ready")].status
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
 ---
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
@@ -1571,6 +1834,7 @@ rules:
       - functions
       - pipelines
       - prometheusrulebindings
+      - folders
     verbs:
       - get
       - list
@@ -1588,6 +1852,7 @@ rules:
       - functions/status
       - pipelines/status
       - prometheusrulebindings/status
+      - folders/status
     verbs:
       - update
   # Finalizer changes where the OwnerReferencesPermissionEnforcement admission plugin is on
@@ -1602,6 +1867,7 @@ rules:
       - functions/finalizers
       - pipelines/finalizers
       - prometheusrulebindings/finalizers
+      - folders/finalizers
     verbs:
       - update
   # cmd/operator clusterID reads kube-system's UID when CLUSTER_NAME is unset
@@ -1735,6 +2001,10 @@ data:
   FUNCTION_CONTROLLER_CONCURRENCY: "1" # Default: 1, Recommended: 1-5
   CONFIG_CONTROLLER_CONCURRENCY: "1" # Default: 1, Recommended: 1-3
   DASHBOARD_CONTROLLER_CONCURRENCY: "1" # Default: 1, Recommended: 1-10
+  FOLDER_CONTROLLER_CONCURRENCY: "1" # Default: 1, Recommended: 1-5
+  # Drift correction: every synced object is written to OpenObserve again this often, undoing changes made
+  # outside Kubernetes (Default: 600 = 10 minutes; 0 turns it off). Each write costs one or two API calls.
+  RESYNC_INTERVAL_SECONDS: "600"
   # API Rate Limiting
   # Controls how fast we make requests to OpenObserve API
   O2_RATE_LIMIT_RPS: "10" # Requests per second (Default: 10, Max recommended: 100)
@@ -1766,6 +2036,10 @@ data:
   # Namespaces whose PrometheusRuleBindings may read PrometheusRules from other namespaces through
   # spec.namespaceSelector (comma-separated, "*" for all). Empty: every binding reads only its own namespace.
   O2_PROMRULE_CROSS_NAMESPACE_BINDINGS: ""
+# How long a resolved organization identifier is reused before /api/organizations is listed again
+# (Default: 5m; 0 turns the cache off)
+# O2_ORG_CACHE_TTL: "5m"
+
 # Largest OpenObserve response body read, in bytes (Default: 67108864 = 64 MiB)
 # O2_MAX_RESPONSE_BYTES: "67108864"
 ---
@@ -2190,6 +2464,29 @@ webhooks:
           - CREATE
           - UPDATE
           - DELETE
+    admissionReviewVersions:
+      - v1
+      - v1beta1
+    sideEffects: None
+    failurePolicy: Fail
+    timeoutSeconds: 10
+  - name: validate.folders.openobserve.ai
+    clientConfig:
+      service:
+        name: openobserve-webhook-service
+        namespace: o2operator
+        path: /validate-openobserve-ai-v1alpha1-openobservefolder
+      caBundle: Cg==
+    rules:
+      - apiGroups:
+          - openobserve.ai
+        apiVersions:
+          - v1alpha1
+        resources:
+          - folders
+        operations:
+          - CREATE
+          - UPDATE
     admissionReviewVersions:
       - v1
       - v1beta1

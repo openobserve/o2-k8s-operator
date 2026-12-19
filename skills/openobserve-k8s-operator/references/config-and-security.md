@@ -67,7 +67,7 @@ privileged; restrict `create`/`update` on `configs.openobserve.ai`.
 ## RBAC
 
 The ClusterRole (identical in `manifests/02-rbac.yaml` and the chart, tested):
-`get list watch update` on the eight kinds, `update` on their `status` and
+`get list watch update` on the nine kinds, `update` on their `status` and
 `finalizers`, `get` on namespace `kube-system`, `list` namespaces, `get list
 watch` on `prometheusrules`, `create patch` on events. Leader election: a Role
 on `leases`. Secrets: `get` only, cluster-wide by default; Helm

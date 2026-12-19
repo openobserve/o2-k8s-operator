@@ -28,6 +28,8 @@ type AlertTemplateReconciler struct {
 	client.Client
 	Scheme      *runtime.Scheme
 	Concurrency int // Maximum number of concurrent reconciles
+	// ResyncInterval is how often a synced object is written again to correct drift; 0 turns it off
+	ResyncInterval time.Duration
 }
 
 // +kubebuilder:rbac:groups=openobserve.ai,resources=alerttemplates,verbs=get;list;watch;create;update;patch;delete
@@ -173,7 +175,8 @@ func (r *AlertTemplateReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	log.Info("Resolved organization", "orgName", orgName, "orgIdentifier", org)
 
 	// Check if alert template needs to be synced (created or updated)
-	needsSync := alertTemplate.Status.ObservedGeneration != alertTemplate.Generation
+	needsSync := alertTemplate.Status.ObservedGeneration != alertTemplate.Generation ||
+		resyncDue(alertTemplate.Status.LastSyncTime, r.ResyncInterval)
 
 	if needsSync {
 		// Check if an alert template with this name already exists
@@ -262,7 +265,7 @@ func (r *AlertTemplateReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 		log.Info("Alert template synced successfully")
 	}
 
-	return ctrl.Result{}, nil
+	return resyncResult(r.ResyncInterval), nil
 }
 
 func (r *AlertTemplateReconciler) resolveConfig(ctx context.Context, alertTemplate *o2operator.OpenObserveAlertTemplate) (*o2operator.OpenObserveConfig, error) {

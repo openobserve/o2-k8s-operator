@@ -13,7 +13,7 @@ state="${TMPDIR:-/tmp}/o2-e2e-names-${port}.txt"
 api() { curl -sS -u "${user}:${pass}" "http://127.0.0.1:${port}$1"; }
 server_names() { api "$1" | jq -r '.. | objects | (.name? // .title?) // empty | strings'; }
 
-kinds="alerttemplates destinations functions alerts pipelines dashboards"
+kinds="alerttemplates destinations functions alerts pipelines dashboards folders.openobserve.ai"
 endpoints() {
   case "$1" in
     alerttemplates) echo "/api/default/alerts/templates" ;;
@@ -22,6 +22,7 @@ endpoints() {
     alerts) echo "/api/v2/default/alerts" ;;
     pipelines) echo "/api/default/pipelines" ;;
     dashboards) echo "/api/default/dashboards" ;;
+    folders.openobserve.ai) echo "/api/v2/default/folders/alerts /api/v2/default/folders/dashboards" ;;
   esac
 }
 

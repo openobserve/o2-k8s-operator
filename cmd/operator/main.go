@@ -56,6 +56,16 @@ func getEnvAsInt(name string, defaultVal int) int {
 	return defaultVal
 }
 
+// getEnvAsNonNegativeInt is getEnvAsInt that also accepts 0, for settings where 0 means off.
+func getEnvAsNonNegativeInt(name string, defaultVal int) int {
+	if value, exists := os.LookupEnv(name); exists {
+		if intVal, err := strconv.Atoi(value); err == nil && intVal >= 0 {
+			return intVal
+		}
+	}
+	return defaultVal
+}
+
 func main() {
 	var enableLeaderElection bool
 	var metricsAddr string
@@ -145,6 +155,9 @@ func main() {
 	// Get reconciliation interval (in seconds, default 60 seconds = 1 minute)
 	reconcileIntervalSeconds := getEnvAsInt("RECONCILE_INTERVAL_SECONDS", 60)
 	reconcileInterval := time.Duration(reconcileIntervalSeconds) * time.Second
+	// Drift correction: synced objects are written again this often; 0 turns it off.
+	resyncInterval := time.Duration(getEnvAsNonNegativeInt("RESYNC_INTERVAL_SECONDS", 600)) * time.Second
+	folderConcurrency := getEnvAsInt("FOLDER_CONTROLLER_CONCURRENCY", 1)
 
 	// Log concurrency settings
 	setupLog.Info("Controller concurrency settings",
@@ -155,7 +168,9 @@ func main() {
 		"function", functionConcurrency,
 		"config", configConcurrency,
 		"dashboard", dashboardConcurrency,
+		"folder", folderConcurrency,
 		"reconcileInterval", reconcileInterval.String(),
+		"resyncInterval", resyncInterval.String(),
 	)
 
 	// Register OpenObserveConfig controller
@@ -174,6 +189,7 @@ func main() {
 		Scheme:            mgr.GetScheme(),
 		Concurrency:       alertConcurrency,
 		ReconcileInterval: reconcileInterval,
+		ResyncInterval:    resyncInterval,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "Alert")
 		os.Exit(1)
@@ -181,10 +197,11 @@ func main() {
 
 	// Register Pipeline controller
 	if err = (&o2controller.PipelineReconciler{
-		Client:      mgr.GetClient(),
-		Scheme:      mgr.GetScheme(),
-		Recorder:    mgr.GetEventRecorderFor("openobservepipeline-controller"), //nolint:staticcheck // controllers use the record.EventRecorder interface
-		Concurrency: pipelineConcurrency,
+		Client:         mgr.GetClient(),
+		Scheme:         mgr.GetScheme(),
+		Recorder:       mgr.GetEventRecorderFor("openobservepipeline-controller"), //nolint:staticcheck // controllers use the record.EventRecorder interface
+		Concurrency:    pipelineConcurrency,
+		ResyncInterval: resyncInterval,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "Pipeline")
 		os.Exit(1)
@@ -192,9 +209,10 @@ func main() {
 
 	// Register Function controller
 	if err = (&o2controller.FunctionReconciler{
-		Client:      mgr.GetClient(),
-		Scheme:      mgr.GetScheme(),
-		Concurrency: functionConcurrency,
+		Client:         mgr.GetClient(),
+		Scheme:         mgr.GetScheme(),
+		Concurrency:    functionConcurrency,
+		ResyncInterval: resyncInterval,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "Function")
 		os.Exit(1)
@@ -202,9 +220,10 @@ func main() {
 
 	// Register AlertTemplate controller
 	if err = (&o2controller.AlertTemplateReconciler{
-		Client:      mgr.GetClient(),
-		Scheme:      mgr.GetScheme(),
-		Concurrency: templateConcurrency,
+		Client:         mgr.GetClient(),
+		Scheme:         mgr.GetScheme(),
+		Concurrency:    templateConcurrency,
+		ResyncInterval: resyncInterval,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "AlertTemplate")
 		os.Exit(1)
@@ -212,9 +231,10 @@ func main() {
 
 	// Register Destination controller
 	if err = (&o2controller.DestinationReconciler{
-		Client:      mgr.GetClient(),
-		Scheme:      mgr.GetScheme(),
-		Concurrency: destinationConcurrency,
+		Client:         mgr.GetClient(),
+		Scheme:         mgr.GetScheme(),
+		Concurrency:    destinationConcurrency,
+		ResyncInterval: resyncInterval,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "Destination")
 		os.Exit(1)
@@ -222,11 +242,22 @@ func main() {
 
 	// Register Dashboard controller
 	if err = (&o2controller.DashboardReconciler{
-		Client:      mgr.GetClient(),
-		Scheme:      mgr.GetScheme(),
-		Concurrency: dashboardConcurrency,
+		Client:         mgr.GetClient(),
+		Scheme:         mgr.GetScheme(),
+		Concurrency:    dashboardConcurrency,
+		ResyncInterval: resyncInterval,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "Dashboard")
+		os.Exit(1)
+	}
+
+	if err = (&o2controller.FolderReconciler{
+		Client:         mgr.GetClient(),
+		Scheme:         mgr.GetScheme(),
+		Concurrency:    folderConcurrency,
+		ResyncInterval: resyncInterval,
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", "Folder")
 		os.Exit(1)
 	}
 
@@ -321,6 +352,14 @@ func main() {
 				Handler: destinationValidator,
 			})
 		setupLog.Info("webhook registered", "path", "/validate-openobserve-ai-v1alpha1-openobservedestination")
+
+		folderValidator := &o2webhook.FolderValidator{Client: mgr.GetClient()}
+		if err := folderValidator.InjectDecoder(decoder); err != nil {
+			setupLog.Error(err, "unable to inject decoder into folder validator")
+			os.Exit(1)
+		}
+		mgr.GetWebhookServer().Register("/validate-openobserve-ai-v1alpha1-openobservefolder", &webhook.Admission{Handler: folderValidator})
+		setupLog.Info("webhook registered", "path", "/validate-openobserve-ai-v1alpha1-openobservefolder")
 
 		// Setup Dashboard webhook
 		dashboardValidator := &o2webhook.DashboardValidator{

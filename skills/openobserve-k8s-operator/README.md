@@ -33,10 +33,11 @@ openobserve-k8s-operator/
 │   ├── destinations-and-templates.md alert and pipeline destinations, templates, placeholders
 │   ├── pipelines.md                  sources, nodes, edges, functions and their tests
 │   ├── dashboards.md                 dashboard JSON, panels, variables
+│   ├── folders.md                    Folder: types, adopt, icons, non-empty deletion
 │   ├── prometheus-rules.md           PrometheusRuleBinding
 │   └── errors.md                     webhook rejections and Ready=False reasons, with fixes
 └── examples/
-    ├── complete-stack/               Config -> template -> destinations -> function -> alerts -> pipelines -> dashboard
+    ├── complete-stack/               Config -> folder -> template -> destinations -> function -> alerts -> pipelines -> dashboard
     ├── rejected/                     a Function the webhook must reject
     └── prometheus-rules/             a PrometheusRule and its binding
 ```
