@@ -208,7 +208,7 @@ func syntheticEndpointKept(want, stored map[string]interface{}) error {
 		return nil
 	}
 	var changed []string
-	if !SameCredentialOrigin(jsonString(want, "target"), jsonString(stored, "target")) {
+	if !SameCredentialOrigin(jsonString(want, "target"), jsonString(stored, "target")) || !syntheticTargetKept(want, stored) {
 		changed = append(changed, "target")
 	}
 	wc, sc := jsonObject(want, "config"), jsonObject(stored, "config")
@@ -228,35 +228,16 @@ func syntheticEndpointKept(want, stored map[string]interface{}) error {
 	if len(changed) > 0 {
 		return endpointChangedError(held, changed)
 	}
+	if added := syntheticLocationsAdded(want, stored); len(added) > 0 {
+		return syntheticLocationError(held, added)
+	}
+	if code := syntheticStepCode(want, stored); len(code) > 0 {
+		return syntheticCodeError(held, code)
+	}
+	if weaker := syntheticTransportWeakened(want, stored); len(weaker) > 0 {
+		return syntheticTransportError(held, weaker)
+	}
 	return nil
-}
-
-// syntheticStepOrigins names each browser step URL of want whose origin is neither the stored target's nor a stored step's.
-func syntheticStepOrigins(want, stored map[string]interface{}) []string {
-	known := []string{jsonString(stored, "target")}
-	steps, _ := jsonObject(stored, "config")["steps"].([]interface{})
-	for _, step := range steps {
-		if m, ok := step.(map[string]interface{}); ok && jsonString(m, "url") != "" {
-			known = append(known, jsonString(m, "url"))
-		}
-	}
-	var out []string
-	steps, _ = jsonObject(want, "config")["steps"].([]interface{})
-	for i, step := range steps {
-		m, ok := step.(map[string]interface{})
-		// A relative URL stays on the page's origin, which the target and earlier steps already decide.
-		if !ok || !fleetURLScheme.MatchString(jsonString(m, "url")) {
-			continue
-		}
-		found := false
-		for _, k := range known {
-			found = found || SameCredentialOrigin(jsonString(m, "url"), k)
-		}
-		if !found {
-			out = append(out, "config.steps."+strconv.Itoa(i)+".url")
-		}
-	}
-	return out
 }
 
 // syntheticCookieDomains names each cookie of want that still holds a placeholder but whose domain differs from the stored cookie's.

@@ -57,6 +57,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   exported in clear. Its password, a lone user name and credential query values now become `REDACTED_BY_O2_EXPORT`
   (surrounding whitespace kept); `KeepSyntheticCredentials` fills them from the server only when the target's origin
   is unchanged, and a create refuses them.
+- **A browser step can no longer carry restored credentials to another origin** (`KeepSyntheticCredentials`, used by
+  `o2 apply`). A step `url` without `scheme://` was taken to stay on the page's origin, but browsers read
+  `//evil.example`, `\\evil.example`, `/\evil.example`, `/<tab>/evil.example`, `https:evil.example` and
+  `javascript:`, `data:`, `blob:` or `file:` URLs otherwise, so an edited export could send the server's auth header,
+  cookies and secure variables elsewhere. Step URLs are now resolved as browsers resolve them (tab and newlines
+  dropped, surrounding controls trimmed) and, while a credential is restored, a reference with a backslash, a leading
+  `//`, a remaining control or space, a non-`http(s)` scheme or one without `//`, a user name, or a percent-encoded or
+  non-ASCII host not written as stored is refused naming the field; paths, `?query` and `#fragment` stay allowed. A host
+  given by a `{{variable}}`, in a step or the target, must keep its text and the variable its value. A step added or
+  changed to run another check (`subtest`) or an action or field the server does not replay is refused, and so is any
+  loosened TLS or redirect setting (`follow_redirects`, `tls.insecure_skip_verify`, `tls.expected_fingerprint`,
+  `tls.server_name`, `verify_chain`, `verify_hostname`, `insecure_skip_verify`, `skip_tls_verify`,
+  `ignore_https_errors`, a restored cookie's `secure`), and so is a `locations` entry the stored check does not have,
+  compared as stored, since that probe would receive the credentials (removing or reordering is fine). A file that
+  holds no placeholder is applied as before.
 - **Collector yaml redaction has a tested credential inventory and per-component rules.** Known settings are withheld
   by component type whatever the key words say (`basicauth` `htpasswd.inline`, `sqlquery`/`sqlserver` `datasource`,
   `datadog` `api.key`, `kafka` SASL passwords and more), and AWS access keys and `application_key`, `account_key`,
