@@ -407,6 +407,11 @@ func main() {
 		os.Exit(1)
 	}
 
+	if err = setupIdentityKinds(mgr, enableWebhooks, resyncInterval); err != nil {
+		setupLog.Error(err, "unable to set up the identity kinds; fix O2_ENABLE_IDENTITY_KINDS (Helm: config.identityKinds)")
+		os.Exit(1)
+	}
+
 	if err = setupPrometheusRuleBinding(mgr, promRuleConcurrency, promRuleInterval); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "PrometheusRuleBinding")
 		os.Exit(1)

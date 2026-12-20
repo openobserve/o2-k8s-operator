@@ -168,3 +168,13 @@ those files, other than the `Config`, against a live server).
 them in `O2_ENABLE_ORG_KINDS` and the `Config` carries `openobserve.ai/org-wide-kinds: org`. Prefer Observe first.
 See [references/org-settings-and-fleet.md](references/org-settings-and-fleet.md) and
 [examples/org-kinds](examples/org-kinds/).
+## Identity kinds (opt-in)
+
+`IngestionToken` (`o2ingesttoken`), `OpenObserveServiceAccount` (`o2sa`),
+`OpenObserveRole` (`o2role`) and `OpenObserveGroup` (`o2group`) mint org-wide
+credentials and permissions. They are off unless the cluster admin sets
+`config.identityKinds` (`O2_ENABLE_IDENTITY_KINDS`) and the `Config` carries
+`openobserve.ai/org-wide-kinds: identity`. Ingestion tokens are disabled, never
+deleted, and their names cannot be reused. See
+[references/identity.md](references/identity.md) and
+[examples/identity](examples/identity/).

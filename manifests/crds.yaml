@@ -3084,6 +3084,154 @@ spec:
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
+  name: ingestiontokens.openobserve.ai
+spec:
+  group: openobserve.ai
+  names:
+    kind: IngestionToken
+    listKind: IngestionTokenList
+    plural: ingestiontokens
+    singular: ingestiontoken
+    shortNames:
+      - o2ingesttoken
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required:
+                - configRef
+                - name
+              properties:
+                configRef:
+                  type: object
+                  required:
+                    - name
+                  properties:
+                    name:
+                      type: string
+                      description: Name of the OpenObserveConfig resource
+                    namespace:
+                      type: string
+                      description: Namespace of the OpenObserveConfig resource (defaults to the token's namespace; the Config must grant it)
+                  description: ConfigRef references the OpenObserveConfig containing connection details.
+                org:
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: spec.org cannot be changed; create a new IngestionToken instead
+                  type: string
+                  description: "The organization to create the token in; defaults to the Config's organization."
+                name:
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: spec.name cannot be changed; OpenObserve cannot rename or delete a token, so create a new IngestionToken
+                  type: string
+                  maxLength: 256
+                  minLength: 1
+                  pattern: '^[a-zA-Z0-9_-]+$'
+                  description: Unique in the organization and can never be reused, because OpenObserve cannot delete a token.
+                description:
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: spec.description cannot be changed; OpenObserve cannot change a token's description
+                  type: string
+                  description: Set when the token is created; OpenObserve cannot change it afterwards.
+                enabled:
+                  type: boolean
+                  default: true
+                  description: Enabled lets the token authenticate ingestion.
+                tokenSecretRef:
+                  type: object
+                  required:
+                    - name
+                  properties:
+                    name:
+                      type: string
+                      minLength: 1
+                      description: A Secret in the same namespace that the operator creates and owns.
+                    tokenKey:
+                      type: string
+                      default: "token"
+                      description: The key that holds the token.
+                  description: The Secret the token is written to.
+                adopt:
+                  type: boolean
+                  default: false
+                  description: Adopt takes over an existing token with the same name instead of reporting IngestionTokenExists.
+            status:
+              type: object
+              properties:
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    required:
+                      - type
+                      - status
+                      - lastTransitionTime
+                      - reason
+                      - message
+                    properties:
+                      type:
+                        type: string
+                      status:
+                        type: string
+                      observedGeneration:
+                        type: integer
+                        format: int64
+                      lastTransitionTime:
+                        type: string
+                        format: date-time
+                      reason:
+                        type: string
+                      message:
+                        type: string
+                  description: "Conditions represent the latest available observations of the token's state."
+                observedGeneration:
+                  type: integer
+                  format: int64
+                  description: The generation last synced.
+                organization:
+                  type: string
+                  description: The organization identifier the token lives in; set once the token is created or adopted.
+                tokenSecret:
+                  type: string
+                  description: The Secret the token was written to.
+                isDefault:
+                  type: boolean
+                  description: "True for the organization's built-in default token."
+                lastSyncTime:
+                  type: string
+                  format: date-time
+                  description: When the token was last written to OpenObserve.
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Token
+          type: string
+          jsonPath: .spec.name
+        - name: Enabled
+          type: boolean
+          jsonPath: .spec.enabled
+        - name: Secret
+          type: string
+          jsonPath: .status.tokenSecret
+        - name: Ready
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Ready")].status
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
   name: oncallownershiprules.openobserve.ai
 spec:
   group: openobserve.ai
@@ -3737,6 +3885,436 @@ spec:
         - name: ID
           type: string
           jsonPath: .status.teamId
+        - name: Ready
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Ready")].status
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: openobservegroups.openobserve.ai
+spec:
+  group: openobserve.ai
+  names:
+    kind: OpenObserveGroup
+    listKind: OpenObserveGroupList
+    plural: openobservegroups
+    singular: openobservegroup
+    shortNames:
+      - o2group
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required:
+                - configRef
+                - name
+              properties:
+                configRef:
+                  type: object
+                  required:
+                    - name
+                  properties:
+                    name:
+                      type: string
+                      description: Name of the OpenObserveConfig resource
+                    namespace:
+                      type: string
+                      description: Namespace of the OpenObserveConfig resource (defaults to the group's namespace; the Config must grant it)
+                  description: ConfigRef references the OpenObserveConfig containing connection details.
+                org:
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: spec.org cannot be changed; create a new OpenObserveGroup instead
+                  type: string
+                  description: "The organization to create the group in; defaults to the Config's organization."
+                name:
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: spec.name cannot be changed; OpenObserve cannot rename a group, so create a new OpenObserveGroup
+                  type: string
+                  maxLength: 128
+                  minLength: 1
+                  pattern: '^[a-zA-Z0-9_]+$'
+                  description: Unique in the organization; OpenObserve rewrites characters outside letters, digits and underscores.
+                users:
+                  type: array
+                  items:
+                    type: string
+                  description: The member emails; when set the operator owns the list, when unset it never touches it.
+                roles:
+                  type: array
+                  items:
+                    type: string
+                  description: Custom role names granted to every member; with roleRefs they are the whole list the group holds.
+                roleRefs:
+                  type: array
+                  items:
+                    type: string
+                  description: Names of OpenObserveRole resources in the same namespace whose roles the group holds.
+                adopt:
+                  type: boolean
+                  default: false
+                  description: Adopt takes over an existing group with the same name instead of reporting GroupExists.
+            status:
+              type: object
+              properties:
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    required:
+                      - type
+                      - status
+                      - lastTransitionTime
+                      - reason
+                      - message
+                    properties:
+                      type:
+                        type: string
+                      status:
+                        type: string
+                      observedGeneration:
+                        type: integer
+                        format: int64
+                      lastTransitionTime:
+                        type: string
+                        format: date-time
+                      reason:
+                        type: string
+                      message:
+                        type: string
+                  description: "Conditions represent the latest available observations of the group's state."
+                observedGeneration:
+                  type: integer
+                  format: int64
+                  description: The generation last synced.
+                organization:
+                  type: string
+                  description: The organization identifier the group lives in; set once the group is created or adopted.
+                resolvedRoles:
+                  type: array
+                  items:
+                    type: string
+                  description: "The role names the group holds: roles plus the roles roleRefs resolved to."
+                lastSyncTime:
+                  type: string
+                  format: date-time
+                  description: When the group was last written to OpenObserve.
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Group
+          type: string
+          jsonPath: .spec.name
+        - name: Ready
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Ready")].status
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: openobserveroles.openobserve.ai
+spec:
+  group: openobserve.ai
+  names:
+    kind: OpenObserveRole
+    listKind: OpenObserveRoleList
+    plural: openobserveroles
+    singular: openobserverole
+    shortNames:
+      - o2role
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required:
+                - configRef
+                - name
+              properties:
+                configRef:
+                  type: object
+                  required:
+                    - name
+                  properties:
+                    name:
+                      type: string
+                      description: Name of the OpenObserveConfig resource
+                    namespace:
+                      type: string
+                      description: Namespace of the OpenObserveConfig resource (defaults to the role's namespace; the Config must grant it)
+                  description: ConfigRef references the OpenObserveConfig containing connection details.
+                org:
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: spec.org cannot be changed; create a new OpenObserveRole instead
+                  type: string
+                  description: "The organization to create the role in; defaults to the Config's organization."
+                name:
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: spec.name cannot be changed; OpenObserve cannot rename a role, so create a new OpenObserveRole
+                  type: string
+                  maxLength: 128
+                  minLength: 1
+                  pattern: '^[a-zA-Z0-9_]+$'
+                  description: Unique in the organization; OpenObserve rewrites characters outside letters, digits and underscores.
+                permissions:
+                  type: array
+                  items:
+                    type: object
+                    required:
+                      - object
+                      - permission
+                    properties:
+                      object:
+                        type: string
+                        minLength: 1
+                        description: "A resource type, written as type or type:_all_<org>, or one object as type:name."
+                      permission:
+                        type: string
+                        enum:
+                          - "AllowAll"
+                          - "AllowGet"
+                          - "AllowList"
+                          - "AllowPost"
+                          - "AllowPut"
+                          - "AllowDelete"
+                        description: AllowAll, AllowGet, AllowList, AllowPost, AllowPut or AllowDelete.
+                  description: The grants the role holds; the operator adds the missing ones and removes the rest.
+                users:
+                  type: array
+                  items:
+                    type: string
+                  description: The emails assigned the role directly; when set the operator owns the list, when unset it never touches it.
+                adopt:
+                  type: boolean
+                  default: false
+                  description: Adopt takes over an existing role with the same name instead of reporting RoleExists.
+            status:
+              type: object
+              properties:
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    required:
+                      - type
+                      - status
+                      - lastTransitionTime
+                      - reason
+                      - message
+                    properties:
+                      type:
+                        type: string
+                      status:
+                        type: string
+                      observedGeneration:
+                        type: integer
+                        format: int64
+                      lastTransitionTime:
+                        type: string
+                        format: date-time
+                      reason:
+                        type: string
+                      message:
+                        type: string
+                  description: "Conditions represent the latest available observations of the role's state."
+                observedGeneration:
+                  type: integer
+                  format: int64
+                  description: The generation last synced.
+                organization:
+                  type: string
+                  description: The organization identifier the role lives in; set once the role is created or adopted.
+                permissions:
+                  type: integer
+                  description: The number of permissions the role holds on the server.
+                lastSyncTime:
+                  type: string
+                  format: date-time
+                  description: When the role was last written to OpenObserve.
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Role
+          type: string
+          jsonPath: .spec.name
+        - name: Permissions
+          type: integer
+          jsonPath: .status.permissions
+        - name: Ready
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Ready")].status
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: openobserveserviceaccounts.openobserve.ai
+spec:
+  group: openobserve.ai
+  names:
+    kind: OpenObserveServiceAccount
+    listKind: OpenObserveServiceAccountList
+    plural: openobserveserviceaccounts
+    singular: openobserveserviceaccount
+    shortNames:
+      - o2sa
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required:
+                - configRef
+                - email
+              properties:
+                configRef:
+                  type: object
+                  required:
+                    - name
+                  properties:
+                    name:
+                      type: string
+                      description: Name of the OpenObserveConfig resource
+                    namespace:
+                      type: string
+                      description: Namespace of the OpenObserveConfig resource (defaults to the service account's namespace; the Config must grant it)
+                  description: ConfigRef references the OpenObserveConfig containing connection details.
+                org:
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: spec.org cannot be changed; create a new OpenObserveServiceAccount instead
+                  type: string
+                  description: "The organization to create the account in; defaults to the Config's organization."
+                email:
+                  type: string
+                  maxLength: 254
+                  minLength: 3
+                  description: Email identifies the account; OpenObserve stores it lowercased and it cannot be changed.
+                firstName:
+                  type: string
+                  description: "The account's display name."
+                lastName:
+                  type: string
+                  description: "The account's secondary display name."
+                customRoles:
+                  type: array
+                  items:
+                    type: string
+                  description: OpenObserve Enterprise custom roles granted to the account; unset leaves its roles alone.
+                rotateToken:
+                  type: integer
+                  format: int64
+                  minimum: 0
+                  description: RotateToken issues a new token whenever it is raised; the old token stops working at once.
+                tokenSecretRef:
+                  type: object
+                  required:
+                    - name
+                  properties:
+                    name:
+                      type: string
+                      minLength: 1
+                      description: A Secret in the same namespace that the operator creates and owns.
+                    tokenKey:
+                      type: string
+                      default: "token"
+                      description: "The key that holds the token; an OpenObserveConfig with key token reads \"token\"."
+                    usernameKey:
+                      type: string
+                      default: "username"
+                      description: "The key that holds the account's email; an OpenObserveConfig reads \"username\"."
+                  description: "The Secret the account's email and token are written to; with the default keys it is a Config credentials Secret."
+                adopt:
+                  type: boolean
+                  default: false
+                  description: Adopt takes over an existing service account with the same email instead of reporting ServiceAccountExists.
+            status:
+              type: object
+              properties:
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    required:
+                      - type
+                      - status
+                      - lastTransitionTime
+                      - reason
+                      - message
+                    properties:
+                      type:
+                        type: string
+                      status:
+                        type: string
+                      observedGeneration:
+                        type: integer
+                        format: int64
+                      lastTransitionTime:
+                        type: string
+                        format: date-time
+                      reason:
+                        type: string
+                      message:
+                        type: string
+                  description: "Conditions represent the latest available observations of the account's state."
+                observedGeneration:
+                  type: integer
+                  format: int64
+                  description: The generation last synced.
+                organization:
+                  type: string
+                  description: The organization identifier the account lives in; set once the account is created or adopted.
+                tokenRotation:
+                  type: integer
+                  format: int64
+                  description: The rotateToken value last applied.
+                tokenSecret:
+                  type: string
+                  description: The Secret the current token was written to.
+                lastSyncTime:
+                  type: string
+                  format: date-time
+                  description: When the account was last written to OpenObserve.
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Email
+          type: string
+          jsonPath: .spec.email
+        - name: Secret
+          type: string
+          jsonPath: .status.tokenSecret
         - name: Ready
           type: string
           jsonPath: .status.conditions[?(@.type=="Ready")].status

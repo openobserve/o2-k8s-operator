@@ -1,0 +1,31 @@
+# A custom role (OpenObserve Enterprise with OpenFGA, O2_OPENFGA_ENABLED=true). The operator adds missing permissions
+# and removes extra ones; users is left alone while it is unset. A bare type such as stream means every stream.
+# Opt-in: O2_ENABLE_IDENTITY_KINDS and the consent annotation on the Config it uses.
+apiVersion: openobserve.ai/v1alpha1
+kind: Config
+metadata:
+  name: openobserve-identity-enterprise
+  namespace: o2operator
+  annotations:
+    openobserve.ai/org-wide-kinds: identity
+spec:
+  endpoint: https://openobserve-enterprise.example.com
+  organization: default
+  credentialsSecretRef:
+    name: openobserve-credentials
+    key: password
+---
+apiVersion: openobserve.ai/v1alpha1
+kind: OpenObserveRole
+metadata:
+  name: stream-readers
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-identity-enterprise
+  name: stream_readers
+  permissions:
+  - object: stream
+    permission: AllowList
+  - object: dashboard
+    permission: AllowGet

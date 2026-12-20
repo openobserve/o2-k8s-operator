@@ -1,0 +1,15 @@
+# A user group (OpenObserve Enterprise with OpenFGA) holding the role of the OpenObserveRole stream-readers
+# (examples/roles) through roleRefs. users is owned when set; members must be existing users of the organization.
+# Opt-in: O2_ENABLE_IDENTITY_KINDS and the consent annotation on the Config it uses (examples/roles/stream-readers.yaml).
+apiVersion: openobserve.ai/v1alpha1
+kind: OpenObserveGroup
+metadata:
+  name: sre
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-identity-enterprise
+  name: sre
+  roleRefs:
+  - stream-readers
+  users: []

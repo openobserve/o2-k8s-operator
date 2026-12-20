@@ -1,0 +1,44 @@
+---
+page_title: "OpenObserveGroup"
+subcategory: "Resources"
+description: |-
+  An OpenObserve Enterprise user group with members and roles. Opt-in.
+---
+
+# OpenObserveGroup ({{ .Group }}/{{ .Version }})
+
+An `OpenObserveGroup` manages one user group: its members and the custom roles
+every member holds.
+
+- **Opt-in, org-wide.** Off until `O2_ENABLE_IDENTITY_KINDS` (Helm
+  `config.identityKinds`) enables it, and the `Config` must carry
+  `openobserve.ai/org-wide-kinds: identity`. See
+  [Identity kinds](../guides/identity-kinds.md).
+- **Needs OpenObserve Enterprise with OpenFGA**, like
+  [`OpenObserveRole`](role.md); `EnterpriseRequired` and `FeatureDisabled` as
+  there.
+- `roles` (role names) and `roleRefs` (names of `OpenObserveRole` resources in
+  the same namespace) together are the group's whole role list, shown in
+  `status.resolvedRoles`. A referenced role that is not synced yet holds the
+  group with `RoleRefNotReady`; its `EnterpriseRequired` or `FeatureDisabled` is
+  passed on.
+- `users`, when set, is the owned member list (emails compared ignoring case);
+  when unset members are never touched. Writes are deltas.
+- The group is created empty and filled by an update, which is what makes
+  OpenObserve list it. `name` cannot change. An existing group is reported as
+  `GroupExists` until `spec.adopt: true`. Deleting the resource deletes the
+  group.
+
+Short names: {{ range $i, $n := .ShortNames }}{{ if $i }}, {{ end }}`{{ $n }}`{{ end }}. Scope: {{ .Scope }}.
+
+## Example Usage
+
+{{ example "examples/groups/sre.yaml" }}
+
+## Spec
+
+{{ fields }}
+
+## Status
+
+{{ status }}

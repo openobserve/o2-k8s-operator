@@ -427,27 +427,9 @@ uninstall_operator() {
 
     # Delete CRDs
     echo -e "${YELLOW}Deleting Custom Resource Definitions...${NC}"
-    kubectl delete -f ${MANIFESTS}/01-o2configs.crd.yaml --ignore-not-found=true 2>/dev/null || true
-    kubectl delete -f ${MANIFESTS}/01-o2alerts.crd.yaml --ignore-not-found=true 2>/dev/null || true
-    kubectl delete -f ${MANIFESTS}/01-o2pipelines.crd.yaml --ignore-not-found=true 2>/dev/null || true
-    kubectl delete -f ${MANIFESTS}/01-o2functions.crd.yaml --ignore-not-found=true 2>/dev/null || true
-    kubectl delete -f ${MANIFESTS}/01-o2alerttemplates.crd.yaml --ignore-not-found=true 2>/dev/null || true
-    kubectl delete -f ${MANIFESTS}/01-o2destinations.crd.yaml --ignore-not-found=true 2>/dev/null || true
-    kubectl delete -f ${MANIFESTS}/01-o2dashboards.crd.yaml --ignore-not-found=true 2>/dev/null || true
-    kubectl delete -f ${MANIFESTS}/01-o2prometheusrulebindings.crd.yaml --ignore-not-found=true 2>/dev/null || true
-    kubectl delete -f ${MANIFESTS}/01-o2folders.crd.yaml --ignore-not-found=true 2>/dev/null || true
-    kubectl delete -f ${MANIFESTS}/01-o2streams.crd.yaml --ignore-not-found=true 2>/dev/null || true
-    kubectl delete -f ${MANIFESTS}/01-o2savedviews.crd.yaml --ignore-not-found=true 2>/dev/null || true
-    kubectl delete -f ${MANIFESTS}/01-o2compositealerts.crd.yaml --ignore-not-found=true 2>/dev/null || true
-    kubectl delete -f ${MANIFESTS}/01-o2slos.crd.yaml --ignore-not-found=true 2>/dev/null || true
-    kubectl delete -f ${MANIFESTS}/01-o2synthetics.crd.yaml --ignore-not-found=true 2>/dev/null || true
-    kubectl delete -f ${MANIFESTS}/01-o2streampatternassociations.crd.yaml --ignore-not-found=true 2>/dev/null || true
-    kubectl delete -f ${MANIFESTS}/01-o2regexpatterns.crd.yaml --ignore-not-found=true 2>/dev/null || true
-    kubectl delete -f ${MANIFESTS}/01-o2oncallownershiprules.crd.yaml --ignore-not-found=true 2>/dev/null || true
-    kubectl delete -f ${MANIFESTS}/01-o2oncallteams.crd.yaml --ignore-not-found=true 2>/dev/null || true
-    kubectl delete -f ${MANIFESTS}/01-o2downtimes.crd.yaml --ignore-not-found=true 2>/dev/null || true
-    kubectl delete -f ${MANIFESTS}/01-o2anomalyalerts.crd.yaml --ignore-not-found=true 2>/dev/null || true
-    kubectl delete -f ${MANIFESTS}/01-o2incidentintegrations.crd.yaml --ignore-not-found=true 2>/dev/null || true
+    for crd in "${MANIFESTS}"/01-*.crd.yaml; do
+        kubectl delete -f "$crd" --ignore-not-found=true 2>/dev/null || true
+    done
 
     # Delete namespace (this will delete everything in it)
     echo -e "${YELLOW}Deleting namespace ${NAMESPACE}...${NC}"
@@ -506,54 +488,18 @@ deploy_operator() {
 
     # Apply CRDs
     echo -e "${YELLOW}Installing CRDs...${NC}"
-    kubectl apply ${DRY_RUN} -f ${MANIFESTS}/01-o2configs.crd.yaml
-    kubectl apply ${DRY_RUN} -f ${MANIFESTS}/01-o2alerts.crd.yaml
-    kubectl apply ${DRY_RUN} -f ${MANIFESTS}/01-o2pipelines.crd.yaml
-    kubectl apply ${DRY_RUN} -f ${MANIFESTS}/01-o2functions.crd.yaml
-    kubectl apply ${DRY_RUN} -f ${MANIFESTS}/01-o2alerttemplates.crd.yaml
-    kubectl apply ${DRY_RUN} -f ${MANIFESTS}/01-o2destinations.crd.yaml
-    kubectl apply ${DRY_RUN} -f ${MANIFESTS}/01-o2dashboards.crd.yaml
-    kubectl apply ${DRY_RUN} -f ${MANIFESTS}/01-o2prometheusrulebindings.crd.yaml
-    kubectl apply ${DRY_RUN} -f ${MANIFESTS}/01-o2folders.crd.yaml
-    kubectl apply ${DRY_RUN} -f ${MANIFESTS}/01-o2streams.crd.yaml
-    kubectl apply ${DRY_RUN} -f ${MANIFESTS}/01-o2savedviews.crd.yaml
-    kubectl apply ${DRY_RUN} -f ${MANIFESTS}/01-o2compositealerts.crd.yaml
-    kubectl apply ${DRY_RUN} -f ${MANIFESTS}/01-o2slos.crd.yaml
-    kubectl apply ${DRY_RUN} -f ${MANIFESTS}/01-o2synthetics.crd.yaml
-    kubectl apply ${DRY_RUN} -f ${MANIFESTS}/01-o2streampatternassociations.crd.yaml
-    kubectl apply ${DRY_RUN} -f ${MANIFESTS}/01-o2regexpatterns.crd.yaml
-    kubectl apply ${DRY_RUN} -f ${MANIFESTS}/01-o2oncallownershiprules.crd.yaml
-    kubectl apply ${DRY_RUN} -f ${MANIFESTS}/01-o2oncallteams.crd.yaml
-    kubectl apply ${DRY_RUN} -f ${MANIFESTS}/01-o2downtimes.crd.yaml
-    kubectl apply ${DRY_RUN} -f ${MANIFESTS}/01-o2anomalyalerts.crd.yaml
-    kubectl apply ${DRY_RUN} -f ${MANIFESTS}/01-o2incidentintegrations.crd.yaml
+    # Every CRD source file, so a new kind can never be left out of the install.
+    for crd in "${MANIFESTS}"/01-*.crd.yaml; do
+        kubectl apply ${DRY_RUN} -f "$crd"
+    done
     echo -e "${GREEN}✓ CRDs installed${NC}"
 
     # Wait for CRDs to be established
     if [ -z "$DRY_RUN" ]; then
         echo -e "${YELLOW}Waiting for CRDs to be established...${NC}"
-        kubectl wait --for condition=established --timeout=60s \
-            crd/configs.openobserve.ai \
-            crd/pipelines.openobserve.ai \
-            crd/alerts.openobserve.ai \
-            crd/functions.openobserve.ai \
-            crd/alerttemplates.openobserve.ai \
-            crd/destinations.openobserve.ai \
-            crd/dashboards.openobserve.ai \
-            crd/prometheusrulebindings.openobserve.ai \
-            crd/folders.openobserve.ai \
-            crd/streams.openobserve.ai \
-            crd/savedviews.openobserve.ai \
-            crd/compositealerts.openobserve.ai \
-            crd/slos.openobserve.ai \
-            crd/synthetics.openobserve.ai \
-            crd/streampatternassociations.openobserve.ai \
-            crd/regexpatterns.openobserve.ai \
-            crd/oncallownershiprules.openobserve.ai \
-            crd/oncallteams.openobserve.ai \
-            crd/downtimes.openobserve.ai \
-            crd/anomalyalerts.openobserve.ai \
-            crd/incidentintegrations.openobserve.ai
+        for crd in "${MANIFESTS}"/01-*.crd.yaml; do
+            kubectl wait --for condition=established --timeout=60s -f "$crd"
+        done
         echo -e "${GREEN}✓ CRDs are ready${NC}"
     else
         echo -e "${YELLOW}Skipping CRD wait (dry-run mode)${NC}"

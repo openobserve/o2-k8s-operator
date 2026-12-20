@@ -26,6 +26,9 @@ data:
   ONCALLTEAM_CONTROLLER_CONCURRENCY: "1"    # Default: 1, Recommended: 1-5
   ONCALLOWNERSHIPRULE_CONTROLLER_CONCURRENCY: "1" # Default: 1, Recommended: 1-5
   INCIDENTINTEGRATION_CONTROLLER_CONCURRENCY: "1" # Default: 1, Recommended: 1-5
+  # Org-wide identity kinds, off by default: "all" or a comma list of IngestionToken, OpenObserveServiceAccount,
+  # OpenObserveRole, OpenObserveGroup. Each Config they use also needs the annotation openobserve.ai/org-wide-kinds: identity.
+  O2_ENABLE_IDENTITY_KINDS: ""
 
   # Drift correction: every synced object is written to OpenObserve again this often, undoing changes made
   # outside Kubernetes (Default: 600 = 10 minutes; 0 turns it off). Each write costs one or two API calls.

@@ -1,0 +1,33 @@
+# OpenFGA with in-memory storage for the OpenObserve Enterprise server with roles and groups; identity.sh deploys it on
+# demand and deletes it afterwards.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: openfga
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: openfga}
+  template:
+    metadata:
+      labels: {app: openfga}
+    spec:
+      containers:
+      - name: openfga
+        image: openfga/openfga:latest
+        args: [run]
+        ports:
+        - containerPort: 8080
+        readinessProbe:
+          httpGet: {path: /healthz, port: 8080}
+          periodSeconds: 3
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: openfga
+spec:
+  selector: {app: openfga}
+  ports:
+  - port: 8080
+    targetPort: 8080

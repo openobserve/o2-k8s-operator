@@ -166,3 +166,13 @@ the controller concurrency.
 | `ConfigInUse` / `FleetInUse` | A fleet runs the configuration, or a fleet has collectors or unrevoked tokens; delete those first (retried) |
 | `TokenLost` / `TokenRevoked` | Raise `spec.rotateToken` to issue a new enrollment token |
 | `TokenNameTaken` | A revoked token keeps its name until its fleet is deleted; change `spec.name` or raise `rotateToken` |
+## Identity kinds (opt-in)
+
+| Message or reason | Fix |
+|---|---|
+| `<Kind> is an org-wide kind and is off in this operator` | A cluster admin sets `config.identityKinds` / `O2_ENABLE_IDENTITY_KINDS` |
+| `Config <ns>/<name> does not allow it` / `OrgWideNotAllowed` | The credential owner adds `openobserve.ai/org-wide-kinds: identity` to the Config |
+| `KindDisabled` | The kind was turned off; turn it on to clean up, or remove the finalizer (the server object stays) |
+| `IngestionTokenExists` | Names are never freed (no delete API): use a new name, or `spec.adopt: true` |
+| `SelfReference` | Do not manage the Config's own account |
+| Others | [identity.md](identity.md#reasons) |

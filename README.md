@@ -163,6 +163,11 @@ is stored. Each resource reports a `Ready` condition carrying the server's
 error when a sync fails, and is written again every 10 minutes to undo changes
 made outside Kubernetes. Settings a spec leaves unset keep the server's value.
 
+Opt-in identity kinds, off unless a cluster admin enables them and the `Config`'s owner consents
+([guide](docs/guides/identity-kinds.md)): `IngestionToken` ([ingestion_token](docs/resources/ingestion_token.md)),
+`OpenObserveServiceAccount` ([service_account](docs/resources/service_account.md)), and with Enterprise and OpenFGA
+`OpenObserveRole` ([role](docs/resources/role.md)) and `OpenObserveGroup` ([group](docs/resources/group.md)).
+
 ## Documentation
 
 - [Overview](docs/index.md)
