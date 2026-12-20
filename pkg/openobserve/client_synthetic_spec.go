@@ -141,6 +141,11 @@ func RedactSyntheticCredentials(body map[string]interface{}) {
 // KeepSyntheticCredentials fills every SecretPlaceholder of want from stored, the check as GET returns it; stored may
 // be nil. It fails naming a field the server did not return a value for, since an update would clear it.
 func KeepSyntheticCredentials(want, stored map[string]interface{}) error {
+	if stored != nil {
+		if err := syntheticEndpointKept(want, stored); err != nil {
+			return err
+		}
+	}
 	have := map[string]string{}
 	if stored != nil {
 		// Auth values are only kept for the same kind of auth: a bearer token is no basic password.
@@ -174,6 +179,97 @@ func KeepSyntheticCredentials(want, stored map[string]interface{}) error {
 			strings.Join(missing, ", "), verb, SecretPlaceholder)
 	}
 	return nil
+}
+
+// syntheticEndpointKept refuses to keep want's placeholders when the check would send the server's credentials somewhere else.
+func syntheticEndpointKept(want, stored map[string]interface{}) error {
+	var held []string
+	for _, c := range SyntheticCredentials(want) {
+		if IsSecretPlaceholder(c.Value) {
+			held = append(held, c.Path)
+		}
+	}
+	if len(held) == 0 {
+		return nil
+	}
+	var changed []string
+	if !SameCredentialOrigin(jsonString(want, "target"), jsonString(stored, "target")) {
+		changed = append(changed, "target")
+	}
+	wc, sc := jsonObject(want, "config"), jsonObject(stored, "config")
+	// A TCP, TLS or SSH check connects to the target at config.port, as config.username for SSH.
+	for _, key := range []string{"port", "username"} {
+		if fmt.Sprint(wc[key]) != fmt.Sprint(sc[key]) {
+			changed = append(changed, "config."+key)
+		}
+	}
+	if wa, sa := jsonObject(want, "auth"), jsonObject(stored, "auth"); jsonString(wa, "type") == "basic" {
+		if u := jsonString(wa, "username"); !IsSecretPlaceholder(u) && u != jsonString(sa, "username") {
+			changed = append(changed, "auth.username")
+		}
+	}
+	changed = append(changed, syntheticStepOrigins(want, stored)...)
+	changed = append(changed, syntheticCookieDomains(want, stored)...)
+	if len(changed) > 0 {
+		return endpointChangedError(held, changed)
+	}
+	return nil
+}
+
+// syntheticStepOrigins names each browser step URL of want whose origin is neither the stored target's nor a stored step's.
+func syntheticStepOrigins(want, stored map[string]interface{}) []string {
+	known := []string{jsonString(stored, "target")}
+	steps, _ := jsonObject(stored, "config")["steps"].([]interface{})
+	for _, step := range steps {
+		if m, ok := step.(map[string]interface{}); ok && jsonString(m, "url") != "" {
+			known = append(known, jsonString(m, "url"))
+		}
+	}
+	var out []string
+	steps, _ = jsonObject(want, "config")["steps"].([]interface{})
+	for i, step := range steps {
+		m, ok := step.(map[string]interface{})
+		// A relative URL stays on the page's origin, which the target and earlier steps already decide.
+		if !ok || !fleetURLScheme.MatchString(jsonString(m, "url")) {
+			continue
+		}
+		found := false
+		for _, k := range known {
+			found = found || SameCredentialOrigin(jsonString(m, "url"), k)
+		}
+		if !found {
+			out = append(out, "config.steps."+strconv.Itoa(i)+".url")
+		}
+	}
+	return out
+}
+
+// syntheticCookieDomains names each cookie of want that still holds a placeholder but whose domain differs from the stored cookie's.
+func syntheticCookieDomains(want, stored map[string]interface{}) []string {
+	domains := map[string]string{}
+	items, _ := stored["cookies"].([]interface{})
+	for _, item := range items {
+		if m, ok := item.(map[string]interface{}); ok {
+			domains[jsonString(m, "name")] = cookieDomain(jsonString(m, "domain"))
+		}
+	}
+	var out []string
+	items, _ = want["cookies"].([]interface{})
+	for _, item := range items {
+		m, ok := item.(map[string]interface{})
+		if !ok || !IsSecretPlaceholder(jsonString(m, "value")) {
+			continue
+		}
+		if d, ok := domains[jsonString(m, "name")]; ok && d != cookieDomain(jsonString(m, "domain")) {
+			out = append(out, "cookies."+jsonString(m, "name")+".domain")
+		}
+	}
+	return out
+}
+
+// cookieDomain is a cookie domain as browsers match it: without case or a leading dot.
+func cookieDomain(d string) string {
+	return strings.ToLower(strings.TrimPrefix(strings.TrimSpace(d), "."))
 }
 
 func setter(m map[string]interface{}, key string) func(string) {

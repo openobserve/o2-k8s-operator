@@ -48,6 +48,26 @@ func TestFleetConfigWithAnExportPlaceholderIsNeverPublished(t *testing.T) {
 	}
 }
 
+func TestFleetConfigWithAPlaceholderInALaterDocumentIsNeverPublished(t *testing.T) {
+	fc := fleetConfigObject("receivers:\n  otlp: {}\n---\n" + exportedFleetYAML)
+	fc.Spec.Adopt = true
+	k8s, o2 := orgFixture(t, map[string]http.HandlerFunc{
+		"GET /api/default/fleet/configs/otel":            answer(`{"id":"otel","latest_version":1}`),
+		"GET /api/default/fleet/configs/otel/versions/1": answer(`{"yaml":"exporters: {}"}`),
+		"POST /api/default/fleet/configs/validate":       answer(`{"issues":{}}`),
+		"POST /api/default/fleet/configs/otel/versions":  answer(`{"version":2}`),
+	}, true, fc)
+	key := types.NamespacedName{Namespace: "ns", Name: "otel"}
+	r := &FleetConfigReconciler{Client: k8s, Scheme: k8s.Scheme()}
+	_, _ = r.Reconcile(context.Background(), ctrl.Request{NamespacedName: key})
+	got := &o2operator.OpenObserveFleetConfig{}
+	_ = k8s.Get(context.Background(), key, got)
+	ready := meta.FindStatusCondition(got.Status.Conditions, "Ready")
+	if ready == nil || ready.Reason != "UnresolvedCredentials" || !strings.Contains(ready.Message, "exporters.otlp.headers.Authorization (document 2)") || o2.total() != 0 {
+		t.Fatalf("a placeholder in document 2 must block the sync: %+v, %d requests", ready, o2.total())
+	}
+}
+
 func TestSyntheticWithAnExportPlaceholderIsNeverWritten(t *testing.T) {
 	syn := newSynthetic(true)
 	syn.Spec.Config = &runtime.RawExtension{Raw: []byte(`{"method":"GET","headers":[{"name":"X-Key","value":"` + openobserve.SecretPlaceholder + `"}]}`)}

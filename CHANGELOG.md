@@ -20,6 +20,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `User-Agent`, `organization` and `stream-name`, list items under a credential key, a header list's `value`, the
   password or lone user name and credential query values of any URL, and an anchor (scalar, list or mapping) whose
   alias sits at a credential path. `o2 apply` restores each of them from the server, URL parts included.
+- **Withheld credentials are never restored into another endpoint** (`pkg/openobserve`, used by `o2 apply`). The new
+  `SameCredentialOrigin` compares scheme, host, port (default ports included) and user name, and every restore path
+  uses it: `FleetConfigYAMLRestore` refuses when any URL value, endpoint-like key (`endpoint`, `url`, `host`,
+  `brokers`, `targets`, `site`, `authenticator` and the like) of the document moved, was added, or was removed from
+  a component that remains, so a header or shared authenticator token does not follow an edited exporter;
+  `KeepSyntheticCredentials` refuses a changed target, `config.port`, `config.username`, basic-auth user name,
+  browser step URL origin or cookie domain; the new `KeepDestinationSecrets` refuses a changed URL origin, SNS topic
+  or region, fills only the withheld URL parts, and refuses a header or metadata value the server does not have.
+  Errors name fields, never values.
+- **Multi-document collector yaml is handled whole.** Redaction, restore and the webhook and controller placeholder
+  checks read every document (`yaml.Decoder`), keep their order and separators, and name a later document's paths as
+  `spec.yaml:<path> (document N)`; before, a credential in a later document was exported in clear and passed the
+  webhook, and redacting the first document dropped the rest. A placeholder outside any value (a key) is refused as
+  `spec.yaml`.
 - **A token Secret replaced between the ownership check and the write is refused** with `SecretNotOwned` for
   `IngestionToken`, `OpenObserveServiceAccount`, `FleetToken` and `IncidentIntegration`; the operator re-reads and
   checks ownership right before it writes, and the write carries that read's resourceVersion.

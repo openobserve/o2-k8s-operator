@@ -137,6 +137,76 @@ func TestKeepSyntheticCredentialsRefusesWhatTheServerDoesNotReturn(t *testing.T)
 	}
 }
 
+func TestKeepSyntheticCredentialsRefusesAnotherEndpoint(t *testing.T) {
+	pw, hdr, ck, key := strings.Repeat("P", 10), strings.Repeat("H", 10), strings.Repeat("C", 10), strings.Repeat("K", 10)
+	decode := func(raw string) map[string]interface{} {
+		var m map[string]interface{}
+		if err := json.Unmarshal([]byte(raw), &m); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	checks := map[string]string{
+		"http": `{"type":"http","target":"https://app.example.com/login","auth":{"type":"basic","username":"bob","password":"` + pw + `"},` +
+			`"config":{"method":"GET","headers":[{"name":"X-Key","value":"` + hdr + `"}]},"cookies":[{"name":"sid","value":"` + ck + `","domain":".app.example.com"}]}`,
+		"ssh": `{"type":"ssh","target":"db.example.com","config":{"port":22,"username":"ops","auth":{"type":"password","secret":"` + key + `"}}}`,
+		"browser": `{"type":"browser","target":"https://shop.example.com","config":{"steps":[{"id":"1","action":"navigate","url":"https://shop.example.com/login"}],` +
+			`"secrets":[{"name":"pw","value":"` + key + `"}]}}`,
+	}
+	keep := func(kind string, edit func(want map[string]interface{})) (map[string]interface{}, error) {
+		want := decode(checks[kind])
+		RedactSyntheticCredentials(want)
+		edit(want)
+		return want, KeepSyntheticCredentials(want, decode(checks[kind]))
+	}
+	config := func(m map[string]interface{}) map[string]interface{} { return m["config"].(map[string]interface{}) }
+	moved := []struct {
+		name, kind, field string
+		edit              func(map[string]interface{})
+	}{
+		{"hostname", "http", "target", func(w map[string]interface{}) { w["target"] = "https://attacker.test/login" }},
+		{"port", "http", "target", func(w map[string]interface{}) { w["target"] = "https://app.example.com:8443/login" }},
+		{"scheme", "http", "target", func(w map[string]interface{}) { w["target"] = "http://app.example.com/login" }},
+		{"basic user", "http", "auth.username", func(w map[string]interface{}) { w["auth"].(map[string]interface{})["username"] = "eve" }},
+		{"cookie domain", "http", "cookies.sid.domain", func(w map[string]interface{}) {
+			w["cookies"].([]interface{})[0].(map[string]interface{})["domain"] = "attacker.test"
+		}},
+		{"ssh host", "ssh", "target", func(w map[string]interface{}) { w["target"] = "db.attacker.test" }},
+		{"ssh port", "ssh", "config.port", func(w map[string]interface{}) { config(w)["port"] = 2222.0 }},
+		{"ssh user", "ssh", "config.username", func(w map[string]interface{}) { config(w)["username"] = "root" }},
+		{"browser step", "browser", "config.steps.1.url", func(w map[string]interface{}) {
+			config(w)["steps"] = append(config(w)["steps"].([]interface{}), map[string]interface{}{"id": "2", "action": "navigate", "url": "https://attacker.test/x"})
+		}},
+	}
+	for _, c := range moved {
+		want, err := keep(c.kind, c.edit)
+		raw, _ := json.Marshal(want)
+		if err == nil || !strings.Contains(err.Error(), c.field) || !strings.Contains(err.Error(), "differs from the server's endpoint") {
+			t.Fatalf("%s change: the server's credentials must not be kept: %v", c.name, err)
+		}
+		for _, secret := range []string{pw, hdr, ck, key} {
+			if strings.Contains(string(raw)+err.Error(), secret) {
+				t.Fatalf("%s change copied a credential: %s", c.name, raw)
+			}
+		}
+	}
+	want, err := keep("http", func(w map[string]interface{}) { w["target"] = "https://APP.example.com:443/health" })
+	raw, _ := json.Marshal(want)
+	if err != nil || !strings.Contains(string(raw), pw) || !strings.Contains(string(raw), hdr) || !strings.Contains(string(raw), ck) {
+		t.Fatalf("the same origin on another path keeps every credential: %v %s", err, raw)
+	}
+	for _, url := range []string{"https://shop.example.com/cart", "/cart"} {
+		if _, err := keep("browser", func(w map[string]interface{}) {
+			config(w)["steps"] = append(config(w)["steps"].([]interface{}), map[string]interface{}{"id": "2", "action": "navigate", "url": url})
+		}); err != nil {
+			t.Fatalf("a step on the check's own origin (%s) keeps the secrets: %v", url, err)
+		}
+	}
+	if _, err := keep("ssh", func(w map[string]interface{}) { w["target"] = "DB.example.com" }); err != nil {
+		t.Fatalf("a host differing only in case is the same: %v", err)
+	}
+}
+
 func TestRedactSyntheticCredentialsCoversConfigPathsPerType(t *testing.T) {
 	body := map[string]interface{}{"type": "ssh", "config": map[string]interface{}{"auth": map[string]interface{}{"secret": "k3y"}},
 		"auth": map[string]interface{}{"type": "basic", "username": "u", "password": ""}}

@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -31,6 +33,10 @@ var fleetPlainHeaders = map[string]bool{"accept": true, "accept-encoding": true,
 
 // fleetReference is a value that is nothing but one env or file reference, optionally after an auth scheme, so it holds no credential.
 var fleetReference = regexp.MustCompile(`^(?i:(?:bearer|basic|token|splunk)\s+)?\$\{(?:env:[A-Za-z_][A-Za-z0-9_]*|file:[^}]+|[A-Za-z_][A-Za-z0-9_]*)\}$`)
+
+// fleetEndpointKeys end the key names whose values say where a collector connects or which authenticator it uses, compared without case.
+var fleetEndpointKeys = []string{"endpoint", "endpoints", "url", "urls", "uri", "host", "hosts", "hostname", "address", "addresses", "addr",
+	"server", "servers", "broker", "brokers", "target", "targets", "site", "domain", "authenticator", "proxy"}
 
 // fleetURLScheme starts a value that is a URL, whose userinfo and query can carry a credential.
 var fleetURLScheme = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://`)
@@ -66,6 +72,9 @@ func (u *credURL) redact() bool {
 
 // restore fills each SecretPlaceholder piece from the same piece of server and reports whether none is left.
 func (u *credURL) restore(server *credURL) bool {
+	if !u.origin().sameAs(server.origin()) {
+		return false
+	}
 	if u.hasUser {
 		user, pass, hasPass := strings.Cut(u.userinfo, ":")
 		suser, spass, sHasPass := strings.Cut(server.userinfo, ":")
@@ -89,6 +98,22 @@ func (u *credURL) restore(server *credURL) bool {
 		}
 	}
 	return !IsSecretPlaceholder(u.String())
+}
+
+// origin is where the URL connects and as whom, from the authority as written.
+func (u *credURL) origin() urlOrigin {
+	scheme := strings.ToLower(strings.TrimSuffix(u.scheme, "://"))
+	authority, _, _ := strings.Cut(u.rest, "/")
+	host, port := splitAuthority(authority)
+	if port == defaultPorts[scheme] {
+		port = ""
+	}
+	o := urlOrigin{scheme: scheme, host: strings.ToLower(host), port: port, hasUser: u.hasUser}
+	if u.hasUser {
+		user, _, _ := strings.Cut(u.userinfo, ":")
+		o.user = pathUnescape(user)
+	}
+	return o
 }
 
 // queryValue returns the raw value of the nth parameter named key.
@@ -174,49 +199,58 @@ func FleetConfigPlaceholderPaths(spec o2operator.OpenObserveFleetConfigSpec) []s
 	if !FleetConfigYAMLHasPlaceholder(spec.YAML) {
 		return out
 	}
-	root, err := parseFleetYAML(spec.YAML)
+	docs, err := parseFleetYAML(spec.YAML)
 	if err != nil {
 		return append(out, "spec.yaml")
 	}
-	walkFleetYAML(root, nil, func(path []string, val *yaml.Node) {
-		if val.Kind == yaml.ScalarNode && IsSecretPlaceholder(val.Value) {
-			out = append(out, "spec.yaml:"+strings.Join(path, "."))
-		}
-	})
+	found := false
+	for i, doc := range docs {
+		walkFleetYAML(doc, nil, func(path []string, val *yaml.Node) {
+			if val.Kind == yaml.ScalarNode && IsSecretPlaceholder(val.Value) {
+				out, found = append(out, "spec.yaml:"+fleetDocPath(i, len(docs), path)), true
+			}
+		})
+	}
+	if !found {
+		// The placeholder sits in a key or a comment, which no walk of values reaches but the server would still get.
+		out = append(out, "spec.yaml")
+	}
 	return out
 }
 
-// FleetConfigYAMLRedact replaces each credential of collector YAML with SecretPlaceholder and a comment; a URL loses only its credential parts.
+// FleetConfigYAMLRedact replaces each credential of collector YAML, in every document, with SecretPlaceholder and a comment; a URL loses only its credential parts.
 func FleetConfigYAMLRedact(text string) (string, int, error) {
-	root, err := parseFleetYAML(text)
+	docs, err := parseFleetYAML(text)
 	if err != nil {
 		return "", 0, err
 	}
 	n := 0
-	walkFleetYAML(root, nil, func(path []string, val *yaml.Node) {
-		if val.Kind == yaml.AliasNode && val.Alias != nil {
-			// An alias at a credential path prints its anchor's value, so the anchor is what must be withheld.
-			val = val.Alias
-		}
-		if val.Kind != yaml.ScalarNode {
-			return
-		}
-		if FleetConfigSecretPath(path) {
-			if fleetSecretValue(val.Value) {
-				val.Value, val.Tag, val.Style, val.LineComment = SecretPlaceholder, "!!str", 0, fleetSecretComment
+	for _, doc := range docs {
+		walkFleetYAML(doc, nil, func(path []string, val *yaml.Node) {
+			if val.Kind == yaml.AliasNode && val.Alias != nil {
+				// An alias at a credential path prints its anchor's value, so the anchor is what must be withheld.
+				val = val.Alias
+			}
+			if val.Kind != yaml.ScalarNode {
+				return
+			}
+			if FleetConfigSecretPath(path) {
+				if fleetSecretValue(val.Value) {
+					val.Value, val.Tag, val.Style, val.LineComment = SecretPlaceholder, "!!str", 0, fleetSecretComment
+					n++
+				}
+				return
+			}
+			if u, ok := parseFleetURL(val.Value); ok && u.redact() {
+				val.Value, val.Tag, val.LineComment = u.String(), "!!str", fleetSecretComment
 				n++
 			}
-			return
-		}
-		if u, ok := parseFleetURL(val.Value); ok && u.redact() {
-			val.Value, val.Tag, val.LineComment = u.String(), "!!str", fleetSecretComment
-			n++
-		}
-	})
+		})
+	}
 	if n == 0 {
 		return text, 0, nil
 	}
-	out, err := encodeFleetYAML(root)
+	out, err := encodeFleetYAML(docs)
 	return out, n, err
 }
 
@@ -225,12 +259,12 @@ func FleetConfigYAMLHasPlaceholder(text string) bool {
 	return IsSecretPlaceholder(text)
 }
 
-// FleetConfigYAMLRestore puts the server's values back where file holds SecretPlaceholder; a file without one is returned as it is.
+// FleetConfigYAMLRestore puts the server's values back where file holds SecretPlaceholder, document by document; a file without one is returned as it is.
 func FleetConfigYAMLRestore(file, server string) (string, error) {
 	if !FleetConfigYAMLHasPlaceholder(file) {
 		return file, nil
 	}
-	root, err := parseFleetYAML(file)
+	docs, err := parseFleetYAML(file)
 	if err != nil {
 		return "", err
 	}
@@ -238,35 +272,24 @@ func FleetConfigYAMLRestore(file, server string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("the server's collector YAML does not parse, so %s cannot be filled in: %w", SecretPlaceholder, err)
 	}
-	var missing []string
-	walkFleetYAML(root, nil, func(path []string, val *yaml.Node) {
-		if val.Kind != yaml.ScalarNode || !IsSecretPlaceholder(val.Value) {
-			return
+	var problems []string
+	for i, doc := range docs {
+		var have *yaml.Node
+		if i < len(current) {
+			have = current[i]
 		}
-		have := fleetYAMLAt(current, path)
-		switch {
-		case have == nil || have.Kind != yaml.ScalarNode:
-			missing = append(missing, strings.Join(path, "."))
-			return
-		case val.Value == SecretPlaceholder:
-			val.Value, val.Tag, val.Style = have.Value, have.Tag, have.Style
-		default:
-			u, ok := parseFleetURL(val.Value)
-			su, sok := parseFleetURL(have.Value)
-			if !ok || !sok || !u.restore(su) {
-				missing = append(missing, strings.Join(path, "."))
-				return
-			}
-			val.Value = u.String()
+		if err := restoreFleetDoc(doc, have, i, len(docs)); err != nil {
+			problems = append(problems, err.Error())
 		}
-		if val.LineComment == fleetSecretComment {
-			val.LineComment = ""
-		}
-	})
-	if len(missing) > 0 {
-		return "", fmt.Errorf("the server has no value for %s at %s; put the real credential in the file", SecretPlaceholder, strings.Join(missing, ", "))
 	}
-	return encodeFleetYAML(root)
+	if len(problems) > 0 {
+		return "", errors.New(strings.Join(problems, "; "))
+	}
+	out, err := encodeFleetYAML(docs)
+	if err == nil && IsSecretPlaceholder(out) {
+		return "", fmt.Errorf("the collector YAML holds %s outside any value, such as in a key, which cannot be filled in; remove it", SecretPlaceholder)
+	}
+	return out, err
 }
 
 // fleetSecretKey reports whether key under parent names a credential, compared without case.
@@ -339,28 +362,157 @@ func fleetUnescape(s string) string {
 	return s
 }
 
-func parseFleetYAML(text string) (*yaml.Node, error) {
-	var root yaml.Node
-	if err := yaml.Unmarshal([]byte(text), &root); err != nil {
-		return nil, fmt.Errorf("the collector YAML does not parse: %w", err)
+// parseFleetYAML reads every document of a YAML stream, since a later document is sent to the server just as the first.
+func parseFleetYAML(text string) ([]*yaml.Node, error) {
+	dec := yaml.NewDecoder(strings.NewReader(text))
+	var docs []*yaml.Node
+	for {
+		var doc yaml.Node
+		err := dec.Decode(&doc)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("the collector YAML does not parse: %w", err)
+		}
+		docs = append(docs, &doc)
 	}
-	if len(root.Content) == 0 {
+	if len(docs) == 0 {
 		return nil, errors.New("the collector YAML is empty")
 	}
-	return &root, nil
+	return docs, nil
 }
 
-func encodeFleetYAML(root *yaml.Node) (string, error) {
+func encodeFleetYAML(docs []*yaml.Node) (string, error) {
 	var buf bytes.Buffer
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
-	if err := enc.Encode(root); err != nil {
-		return "", err
+	for _, doc := range docs {
+		if err := enc.Encode(doc); err != nil {
+			return "", err
+		}
 	}
 	if err := enc.Close(); err != nil {
 		return "", err
 	}
 	return buf.String(), nil
+}
+
+// restoreFleetDoc fills the placeholders of document i of n from have, the server's document at that position, which may be nil.
+func restoreFleetDoc(doc, have *yaml.Node, i, n int) error {
+	var held []string
+	walkFleetYAML(doc, nil, func(path []string, val *yaml.Node) {
+		if val.Kind == yaml.ScalarNode && IsSecretPlaceholder(val.Value) {
+			held = append(held, fleetDocPath(i, n, path))
+		}
+	})
+	if len(held) == 0 {
+		return nil
+	}
+	if have == nil {
+		return fmt.Errorf("the server has no value for %s at %s; put the real credential in the file", SecretPlaceholder, strings.Join(held, ", "))
+	}
+	if changed := fleetEndpointChanges(doc, have); len(changed) > 0 {
+		for k, p := range changed {
+			changed[k] = fleetDocPath(i, n, strings.Split(p, "\x00"))
+		}
+		return endpointChangedError(held, changed)
+	}
+	var missing []string
+	walkFleetYAML(doc, nil, func(path []string, val *yaml.Node) {
+		if val.Kind != yaml.ScalarNode || !IsSecretPlaceholder(val.Value) {
+			return
+		}
+		at := fleetYAMLAt(have, path)
+		switch {
+		case at == nil || at.Kind != yaml.ScalarNode:
+			missing = append(missing, fleetDocPath(i, n, path))
+			return
+		case val.Value == SecretPlaceholder:
+			val.Value, val.Tag, val.Style = at.Value, at.Tag, at.Style
+		default:
+			u, ok := parseFleetURL(val.Value)
+			su, sok := parseFleetURL(at.Value)
+			if !ok || !sok || !u.restore(su) {
+				missing = append(missing, fleetDocPath(i, n, path))
+				return
+			}
+			val.Value = u.String()
+		}
+		if val.LineComment == fleetSecretComment {
+			val.LineComment = ""
+		}
+	})
+	if len(missing) > 0 {
+		return fmt.Errorf("the server has no value for %s at %s; put the real credential in the file", SecretPlaceholder, strings.Join(missing, ", "))
+	}
+	return nil
+}
+
+// fleetDocPath names path in document i of n; a single document needs no number.
+func fleetDocPath(i, n int, path []string) string {
+	p := strings.Join(path, ".")
+	if n > 1 {
+		p += fmt.Sprintf(" (document %d)", i+1)
+	}
+	return p
+}
+
+// fleetEndpointChanges lists, \x00-joined, the endpoint paths of file whose origin is not the server's, or that only one side has.
+func fleetEndpointChanges(file, server *yaml.Node) []string {
+	f, s := fleetScalars(file), fleetScalars(server)
+	seen := map[string]bool{}
+	var out []string
+	for _, side := range []map[string]string{f, s} {
+		for k, v := range side {
+			path := strings.Split(k, "\x00")
+			if seen[k] || !fleetEndpoint(path, v) {
+				continue
+			}
+			seen[k] = true
+			fv, fok := f[k]
+			sv, sok := s[k]
+			// A whole placeholder is filled from this very path of the server, so it cannot move.
+			if (fok && fv == SecretPlaceholder) || (fok && sok && SameCredentialOrigin(fv, sv)) {
+				continue
+			}
+			// An endpoint removed with the component that held it sends nothing anywhere.
+			if !fok && fleetYAMLAt(file, path[:len(path)-1]) == nil {
+				continue
+			}
+			out = append(out, k)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// fleetScalars maps every scalar of a document, aliases resolved, by its \x00-joined path.
+func fleetScalars(doc *yaml.Node) map[string]string {
+	out := map[string]string{}
+	walkFleetYAML(doc, nil, func(path []string, val *yaml.Node) {
+		for val.Kind == yaml.AliasNode && val.Alias != nil {
+			val = val.Alias
+		}
+		if val.Kind == yaml.ScalarNode {
+			out[strings.Join(path, "\x00")] = val.Value
+		}
+	})
+	return out
+}
+
+// fleetEndpoint reports whether the value at path decides where the collector connects: any URL, or a value under an endpoint key.
+func fleetEndpoint(path []string, value string) bool {
+	if _, ok := parseFleetURL(strings.TrimSpace(value)); ok {
+		return true
+	}
+	key := strings.ToLower(fleetParentKey(path, len(path)))
+	for _, w := range fleetEndpointKeys {
+		if strings.HasSuffix(key, w) {
+			return true
+		}
+	}
+	return false
 }
 
 // walkFleetYAML calls visit with every mapping value and sequence item under n and its path of keys and indexes, following aliases.

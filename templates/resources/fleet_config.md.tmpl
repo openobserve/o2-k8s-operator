@@ -25,7 +25,9 @@ A `FleetConfig` manages a collector configuration and publishes its versions.
   withheld credentials, is refused by the webhook and never published: the
   resource reports `UnresolvedCredentials` naming each path. Put the real
   value or an `${env:...}` / `${file:...}` reference there; `o2 apply` instead
-  fills the placeholders from the server.
+  fills the placeholders from the server, unless an endpoint of the YAML moved
+  to another scheme, host, port or user name. Every document of multi-document
+  YAML is checked.
 - **Delete** removes the configuration and its versions. While a fleet,
   collector or rollout uses it the server refuses: the resource reports
   `ConfigInUse`, keeps its finalizer and retries.

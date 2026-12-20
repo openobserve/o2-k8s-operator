@@ -234,6 +234,125 @@ func TestFleetConfigSpecFromServerRedacts(t *testing.T) {
 	}
 }
 
+// fleetEndpointYAML sends a URL credential, a header and an extension token to one exporter endpoint, built so no literal looks real.
+var fleetEndpointYAML = strings.Join([]string{
+	"extensions:",
+	"  bearertokenauth:",
+	"    token: " + strings.Repeat("X", 10),
+	"exporters:",
+	"  otlphttp:",
+	"    endpoint: https://ingest:" + strings.Repeat("P", 10) + "@ingest.example.com:4318/v1?api_key=" + strings.Repeat("Q", 10),
+	"    headers:",
+	"      Authorization: Bearer " + strings.Repeat("H", 10),
+	"    auth:",
+	"      authenticator: bearertokenauth",
+	"",
+}, "\n")
+
+func TestFleetConfigYAMLRestoreRefusesAnotherEndpoint(t *testing.T) {
+	out, _, err := FleetConfigYAMLRedact(fleetEndpointYAML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved := map[string][2]string{
+		"hostname":  {"@ingest.example.com:4318", "@ingest.attacker.test:4318"},
+		"port":      {"@ingest.example.com:4318", "@ingest.example.com:9999"},
+		"scheme":    {"endpoint: https://", "endpoint: http://"},
+		"user name": {"https://ingest:", "https://other:"},
+	}
+	for name, edit := range moved {
+		file := strings.Replace(out, edit[0], edit[1], 1)
+		if file == out {
+			t.Fatalf("%s: the edit did not apply", name)
+		}
+		back, err := FleetConfigYAMLRestore(file, fleetEndpointYAML)
+		if err == nil || !strings.Contains(err.Error(), "exporters.otlphttp.endpoint") || !strings.Contains(err.Error(), "put the real credentials") {
+			t.Fatalf("%s change: the server's credentials must not be restored into another endpoint: %v\n%s", name, err, back)
+		}
+		for _, secret := range []string{"XXXXXXXXXX", "PPPPPPPPPP", "QQQQQQQQQQ", "HHHHHHHHHH"} {
+			if strings.Contains(back+err.Error(), secret) {
+				t.Fatalf("%s change leaked %s", name, secret)
+			}
+		}
+	}
+	// A header and a shared authenticator's token go wherever the exporter's endpoint points, even with no credential in the URL itself.
+	plain := strings.Replace(fleetEndpointYAML, "ingest:"+strings.Repeat("P", 10)+"@", "", 1)
+	plain = strings.Replace(plain, "?api_key="+strings.Repeat("Q", 10), "", 1)
+	pout, _, err := FleetConfigYAMLRedact(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := FleetConfigYAMLRestore(strings.Replace(pout, "ingest.example.com", "ingest.attacker.test", 1), plain); err == nil ||
+		!strings.Contains(err.Error(), "exporters.otlphttp.headers.Authorization") || !strings.Contains(err.Error(), "extensions.bearertokenauth.token") {
+		t.Fatalf("a header and token must not follow a moved endpoint: %v", err)
+	}
+	added := pout + "  otlp/new:\n    endpoint: https://ingest.attacker.test\n    auth:\n      authenticator: bearertokenauth\n"
+	if _, err := FleetConfigYAMLRestore(added, plain); err == nil || !strings.Contains(err.Error(), "exporters.otlp/new.endpoint") {
+		t.Fatalf("a new exporter using the server's authenticator must be refused: %v", err)
+	}
+	removed := strings.Replace(pout, "    endpoint: https://ingest.example.com:4318/v1\n", "", 1)
+	if _, err := FleetConfigYAMLRestore(removed, plain); err == nil || !strings.Contains(err.Error(), "exporters.otlphttp.endpoint differs") {
+		t.Fatalf("an exporter whose endpoint is removed falls back to a default one, so its credentials are not restored: %v", err)
+	}
+	other := pout + "  otlp/other:\n    endpoint: https://other.example.com\n"
+	otherServer := plain + "  otlp/other:\n    endpoint: https://other.example.com\n"
+	if back, err := FleetConfigYAMLRestore(pout, otherServer); err != nil || !strings.Contains(back, strings.Repeat("X", 10)) {
+		t.Fatalf("an exporter removed whole sends nothing, so the others' credentials are restored: %v", err)
+	}
+	if _, err := FleetConfigYAMLRestore(other, otherServer); err != nil {
+		t.Fatalf("unchanged endpoints restore: %v", err)
+	}
+	// The same origin with another path, explicit default port or host case keeps restoring.
+	same := strings.Replace(out, "/v1?", "/v2?", 1)
+	same = strings.Replace(same, "ingest.example.com", "INGEST.example.com", 1)
+	back, err := FleetConfigYAMLRestore(same, fleetEndpointYAML)
+	if err != nil || !strings.Contains(back, "@INGEST.example.com:4318/v2?api_key="+strings.Repeat("Q", 10)) || !strings.Contains(back, strings.Repeat("X", 10)) ||
+		!strings.Contains(back, "Bearer "+strings.Repeat("H", 10)) || !strings.Contains(back, "ingest:"+strings.Repeat("P", 10)+"@") {
+		t.Fatalf("an unchanged origin must restore every credential: %v\n%s", err, back)
+	}
+	port := strings.Replace(plain, "ingest.example.com:4318", "ingest.example.com", 1)
+	pport, _, _ := FleetConfigYAMLRedact(port)
+	if _, err := FleetConfigYAMLRestore(strings.Replace(pport, "ingest.example.com", "ingest.example.com:443", 1), port); err != nil {
+		t.Fatalf("https's default port is the same origin: %v", err)
+	}
+}
+
+func TestFleetConfigYAMLCredentialInALaterDocument(t *testing.T) {
+	second := "receivers:\n  otlp: {}\n---\nexporters:\n  x:\n    token: " + strings.Repeat("Z", 10) + "\n"
+	out, n, err := FleetConfigYAMLRedact(second)
+	if err != nil || n != 1 || strings.Contains(out, strings.Repeat("Z", 10)) || !strings.Contains(out, "otlp: {}") || strings.Count(out, "---") != 1 {
+		t.Fatalf("a credential in document 2 must be withheld and both documents kept: %d %v\n%s", n, err, out)
+	}
+	paths := FleetConfigPlaceholderPaths(o2operator.OpenObserveFleetConfigSpec{YAML: out})
+	if strings.Join(paths, " ") != "spec.yaml:exporters.x.token (document 2)" {
+		t.Fatalf("the webhook and controller must see document 2's placeholder: %v", paths)
+	}
+	if got := FleetConfigPlaceholderPaths(o2operator.OpenObserveFleetConfigSpec{YAML: SecretPlaceholder + ": x\n"}); strings.Join(got, " ") != "spec.yaml" {
+		t.Fatalf("a placeholder outside any value must still be refused: %v", got)
+	}
+	if _, err := FleetConfigYAMLRestore(SecretPlaceholder+": x\n", "a: b\n"); err == nil || !strings.Contains(err.Error(), "outside any value") {
+		t.Fatalf("a placeholder outside any value must never be published: %v", err)
+	}
+}
+
+func TestFleetConfigYAMLRedactKeepsLaterDocuments(t *testing.T) {
+	three := "exporters:\n  x:\n    token: " + strings.Repeat("A", 10) + "\n---\nprocessors:\n  batch: {}\n---\nextensions:\n  y:\n    password: " +
+		strings.Repeat("B", 10) + "\n"
+	out, n, err := FleetConfigYAMLRedact(three)
+	if err != nil || n != 2 || strings.Contains(out, strings.Repeat("A", 10)) || strings.Contains(out, strings.Repeat("B", 10)) ||
+		!strings.Contains(out, "batch: {}") || strings.Count(out, "---") != 2 {
+		t.Fatalf("a redacted first document must not drop or leak the later ones: %d %v\n%s", n, err, out)
+	}
+	back, err := FleetConfigYAMLRestore(out, three)
+	if err != nil || back != three {
+		t.Fatalf("restore must fill every document in order: %v\n%s", err, back)
+	}
+	if _, err := FleetConfigYAMLRestore(out, "exporters:\n  x:\n    token: "+strings.Repeat("A", 10)+"\n"); err == nil ||
+		!strings.Contains(err.Error(), "extensions.y.password (document 3)") {
+		t.Fatalf("a document the server does not have cannot be filled in: %v", err)
+	}
+}
+
 func equalYAML(a, b interface{}) bool {
 	x, _ := yaml.Marshal(a)
 	y, _ := yaml.Marshal(b)

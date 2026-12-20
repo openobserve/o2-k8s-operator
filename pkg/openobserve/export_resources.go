@@ -149,6 +149,114 @@ func RedactDestinationSecrets(spec *o2operator.OpenObserveDestinationSpec, notes
 	}
 }
 
+// KeepDestinationSecrets fills each SecretPlaceholder of spec from server, the stored destination; it refuses when spec's endpoint is not the server's.
+func KeepDestinationSecrets(spec *o2operator.OpenObserveDestinationSpec, server o2operator.OpenObserveDestinationSpec) error {
+	held := destinationPlaceholders(*spec)
+	if len(held) == 0 {
+		return nil
+	}
+	var changed []string
+	if !SameCredentialOrigin(spec.URL, server.URL) {
+		changed = append(changed, "spec.url")
+	}
+	// An SNS destination publishes to its topic and region, so they are its endpoint.
+	if spec.SNSTopicArn != server.SNSTopicArn {
+		changed = append(changed, "spec.snsTopicArn")
+	}
+	if !strings.EqualFold(spec.AWSRegion, server.AWSRegion) {
+		changed = append(changed, "spec.awsRegion")
+	}
+	if len(changed) > 0 {
+		return endpointChangedError(held, changed)
+	}
+	var missing []string
+	if IsSecretPlaceholder(spec.URL) {
+		if u, ok := restoreDestinationURL(spec.URL, server.URL); ok {
+			spec.URL = u
+		} else {
+			missing = append(missing, "spec.url")
+		}
+	}
+	for _, m := range []struct {
+		name       string
+		file, have map[string]string
+	}{{"headers", spec.Headers, server.Headers}, {"metadata", spec.Metadata, server.Metadata}} {
+		for _, k := range sortedKeys(m.file) {
+			if !IsSecretPlaceholder(m.file[k]) {
+				continue
+			}
+			if v := m.have[k]; v != "" && !IsSecretPlaceholder(v) {
+				m.file[k] = v
+				continue
+			}
+			missing = append(missing, "spec."+m.name+"."+k)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("%s still holds %s and the server has no value to keep; put the real value in the file", strings.Join(missing, ", "), SecretPlaceholder)
+	}
+	return nil
+}
+
+// destinationPlaceholders names the fields of spec that still hold SecretPlaceholder.
+func destinationPlaceholders(spec o2operator.OpenObserveDestinationSpec) []string {
+	var out []string
+	if IsSecretPlaceholder(spec.URL) {
+		out = append(out, "spec.url")
+	}
+	for _, k := range sortedKeys(spec.Headers) {
+		if IsSecretPlaceholder(spec.Headers[k]) {
+			out = append(out, "spec.headers."+k)
+		}
+	}
+	for _, k := range sortedKeys(spec.Metadata) {
+		if IsSecretPlaceholder(spec.Metadata[k]) {
+			out = append(out, "spec.metadata."+k)
+		}
+	}
+	return out
+}
+
+// restoreDestinationURL fills the placeholder parts of file, as redactURL wrote them, from the same parts of server.
+func restoreDestinationURL(file, server string) (string, bool) {
+	if redacted, _ := redactURL(server); redacted == file {
+		// The unedited export keeps the server's URL exactly, query order and escaping included.
+		return server, !IsSecretPlaceholder(server)
+	}
+	u, err := neturl.Parse(file)
+	su, serr := neturl.Parse(server)
+	if err != nil || serr != nil {
+		return file, false
+	}
+	if u.User != nil {
+		pw, hasPassword := u.User.Password()
+		spw, sHasPassword := "", false
+		if su.User != nil {
+			spw, sHasPassword = su.User.Password()
+		}
+		switch {
+		case hasPassword && pw == SecretPlaceholder && sHasPassword:
+			u.User = neturl.UserPassword(u.User.Username(), spw)
+		case !hasPassword && u.User.Username() == SecretPlaceholder && su.User != nil && !sHasPassword:
+			u.User = su.User
+		}
+	}
+	if IsSecretPlaceholder(u.RawQuery) {
+		q, sq := u.Query(), su.Query()
+		for k, vs := range q {
+			if len(vs) == 1 && vs[0] == SecretPlaceholder && len(sq[k]) > 0 {
+				q[k] = sq[k]
+			}
+		}
+		u.RawQuery = q.Encode()
+	}
+	if u.Path == "/"+SecretPlaceholder {
+		u.Path, u.RawPath = su.Path, su.RawPath
+	}
+	out := u.String()
+	return out, !IsSecretPlaceholder(out)
+}
+
 // redactURL replaces the password, credential query values and secret webhook paths of raw with the placeholder.
 func redactURL(raw string) (string, bool) {
 	u, err := neturl.Parse(raw)
