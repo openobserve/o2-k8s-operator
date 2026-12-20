@@ -95,6 +95,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rotates it. Deleting an `IngestionToken` disables the token: OpenObserve has no delete API.
 - Roles and groups (Enterprise with OpenFGA) are written as deltas; `users` is owned only when set.
 
+### Production hardening guidance
+
+- **Cluster-wide Secret read stays the default, with a documented way out.** The Security and Installation guides,
+  the README and `manifests/README.md` gain a production hardening section with the exact values
+  (`rbac.secretsClusterWide=false`, `rbac.secretNamespaces=[...]`, `rbac.secretsWrite=false`) and the manifest
+  equivalent (a RoleBinding per namespace in place of the ClusterRoleBinding `openobserve-operator-secrets`). The
+  chart ships `values-production.yaml` with these and the other hardened settings, and its install notes print a
+  one-line hint while `rbac.secretsClusterWide` is true. No default or RBAC rule changed.
+
 ## [2.0.0] - UNRELEASED
 
 The operator is open source under the Apache License 2.0 and now works with

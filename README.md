@@ -189,6 +189,15 @@ otherwise, and lets a resource use only a `Config` in its own namespace unless
 that `Config` grants others. See [Security](docs/guides/security.md), and
 [SECURITY.md](SECURITY.md) to report a vulnerability or verify a release.
 
+By default the operator may read Secrets in every namespace. In production,
+limit it to the namespaces that hold `Config`s and keep Secret writes off:
+with Helm, `rbac.secretsClusterWide=false`, `rbac.secretNamespaces=[...]` and
+`rbac.secretsWrite=false` (the chart's `values-production.yaml` sets these and
+the other hardened values); with the manifests, a RoleBinding per namespace in
+place of the ClusterRoleBinding `openobserve-operator-secrets`
+([manifests/README.md](manifests/README.md#per-namespace-secret-access)). See
+[Production hardening](docs/guides/security.md#production-hardening).
+
 ## Development
 
 ```bash

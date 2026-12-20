@@ -11,6 +11,36 @@ A `Config` decides where the credentials Secret in its namespace is sent. The
 operator's defaults are built around that: credentials go only to endpoints an
 administrator approved, over TLS, from the `Config`'s own namespace.
 
+## Production hardening
+
+One default is wider than production needs: the operator may read Secrets in
+every namespace, because an install cannot know which namespaces will hold
+`Config`s. The Helm install notes print a one-line hint while that is so.
+Narrow it, and keep the other settings at their secure values:
+
+| Setting | Helm value | Manifests |
+|---------|------------|-----------|
+| Secret read only where `Config`s live | `rbac.secretsClusterWide=false`, `rbac.secretNamespaces=[team-a, team-b]` | Delete the ClusterRoleBinding `openobserve-operator-secrets`; add a RoleBinding per namespace ([Hardened Secret access](#hardened-secret-access)) |
+| No Secret writes | `rbac.secretsWrite=false` (default) | Do not apply `06-secrets-write.yaml` (`deploy.sh` without `--enable-secret-write`) |
+| Endpoint allowlist | `config.allowedEndpoints=[https://openobserve.example.com]` | `O2_ALLOWED_ENDPOINTS` |
+| No endpoint outside it | `config.allowAnyEndpoint=false` (default) | `O2_ALLOW_ANY_ENDPOINT: "false"` |
+| TLS with verification | `config.allowInsecureEndpoints=false` (default) | `O2_ALLOW_INSECURE_ENDPOINTS: "false"` |
+| Org-wide kinds off | `config.identityKinds=[]`, `config.orgKinds=[]` (default) | `O2_ENABLE_IDENTITY_KINDS: ""`, `O2_ENABLE_ORG_KINDS: ""` |
+| Bounded resources | `resources` requests and limits (default) | `resources` in `03-deployment.yaml` |
+
+The chart ships these settings as `values-production.yaml`; copy it, replace the
+example endpoints and namespaces, and install with `-f`:
+
+```bash
+helm pull openobserve/o2-k8s-operator --untar
+cp o2-k8s-operator/values-production.yaml my-values.yaml   # edit endpoints and namespaces
+helm install o2-k8s-operator openobserve/o2-k8s-operator \
+  --namespace o2operator --create-namespace -f my-values.yaml
+```
+
+A `Config` in a namespace without Secret access goes `Ready=False` with a
+`forbidden` error until its namespace is added.
+
 ## Endpoint allowlist (required)
 
 Set the OpenObserve URLs your cluster may use:
