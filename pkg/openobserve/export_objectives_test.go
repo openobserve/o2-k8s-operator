@@ -1,0 +1,164 @@
+package openobserve
+
+import (
+	"encoding/json"
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+
+	o2operator "github.com/openobserve/o2-k8s-operator/v2/api/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+)
+
+func TestSLOSpecFromServerRoundTripsEveryIndicator(t *testing.T) {
+	specs := []o2operator.OpenObserveSLOSpec{
+		{Name: "single", Target: 99.5, WindowSecs: 604800, Enabled: true, Tags: []string{"prod"}, SLI: o2operator.SLOIndicator{
+			Count: &o2operator.SLOCountIndicator{SingleQuery: &o2operator.SLOSingleQuery{Stream: "app", StreamType: "logs", Scope: "service = 'api'", GoodExpr: "status < 500"}}}},
+		{Name: "dual", Target: 99, WindowSecs: 2592000, SliceIntervalSecs: 60, GroupBy: []string{"service"}, SLI: o2operator.SLOIndicator{
+			Count: &o2operator.SLOCountIndicator{DualQuery: &o2operator.SLODualQuery{
+				Good:  o2operator.SLOCountQuery{Stream: "app", StreamType: "logs", SQL: "SELECT 1"},
+				Total: o2operator.SLOCountQuery{Stream: "app", StreamType: "logs", SQL: "SELECT 2"}}}}},
+		{Name: "prom", Target: 99.9, WindowSecs: 604800, SLI: o2operator.SLOIndicator{
+			Count: &o2operator.SLOCountIndicator{PromQL: &o2operator.SLOPromQLQuery{Good: "sum(good)", Total: "sum(total)"}}}},
+		{Name: "slice", Target: 95, WindowSecs: 604800, SLI: o2operator.SLOIndicator{TimeSlice: &o2operator.SLOTimeSliceIndicator{
+			Stream: "app", StreamType: "logs", QueryLanguage: "sql", Query: "avg(ms)", Comparator: "<", Threshold: 250.5, AbsentIsBad: true}}},
+		{Name: "alert", Target: 99, WindowSecs: 604800, SLI: o2operator.SLOIndicator{Alert: &o2operator.SLOAlertIndicator{AlertID: "a1"}}},
+	}
+	for _, want := range specs {
+		wire, err := SLOFromSpec(&want, "f1", "a1")
+		if err != nil {
+			t.Fatalf("%s: %v", want.Name, err)
+		}
+		got, err := SLOSpecFromServer(wire, "Team")
+		if err != nil {
+			t.Fatalf("%s: %v", want.Name, err)
+		}
+		want.FolderName = "Team"
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s: round trip changed the spec:\n got %+v\nwant %+v", want.Name, got, want)
+		}
+	}
+	if _, err := SLOSpecFromServer(&SLO{Name: "x", SliType: "anomaly", Config: json.RawMessage(`{}`)}, ""); !errors.Is(err, ErrNotExportable) {
+		t.Fatalf("an unknown indicator must be ErrNotExportable, got %v", err)
+	}
+}
+
+func TestCompositeAlertSpecFromServerNamesChildrenByID(t *testing.T) {
+	desc, name := "checkout", "errors"
+	ca := &CompositeAlert{ID: "c1", Name: "combo", Description: &desc, Enabled: false, Destinations: []string{"hook"},
+		CompositeCondition: CompositeCondition{Expression: "({a1} && (!{a2}))", WarningCountsAsFiring: false, StaleChildPolicy: "treat_as_false"},
+		Children:           []CompositeChild{{AlertID: "a1", Name: &name}, {AlertID: "a2"}}}
+	ca.TriggerCondition.Silence = 5
+	spec, notes := CompositeAlertSpecFromServer(ca, "default")
+	if spec.FolderName != "" || spec.Description != "checkout" || spec.Silence != 5 || spec.StaleChildPolicy != "treat_as_false" ||
+		spec.WarningCountsAsFiring == nil || *spec.WarningCountsAsFiring {
+		t.Fatalf("unexpected spec %+v", spec)
+	}
+	if len(spec.Children) != 2 || spec.Children[0].AlertID != "a1" || spec.Children[1].AlertID != "a2" {
+		t.Fatalf("children must be the expression's IDs in order, got %+v", spec.Children)
+	}
+	ids := map[string]string{}
+	for _, c := range spec.Children {
+		ids[c.Key()] = c.AlertID
+	}
+	if expr, err := ResolveCompositeExpression(spec.Expression, ids); err != nil || expr != ca.CompositeCondition.Expression {
+		t.Fatalf("the exported expression must resolve to the stored one, got %q, %v", expr, err)
+	}
+	if len(notes) != 1 || !strings.Contains(notes[0].Comment, `a1 is "errors"`) {
+		t.Fatalf("want a note naming the readable child, got %+v", notes)
+	}
+}
+
+func TestSyntheticSpecFromServerNeverExportsCredentials(t *testing.T) {
+	check := &Synthetic{Name: "home", Type: "http", Target: "https://example.com", Locations: []string{"l1"},
+		Config:    json.RawMessage(`{"method":"GET","headers":[{"name":"Authorization","value":"Bearer t0ken"}]}`),
+		Frequency: SyntheticFrequency{Type: "minutes", Interval: 5}, WaitBeforeRetrySecs: 5, AlertIfFails: 3,
+		Auth:      &SyntheticAuth{Type: "basic", Username: "bob", Password: "pw0"},
+		Cookies:   []SyntheticCookie{{Name: "sid", Value: "c00kie", Domain: "example.com", Path: "/"}},
+		Variables: []SyntheticVariable{{Name: "KEY", Value: "v4lue", Secure: true}},
+	}
+	spec, notes, err := SyntheticSpecFromServer(check, "Prod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(spec)
+	for _, secret := range []string{"t0ken", "pw0", "c00kie", "v4lue", "bob"} {
+		if strings.Contains(string(raw), secret) {
+			t.Fatalf("the export holds the credential %q: %s", secret, raw)
+		}
+	}
+	if spec.Auth.SecretRef == nil || spec.Auth.SecretRef.Name != SecretPlaceholder || spec.Cookies[0].ValueFrom.Name != SecretPlaceholder ||
+		spec.Variables[0].ValueFrom == nil || spec.WaitBeforeRetrySecs != nil || spec.AlertIfFails == nil || *spec.AlertIfFails != 3 {
+		t.Fatalf("unexpected spec %s", raw)
+	}
+	secret := 0
+	for _, n := range notes {
+		if n.Secret {
+			secret++
+		}
+	}
+	if secret != 4 {
+		t.Fatalf("want a secret note on config, auth, cookies and variables, got %+v", notes)
+	}
+	// Building the body again gives the same check, with placeholders where the credentials were.
+	body, err := SyntheticBody(SyntheticFromSpec(&spec, func(string, string) (string, bool) { return "", false }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, _ := SyntheticBody(check)
+	if err := KeepSyntheticCredentials(body, stored); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(body["auth"], stored["auth"]) || !reflect.DeepEqual(body["cookies"], stored["cookies"]) ||
+		!reflect.DeepEqual(body["variables"], stored["variables"]) || !reflect.DeepEqual(body["config"], stored["config"]) {
+		t.Fatalf("keeping the server's credentials must restore them:\n got %v\nwant %v", body, stored)
+	}
+}
+
+func TestKeepSyntheticCredentialsRefusesWhatTheServerDoesNotReturn(t *testing.T) {
+	want := map[string]interface{}{"type": "http", "auth": map[string]interface{}{"type": "bearer", "token": SecretPlaceholder},
+		"variables": []interface{}{map[string]interface{}{"name": "A", "value": SecretPlaceholder}}}
+	stored := map[string]interface{}{"type": "http", "auth": map[string]interface{}{"type": "bearer", "token": ""},
+		"variables": []interface{}{map[string]interface{}{"name": "A", "value": "kept"}}}
+	err := KeepSyntheticCredentials(want, stored)
+	if err == nil || !strings.Contains(err.Error(), "auth.token") || strings.Contains(err.Error(), "variables.A") {
+		t.Fatalf("want only auth.token refused, got %v", err)
+	}
+	if err := KeepSyntheticCredentials(map[string]interface{}{"auth": map[string]interface{}{"type": "basic", "password": SecretPlaceholder}},
+		map[string]interface{}{"auth": map[string]interface{}{"type": "bearer", "token": "t"}}); err == nil {
+		t.Fatal("a bearer token must never fill a basic password")
+	}
+	if err := KeepSyntheticCredentials(map[string]interface{}{"cookies": []interface{}{map[string]interface{}{"name": "c", "value": "x"}}}, nil); err != nil {
+		t.Fatalf("real values need no server: %v", err)
+	}
+}
+
+func TestRedactSyntheticCredentialsCoversConfigPathsPerType(t *testing.T) {
+	body := map[string]interface{}{"type": "ssh", "config": map[string]interface{}{"auth": map[string]interface{}{"secret": "k3y"}},
+		"auth": map[string]interface{}{"type": "basic", "username": "u", "password": ""}}
+	RedactSyntheticCredentials(body)
+	raw, _ := json.Marshal(body)
+	if strings.Contains(string(raw), "k3y") || !strings.Contains(string(raw), `"password":""`) {
+		t.Fatalf("want the ssh key redacted and the empty password left empty, got %s", raw)
+	}
+}
+
+func TestSyntheticFromSpecResolvesSecretsAndDefaults(t *testing.T) {
+	spec := &o2operator.OpenObserveSyntheticSpec{Name: "s", Type: "http", Target: "https://example.com", Locations: []string{"l"},
+		Config: &runtime.RawExtension{Raw: []byte(`{"method":"GET"}`)},
+		Auth:   &o2operator.SyntheticAuth{Type: "basic", SecretRef: &o2operator.SyntheticAuthSecretRef{Name: "creds", PasswordKey: "pw"}},
+		Variables: []o2operator.SyntheticVariable{{Name: "PLAIN", Value: "p"},
+			{Name: "HIDDEN", ValueFrom: &o2operator.SyntheticSecretKeyRef{Name: "missing", Key: "k"}}}}
+	secrets := map[string]map[string]string{"creds": {"username": "u", "pw": "secret"}}
+	got := SyntheticFromSpec(spec, func(name, key string) (string, bool) {
+		v, ok := secrets[name][key]
+		return v, ok
+	})
+	if got.Auth.Username != "u" || got.Auth.Password != "secret" || got.Variables[0].Value != "p" || got.Variables[1].Value != SecretPlaceholder {
+		t.Fatalf("unexpected credentials %+v %+v", got.Auth, got.Variables)
+	}
+	if got.Frequency.Type != "minutes" || got.Frequency.Interval != 5 || got.WaitBeforeRetrySecs != 5 || got.AlertIfFails != 1 || got.Tags == nil {
+		t.Fatalf("defaults not applied: %+v", got)
+	}
+}
