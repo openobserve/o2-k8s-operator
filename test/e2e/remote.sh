@@ -149,7 +149,8 @@ snapshot() {
   sget "/api/${org}/alerts/destinations" && jq -r '.[]? | "destinations_alert\t\(.name)"' <<<"$BODY" >> "$out"
   sget "/api/${org}/alerts/destinations?module=pipeline" && jq -r '.[]? | "destinations_pipeline\t\(.name)"' <<<"$BODY" >> "$out"
   sget "/api/${org}/pipelines" && jq -r '.list[]? | "pipelines\t\(.name)"' <<<"$BODY" >> "$out"
-  for t in logs metrics traces metadata; do
+  # file_list holds the server's per-stream bookkeeping; a run's streams leave one entry each.
+  for t in logs metrics traces metadata file_list; do
     sget "/api/${org}/streams?type=${t}" && jq -r --arg t "$t" '.list[]? | "streams_\($t)\t\(.name)"' <<<"$BODY" >> "$out"
   done
   sget "/api/${org}/savedviews" && jq -r '.views[]? | "savedviews\t\(.view_name)"' <<<"$BODY" >> "$out"
@@ -320,12 +321,12 @@ sweep() {
   while IFS=$'\t' read -r name id; do
     is_ours "$name" && guarded_delete "$name" "/api/${org}/savedviews/${id}"
   done < "${work}/l"
-  for t in logs metrics traces metadata; do
+  for t in logs metrics traces metadata file_list; do
     get "/api/${org}/streams?type=${t}" && jq -r '.list[]?.name' <<<"$BODY" > "${work}/l"
     while read -r name; do
-      if [[ "$t" == metadata && "$name" == trace_time_index_* ]] && is_ours "${name#trace_time_index_}"; then
+      if [[ "$t" == metadata || "$t" == file_list ]] && [[ "$name" == trace_time_index_* ]] && is_ours "${name#trace_time_index_}"; then
         # The guard checks the traced stream's name, which must start with the run prefix.
-        guarded_delete "${name#trace_time_index_}" "/api/${org}/streams/trace_time_index_${name#trace_time_index_}?type=metadata"
+        guarded_delete "${name#trace_time_index_}" "/api/${org}/streams/trace_time_index_${name#trace_time_index_}?type=${t}"
       else
         is_ours "$name" && guarded_delete "$name" "/api/${org}/streams/${name}?type=${t}"
       fi

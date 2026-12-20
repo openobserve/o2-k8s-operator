@@ -15,7 +15,13 @@ kind: OpenObserveServiceAccount
 metadata: {name: ${K}-sa}
 spec: {configRef: {name: ${K}-config}, email: ${K}-sa@example.com}"
   fi
-  if out=$(kubectl -n "$ns" apply -f - 2>&1 <<<"$doc"); then
+  # A webhook that cannot be reached is a test-cluster hiccup, not the refusal being tested; retry before judging.
+  for _ in 1 2 3 4 5; do
+    out=$(kubectl -n "$ns" apply -f - 2>&1 <<<"$doc") && applied=1 || applied=0
+    [[ "$applied" == 0 && "$out" == *"failed calling webhook"* ]] || break
+    sleep 5
+  done
+  if [[ "$applied" == 1 ]]; then
     failc "identity: ${kind} was accepted while the kind is off"
     kubectl -n "$ns" delete -f - --wait=false >/dev/null 2>&1 <<<"$doc" || true
   elif [[ "$out" == *"${kind} ${off_msg}"* ]]; then
