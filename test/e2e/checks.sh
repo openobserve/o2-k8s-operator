@@ -11,9 +11,9 @@ port="$1" user="$2" pass="$3" ns="$4"
 state="${TMPDIR:-/tmp}/o2-e2e-names-${port}.txt"
 
 api() { curl -sS -u "${user}:${pass}" "http://127.0.0.1:${port}$1"; }
-server_names() { api "$1" | jq -r '.. | objects | (.name? // .title?) // empty | strings'; }
+server_names() { api "$1" | jq -r '.. | objects | (.name? // .title? // .view_name?) // empty | strings'; }
 
-kinds="alerttemplates destinations functions alerts pipelines dashboards folders.openobserve.ai"
+kinds="alerttemplates destinations functions alerts pipelines dashboards folders.openobserve.ai streams.openobserve.ai savedviews.openobserve.ai"
 endpoints() {
   case "$1" in
     alerttemplates) echo "/api/default/alerts/templates" ;;
@@ -23,6 +23,8 @@ endpoints() {
     pipelines) echo "/api/default/pipelines" ;;
     dashboards) echo "/api/default/dashboards" ;;
     folders.openobserve.ai) echo "/api/v2/default/folders/alerts /api/v2/default/folders/dashboards" ;;
+    streams.openobserve.ai) echo "/api/default/streams?type=logs /api/default/streams?type=metrics /api/default/streams?type=traces" ;;
+    savedviews.openobserve.ai) echo "/api/default/savedviews" ;;
   esac
 }
 
@@ -35,7 +37,8 @@ if [[ "$mode" == present ]]; then
     have=$(for ep in $(endpoints "$kind"); do server_names "$ep"; done | sort -u)
     while read -r want; do
       [[ -z "$want" ]] && continue
-      echo "${kind} ${want}" >> "$state"
+      # Streams are deleted asynchronously, or kept by deletionPolicy Retain; settings.sh checks their deletion.
+      [[ "$kind" == streams.openobserve.ai ]] || echo "${kind} ${want}" >> "$state"
       if grep -qxF "$want" <<<"$have"; then
         echo "ok      ${kind}/${want}"
       else

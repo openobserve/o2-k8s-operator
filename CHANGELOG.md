@@ -119,6 +119,28 @@ installed with a Helm chart, and lives in its own repository.
 
 ### Added
 
+- **`Stream`** (`streams.openobserve.ai`): the settings of one stream
+  (retention, maximum query range, flattening, partition keys, full-text,
+  index, bloom-filter, distinct-value and user-defined-schema fields, and the
+  original-data, approximate-partition, distinct-field and log-pattern
+  switches), at parity with the Terraform provider. A stream that does not
+  exist yet is created empty and then configured; an existing one is taken
+  over only with `spec.adopt: true` (`Ready=False`, reason `StreamExists`,
+  otherwise). Only the settings a spec sets are managed, and only the
+  differences are written. `spec.deletionPolicy` is `Retain` (default, keeps
+  the stream and its data) or `Delete`.
+- **`SavedView`** (`savedviews.openobserve.ai`): a saved view of the logs,
+  traces or metrics explorer, with its content as the UI saves it. A rename
+  keeps the view's ID; an existing view of the same type and name is taken
+  over only with `spec.adopt: true` (`SavedViewExists` otherwise).
+- **Alerts report settings the server did not keep.** After each write the
+  alert is read back; an optional setting the spec sets that the server
+  dropped (an older server ignores fields it does not know, such as
+  `warningDestinations` before v1.3.0-rc1) sets the condition
+  `FieldsDropped=True` naming the fields and records a `Warning` event. The
+  sync does not fail.
+- Helm values and ConfigMap keys `STREAM_CONTROLLER_CONCURRENCY` and
+  `SAVEDVIEW_CONTROLLER_CONCURRENCY`.
 - **`Folder`** (`folders.openobserve.ai`): a folder of dashboards, alerts,
   reports, synthetics or downtimes with its description and icon. An existing
   folder of the same name is adopted only with `spec.adopt: true`
@@ -141,8 +163,9 @@ installed with a Helm chart, and lives in its own repository.
   429 `rate_limit_exceeded` is retried (0 keeps the default of 5, a negative
   value turns retries off), for callers such as the `o2` CLI.
 - **Drift correction**: every synced alert, template, destination, function,
-  pipeline, dashboard and folder is written again every
-  `RESYNC_INTERVAL_SECONDS` (default 600; `0` turns it off).
+  pipeline, dashboard, folder and saved view is written again every
+  `RESYNC_INTERVAL_SECONDS` (default 600; `0` turns it off); a stream is
+  compared and written only where a setting differs.
 - `scheduled` alerts and pipelines accept `frequencyType: cron` with a cron
   expression.
 - SNS alert destinations (`sns_topic_arn`, `aws_region`).

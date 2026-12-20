@@ -3,13 +3,16 @@ package controller
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/record"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
@@ -31,6 +34,8 @@ type AlertReconciler struct {
 	ReconcileInterval time.Duration // How often to reconcile (default: 1 minute)
 	// ResyncInterval is how often a synced alert is written again to correct drift; 0 turns it off
 	ResyncInterval time.Duration
+	// Recorder emits the FieldsDropped warning; nil records nothing
+	Recorder record.EventRecorder
 }
 
 // +kubebuilder:rbac:groups=openobserve.ai,resources=alerts,verbs=get;list;watch;create;update;patch;delete
@@ -38,6 +43,7 @@ type AlertReconciler struct {
 // +kubebuilder:rbac:groups=openobserve.ai,resources=alerts/finalizers,verbs=update
 // +kubebuilder:rbac:groups=openobserve.ai,resources=configs,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get
+// +kubebuilder:rbac:groups="",resources=events,verbs=create;patch
 
 func (r *AlertReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	log := log.FromContext(ctx)
@@ -360,6 +366,8 @@ func (r *AlertReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 			}
 		}
 
+		r.checkDroppedFields(ctx, o2Client, org, alert)
+
 		// Fetch fresh resource before updating status to avoid conflicts
 		fresh := &o2operator.OpenObserveAlert{}
 		if err := r.Get(ctx, types.NamespacedName{Name: alert.Name, Namespace: alert.Namespace}, fresh); err != nil {
@@ -414,6 +422,25 @@ func (r *AlertReconciler) moveIfFolderChanged(ctx context.Context, o2Client *ope
 		return "", err
 	}
 	return desired, nil
+}
+
+// checkDroppedFields reads the synced alert back and reports settings the server did not keep; it never fails the sync.
+func (r *AlertReconciler) checkDroppedFields(ctx context.Context, o2Client *openobserve.Client, org string, alert *o2operator.OpenObserveAlert) {
+	dropped, err := o2Client.AlertDroppedFields(ctx, org, alert.Status.OpenObserveID, alert.Status.FolderID, alert)
+	if err != nil {
+		log.FromContext(ctx).Info("Could not read the alert back to check for dropped settings", "error", err.Error())
+		return
+	}
+	if len(dropped) == 0 {
+		r.setCondition(alert, "FieldsDropped", metav1.ConditionFalse, "AllFieldsStored", "OpenObserve stored every setting the spec sets")
+		return
+	}
+	msg := fmt.Sprintf("OpenObserve accepted the alert but did not store %s; the server is probably older than these settings",
+		strings.Join(dropped, ", "))
+	r.setCondition(alert, "FieldsDropped", metav1.ConditionTrue, "FieldsDropped", msg)
+	if r.Recorder != nil {
+		r.Recorder.Event(alert, corev1.EventTypeWarning, "FieldsDropped", msg)
+	}
 }
 
 // failSync records a failed sync on the alert's status and returns err for a retry

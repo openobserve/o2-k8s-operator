@@ -1,0 +1,16 @@
+# Takes over a stream that ingestion already created (the e2e suite seeds app_logs) and manages only the
+# settings listed here; everything else, and the stream's data, stays as it is.
+apiVersion: openobserve.ai/v1alpha1
+kind: Stream
+metadata:
+  name: app-logs
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-account
+  name: app_logs
+  streamType: logs
+  adopt: true                   # without it an existing stream is reported as StreamExists and left alone
+  dataRetentionDays: 30
+  fullTextSearchKeys: [message]
+  # deletionPolicy defaults to Retain: deleting the resource leaves the stream and its data in OpenObserve

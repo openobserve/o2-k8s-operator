@@ -23,6 +23,8 @@ files=(
   "pipelines/real-time-pipeline2.yaml            complete-stack/06-pipeline-realtime.yaml"
   "pipelines/sql-query-pipeline1.yaml            complete-stack/06-pipeline-scheduled-sql.yaml"
   "dashboards/dashboardWithVariables.yaml        complete-stack/07-dashboard.yaml"
+  "streams/managed-logs-stream.yaml              complete-stack/08-stream.yaml"
+  "savedviews/error-logs-view.yaml               complete-stack/09-saved-view.yaml"
   "functions/function-test-failure-example.yaml  rejected/function-test-failure.yaml"
   "prometheusrules/prometheusrule-example.yaml   prometheus-rules/prometheusrule.yaml"
   "prometheusrules/prometheusrule-binding.yaml   prometheus-rules/binding.yaml"

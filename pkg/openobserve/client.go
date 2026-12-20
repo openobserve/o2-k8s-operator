@@ -1850,6 +1850,15 @@ func (c *Client) ResolveAlertFolderID(org string, alert *o2operator.OpenObserveA
 }
 
 func (c *Client) buildAlertPayload(org string, alert *o2operator.OpenObserveAlert) (*AlertPayload, error) {
+	folderID, err := c.ResolveAlertFolderID(org, alert)
+	if err != nil {
+		return nil, err
+	}
+	return alertPayloadIn(org, folderID, alert)
+}
+
+// alertPayloadIn is the API payload of an alert spec stored in folderID.
+func alertPayloadIn(org, folderID string, alert *o2operator.OpenObserveAlert) (*AlertPayload, error) {
 	if org == "" {
 		org = "default"
 	}
@@ -1866,10 +1875,6 @@ func (c *Client) buildAlertPayload(org string, alert *o2operator.OpenObserveAler
 		OrgID:        org,
 	}
 
-	folderID, err := c.ResolveAlertFolderID(org, alert)
-	if err != nil {
-		return nil, err
-	}
 	payload.FolderID = folderID
 
 	if alert.Spec.ContextAttributes != nil {

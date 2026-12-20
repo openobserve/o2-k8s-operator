@@ -34,10 +34,11 @@ openobserve-k8s-operator/
 │   ├── pipelines.md                  sources, nodes, edges, functions and their tests
 │   ├── dashboards.md                 dashboard JSON, panels, variables
 │   ├── folders.md                    Folder: types, adopt, icons, non-empty deletion
+│   ├── streams-and-saved-views.md    Stream settings, adopt, deletionPolicy; SavedView data and adopt
 │   ├── prometheus-rules.md           PrometheusRuleBinding
 │   └── errors.md                     webhook rejections and Ready=False reasons, with fixes
 └── examples/
-    ├── complete-stack/               Config -> folder -> template -> destinations -> function -> alerts -> pipelines -> dashboard
+    ├── complete-stack/               Config -> folder -> template -> destinations -> function -> alerts -> pipelines -> dashboard -> stream -> saved view
     ├── rejected/                     a Function the webhook must reject
     └── prometheus-rules/             a PrometheusRule and its binding
 ```

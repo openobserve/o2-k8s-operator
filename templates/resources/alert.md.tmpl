@@ -55,6 +55,9 @@ A PromQL alert in rule mode fires on every series the expression returns:
 
 - Updates keep the alert's OpenObserve ID. Settings the resource does not set,
   such as ones made in the UI, are kept.
+- After each create or update the alert is read back; a setting the spec sets
+  that the server did not keep is reported as condition `FieldsDropped=True`
+  and a `Warning` event, without failing the sync.
 - Changing `folderName` or `folderId` moves the alert; it is not recreated.
 - On create, an alert with the same name in the target folder is adopted.
 - Changing the organization deletes the alert from the old organization and

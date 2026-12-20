@@ -207,3 +207,51 @@ webhooks:
   sideEffects: None
   failurePolicy: Fail
   timeoutSeconds: 10
+
+- name: validate.streams.openobserve.ai
+  clientConfig:
+    service:
+      name: openobserve-webhook-service
+      namespace: o2operator
+      path: /validate-openobserve-ai-v1alpha1-openobservestream
+    caBundle: Cg==
+  rules:
+  - apiGroups:
+    - openobserve.ai
+    apiVersions:
+    - v1alpha1
+    resources:
+    - streams
+    operations:
+    - CREATE
+    - UPDATE
+  admissionReviewVersions:
+  - v1
+  - v1beta1
+  sideEffects: None
+  failurePolicy: Fail
+  timeoutSeconds: 10
+
+- name: validate.savedviews.openobserve.ai
+  clientConfig:
+    service:
+      name: openobserve-webhook-service
+      namespace: o2operator
+      path: /validate-openobserve-ai-v1alpha1-openobservesavedview
+    caBundle: Cg==
+  rules:
+  - apiGroups:
+    - openobserve.ai
+    apiVersions:
+    - v1alpha1
+    resources:
+    - savedviews
+    operations:
+    - CREATE
+    - UPDATE
+  admissionReviewVersions:
+  - v1
+  - v1beta1
+  sideEffects: None
+  failurePolicy: Fail
+  timeoutSeconds: 10

@@ -58,6 +58,23 @@ condition (`kubectl describe`).
 | `default is the built-in folder` | Do not manage the default folder |
 | `spec.type cannot be changed` | Create a new Folder |
 
+## Alerts: settings the server did not keep
+
+| Condition | Fix |
+|---|---|
+| `FieldsDropped=True` ... `did not store spec.warningDestinations` | The server is older than the setting (`warningDestinations` needs v1.3.0-rc1); upgrade OpenObserve or remove the field. The alert is still synced |
+
+## Streams and saved views
+
+| Reason / message | Fix |
+|---|---|
+| `StreamExists` ... `set spec.adopt: true to manage its settings` | Adopt it (only the settings the spec sets change), or pick another name |
+| `spec.name: "app-logs" would be stored as "app_logs"` | Use only letters, digits, `_` and `:` |
+| `SettingsFailed` | The server refused a setting; the message is its answer |
+| `DeleteFailed` (deletionPolicy Delete) | The server refused the delete; retried every minute |
+| `SavedViewExists` ... `set spec.adopt: true to manage it` | Adopt it, or pick another name (unique per view type, ignoring case) |
+| `spec.data: the view's content must be a JSON object` | Copy `data` from a view saved in the UI |
+
 ## Templates and destinations
 
 | Message | Fix |

@@ -51,12 +51,14 @@ kubectl get alerts.openobserve.ai -A -o json | \
 
 | Kind | Useful status fields |
 |------|--------|
-| `Alert` | `openobserveId`, `organization`, `lastSyncTime`, `observedGeneration` |
+| `Alert` | `openobserveId`, `organization`, `lastSyncTime`, `observedGeneration`; condition `FieldsDropped` lists settings the server did not keep |
 | `Dashboard` | `dashboardId`, `folderId`, `organization` |
 | `Destination` | `destinationCategory` (`alert` or `pipeline`) |
 | `Function` | `lastError`, `testResults`, `dependencies` |
 | `Pipeline` | `openobservePipelineId`, `lastError`, `pausedAt` |
 | `PrometheusRuleBinding` | `managedAlerts`, `failedRules`, `failures` |
+| `Stream` | `effectiveName`, `adopted`, `organization`; `Ready` reason `StreamExists` until `spec.adopt: true` |
+| `SavedView` | `viewId`, `organization`; `Ready` reason `SavedViewExists` until `spec.adopt: true` |
 
 If `metadata.generation` is ahead of `status.observedGeneration`, the latest
 spec has not been synced yet; the `Ready` message says why.
@@ -163,6 +165,7 @@ OpenObserve. Some deletions are blocked on purpose:
 | `Destination` | an alert uses it |
 | `Function` | OpenObserve reports pipelines using it |
 | `Folder` | the folder still holds dashboards, alerts or other objects (`Ready=False`, reason `FolderNotEmpty`, retried every minute) |
+| `Stream` with `deletionPolicy: Delete` | OpenObserve refuses the delete (`Ready=False`, reason `DeleteFailed`, retried every minute) |
 
 Delete the dependants first. If a resource stays in `Terminating`:
 

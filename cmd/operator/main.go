@@ -158,6 +158,8 @@ func main() {
 	// Drift correction: synced objects are written again this often; 0 turns it off.
 	resyncInterval := time.Duration(getEnvAsNonNegativeInt("RESYNC_INTERVAL_SECONDS", 600)) * time.Second
 	folderConcurrency := getEnvAsInt("FOLDER_CONTROLLER_CONCURRENCY", 1)
+	streamConcurrency := getEnvAsInt("STREAM_CONTROLLER_CONCURRENCY", 1)
+	savedViewConcurrency := getEnvAsInt("SAVEDVIEW_CONTROLLER_CONCURRENCY", 1)
 
 	// Log concurrency settings
 	setupLog.Info("Controller concurrency settings",
@@ -169,6 +171,8 @@ func main() {
 		"config", configConcurrency,
 		"dashboard", dashboardConcurrency,
 		"folder", folderConcurrency,
+		"stream", streamConcurrency,
+		"savedView", savedViewConcurrency,
 		"reconcileInterval", reconcileInterval.String(),
 		"resyncInterval", resyncInterval.String(),
 	)
@@ -190,6 +194,7 @@ func main() {
 		Concurrency:       alertConcurrency,
 		ReconcileInterval: reconcileInterval,
 		ResyncInterval:    resyncInterval,
+		Recorder:          mgr.GetEventRecorderFor("openobservealert-controller"), //nolint:staticcheck // controllers use the record.EventRecorder interface
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "Alert")
 		os.Exit(1)
@@ -258,6 +263,26 @@ func main() {
 		ResyncInterval: resyncInterval,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "Folder")
+		os.Exit(1)
+	}
+
+	if err = (&o2controller.StreamReconciler{
+		Client:         mgr.GetClient(),
+		Scheme:         mgr.GetScheme(),
+		Concurrency:    streamConcurrency,
+		ResyncInterval: resyncInterval,
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", "Stream")
+		os.Exit(1)
+	}
+
+	if err = (&o2controller.SavedViewReconciler{
+		Client:         mgr.GetClient(),
+		Scheme:         mgr.GetScheme(),
+		Concurrency:    savedViewConcurrency,
+		ResyncInterval: resyncInterval,
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", "SavedView")
 		os.Exit(1)
 	}
 
@@ -360,6 +385,22 @@ func main() {
 		}
 		mgr.GetWebhookServer().Register("/validate-openobserve-ai-v1alpha1-openobservefolder", &webhook.Admission{Handler: folderValidator})
 		setupLog.Info("webhook registered", "path", "/validate-openobserve-ai-v1alpha1-openobservefolder")
+
+		streamValidator := &o2webhook.StreamValidator{Client: mgr.GetClient()}
+		if err := streamValidator.InjectDecoder(decoder); err != nil {
+			setupLog.Error(err, "unable to inject decoder into stream validator")
+			os.Exit(1)
+		}
+		mgr.GetWebhookServer().Register("/validate-openobserve-ai-v1alpha1-openobservestream", &webhook.Admission{Handler: streamValidator})
+		setupLog.Info("webhook registered", "path", "/validate-openobserve-ai-v1alpha1-openobservestream")
+
+		savedViewValidator := &o2webhook.SavedViewValidator{Client: mgr.GetClient()}
+		if err := savedViewValidator.InjectDecoder(decoder); err != nil {
+			setupLog.Error(err, "unable to inject decoder into saved view validator")
+			os.Exit(1)
+		}
+		mgr.GetWebhookServer().Register("/validate-openobserve-ai-v1alpha1-openobservesavedview", &webhook.Admission{Handler: savedViewValidator})
+		setupLog.Info("webhook registered", "path", "/validate-openobserve-ai-v1alpha1-openobservesavedview")
 
 		// Setup Dashboard webhook
 		dashboardValidator := &o2webhook.DashboardValidator{

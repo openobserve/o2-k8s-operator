@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -96,5 +97,41 @@ func TestSecretsReadIsItsOwnClusterRole(t *testing.T) {
 	binding := loadDoc(t, "ClusterRoleBinding", "openobserve-operator-secrets")
 	if binding.RoleRef.Name != "openobserve-operator-secrets" {
 		t.Fatalf("the default binding must use openobserve-operator-secrets, got %+v", binding.RoleRef)
+	}
+}
+
+func TestEveryKindIsGrantedWithStatusAndFinalizers(t *testing.T) {
+	files, err := filepath.Glob("../../manifests/01-*.crd.yaml")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no CRDs found: %v", err)
+	}
+	granted := map[string]string{}
+	for _, rule := range loadRules(t, "ClusterRole", "openobserve-operator") {
+		for _, res := range rule.Resources {
+			if strings.Join(rule.APIGroups, ",") == "openobserve.ai" {
+				granted[res] = strings.Join(rule.Verbs, ",")
+			}
+		}
+	}
+	for _, f := range files {
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var crd struct {
+			Spec struct {
+				Names struct{ Plural string } `json:"names"`
+			} `json:"spec"`
+		}
+		if err := yaml.Unmarshal(raw, &crd); err != nil {
+			t.Fatal(err)
+		}
+		p := crd.Spec.Names.Plural
+		want := map[string]string{p: "get,list,watch,update", p + "/status": "update", p + "/finalizers": "update"}
+		for res, verbs := range want {
+			if granted[res] != verbs {
+				t.Errorf("%s: %s is granted %q, want %q", filepath.Base(f), res, granted[res], verbs)
+			}
+		}
 	}
 }

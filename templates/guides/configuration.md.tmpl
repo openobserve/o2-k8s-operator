@@ -51,6 +51,8 @@ Each controller processes this many resources in parallel.
 | `config.concurrency.dashboard` | `DASHBOARD_CONTROLLER_CONCURRENCY` | 1 |
 | `config.concurrency.promrule` | `PROMRULE_CONTROLLER_CONCURRENCY` | 1 |
 | `config.concurrency.folder` | `FOLDER_CONTROLLER_CONCURRENCY` | 1 |
+| `config.concurrency.stream` | `STREAM_CONTROLLER_CONCURRENCY` | 1 |
+| `config.concurrency.savedView` | `SAVEDVIEW_CONTROLLER_CONCURRENCY` | 1 |
 
 ## Intervals
 
@@ -63,14 +65,16 @@ Each controller processes this many resources in parallel.
 
 ### Drift correction
 
-Every synced alert, alert template, destination, function, pipeline, dashboard
-and folder is written to OpenObserve again once `RESYNC_INTERVAL_SECONDS` have
+Every synced alert, alert template, destination, function, pipeline, dashboard,
+folder and saved view is written to OpenObserve again once `RESYNC_INTERVAL_SECONDS` have
 passed since its last sync, which undoes changes made in the UI or the API to
 the fields its spec sets. Fields the spec leaves unset are read back and kept,
 as on any update. The checks are spread by up to a tenth of the interval, and
 each write costs one or two API calls per object, paced by the rate limit
 below; raise the interval for a large number of objects, or set `0` to sync only
-on spec changes. A `PrometheusRuleBinding` resyncs on its own interval.
+on spec changes. A `Stream` is read on the same schedule and written only when
+a setting its spec sets differs. A `PrometheusRuleBinding` resyncs on its own
+interval.
 
 ### Organization lookups
 

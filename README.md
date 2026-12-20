@@ -145,6 +145,8 @@ example against a live OpenObserve.
 | `Dashboard` | Dashboards, placed in a folder | [dashboard](docs/resources/dashboard.md) |
 | `PrometheusRuleBinding` | Syncs `PrometheusRule` objects into OpenObserve alerts | [prometheus_rule_binding](docs/resources/prometheus_rule_binding.md) |
 | `Folder` | Folders of dashboards, alerts, reports, synthetics or downtimes | [folder](docs/resources/folder.md) |
+| `Stream` | Stream settings: retention, query range, partitioning and indexing | [stream](docs/resources/stream.md) |
+| `SavedView` | Saved views of the logs, traces or metrics explorer | [saved_view](docs/resources/saved_view.md) |
 
 An admission webhook validates each resource against the live server before it
 is stored. Each resource reports a `Ready` condition carrying the server's

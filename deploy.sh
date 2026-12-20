@@ -354,6 +354,8 @@ uninstall_operator() {
     remove_finalizers_if_stuck "Dashboard" "dashboards" "dashboard"
     remove_finalizers_if_stuck "PrometheusRuleBinding" "prometheusrulebindings" "prometheusrulebinding"
     remove_finalizers_if_stuck "Folder" "folders.openobserve.ai" "folders.openobserve.ai"
+    remove_finalizers_if_stuck "Stream" "streams.openobserve.ai" "streams.openobserve.ai"
+    remove_finalizers_if_stuck "SavedView" "savedviews.openobserve.ai" "savedviews.openobserve.ai"
     remove_finalizers_if_stuck "Config" "configs" "config"
 
 
@@ -374,11 +376,13 @@ uninstall_operator() {
     kubectl delete dashboards --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
     kubectl delete prometheusrulebindings --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
     kubectl delete folders.openobserve.ai --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
+    kubectl delete streams.openobserve.ai --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
+    kubectl delete savedviews.openobserve.ai --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
     kubectl delete configs --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
 
     # Final check - if any resources still exist with finalizers, force remove them
     echo -e "${YELLOW}Final cleanup check...${NC}"
-    for resource_type in alerts pipelines functions destinations alerttemplates dashboards prometheusrulebindings folders.openobserve.ai configs; do
+    for resource_type in alerts pipelines functions destinations alerttemplates dashboards prometheusrulebindings folders.openobserve.ai streams.openobserve.ai savedviews.openobserve.ai configs; do
         remaining=$(kubectl get $resource_type --all-namespaces --no-headers 2>/dev/null | wc -l)
         if [ "$remaining" -gt 0 ]; then
             echo -e "${YELLOW}  Force removing remaining $resource_type resources...${NC}"
@@ -403,6 +407,8 @@ uninstall_operator() {
     kubectl delete -f ${MANIFESTS}/01-o2dashboards.crd.yaml --ignore-not-found=true 2>/dev/null || true
     kubectl delete -f ${MANIFESTS}/01-o2prometheusrulebindings.crd.yaml --ignore-not-found=true 2>/dev/null || true
     kubectl delete -f ${MANIFESTS}/01-o2folders.crd.yaml --ignore-not-found=true 2>/dev/null || true
+    kubectl delete -f ${MANIFESTS}/01-o2streams.crd.yaml --ignore-not-found=true 2>/dev/null || true
+    kubectl delete -f ${MANIFESTS}/01-o2savedviews.crd.yaml --ignore-not-found=true 2>/dev/null || true
 
     # Delete namespace (this will delete everything in it)
     echo -e "${YELLOW}Deleting namespace ${NAMESPACE}...${NC}"
@@ -470,6 +476,8 @@ deploy_operator() {
     kubectl apply ${DRY_RUN} -f ${MANIFESTS}/01-o2dashboards.crd.yaml
     kubectl apply ${DRY_RUN} -f ${MANIFESTS}/01-o2prometheusrulebindings.crd.yaml
     kubectl apply ${DRY_RUN} -f ${MANIFESTS}/01-o2folders.crd.yaml
+    kubectl apply ${DRY_RUN} -f ${MANIFESTS}/01-o2streams.crd.yaml
+    kubectl apply ${DRY_RUN} -f ${MANIFESTS}/01-o2savedviews.crd.yaml
     echo -e "${GREEN}✓ CRDs installed${NC}"
 
     # Wait for CRDs to be established
@@ -484,7 +492,9 @@ deploy_operator() {
             crd/destinations.openobserve.ai \
             crd/dashboards.openobserve.ai \
             crd/prometheusrulebindings.openobserve.ai \
-            crd/folders.openobserve.ai
+            crd/folders.openobserve.ai \
+            crd/streams.openobserve.ai \
+            crd/savedviews.openobserve.ai
         echo -e "${GREEN}✓ CRDs are ready${NC}"
     else
         echo -e "${YELLOW}Skipping CRD wait (dry-run mode)${NC}"

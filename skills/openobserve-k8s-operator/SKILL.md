@@ -69,6 +69,8 @@ All kinds: `apiVersion: openobserve.ai/v1alpha1`, namespaced.
 | `Dashboard` | `o2dash` | Dashboard in a folder | [dashboards](references/dashboards.md) |
 | `PrometheusRuleBinding` | `prb` | OpenObserve alerts from `PrometheusRule`s | [prometheus-rules](references/prometheus-rules.md) |
 | `Folder` | `o2folder` | Folder of dashboards, alerts, reports, synthetics or downtimes | [folders](references/folders.md) |
+| `Stream` | `o2stream` | Settings of one stream: retention, partitioning, indexing | [streams-and-saved-views](references/streams-and-saved-views.md) |
+| `SavedView` | `o2savedview` | Saved view of the logs, traces or metrics explorer | [streams-and-saved-views](references/streams-and-saved-views.md) |
 
 Every kind except `Config` has `spec.configRef.name` (and `namespace` for a
 `Config` elsewhere that lists this namespace in `spec.allowedNamespaces`).
@@ -93,8 +95,13 @@ Every kind except `Config` has `spec.configRef.name` (and `namespace` for a
   Labels and annotations do not push. Updates keep the OpenObserve ID of alerts
   and dashboards; folder changes move them.
 - **Unset optional fields keep the server's value.** An alert's notification
-  settings, a template's `kind` and a folder's `icon` are sent only when set,
-  so a value made in the UI survives. Lists take `[]` to clear.
+  settings, a template's `kind`, a folder's `icon` and a stream's settings are
+  sent only when set, so a value made in the UI survives. Lists take `[]` to
+  clear. An alert setting the server accepts but does not store (an older
+  server) shows as condition `FieldsDropped=True`; the alert stays Ready.
+- **Existing objects are never taken over silently.** A `Folder`, `Stream` or
+  `SavedView` whose name already exists reports `FolderExists`,
+  `StreamExists` or `SavedViewExists` until `spec.adopt: true`.
 - **Deprecated, accepted with a warning:** `frequencyType: hours|days` (sent as
   minutes), `rowTemplateType: json` (sent as `Json`), `Alert.spec.deduplication`
   (ignored by OpenObserve), a PromQL alert without `promqlCondition`.

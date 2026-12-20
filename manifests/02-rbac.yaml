@@ -29,6 +29,8 @@ rules:
   - pipelines
   - prometheusrulebindings
   - folders
+  - streams
+  - savedviews
   verbs:
   - get
   - list
@@ -47,6 +49,8 @@ rules:
   - pipelines/status
   - prometheusrulebindings/status
   - folders/status
+  - streams/status
+  - savedviews/status
   verbs:
   - update
 # Finalizer changes where the OwnerReferencesPermissionEnforcement admission plugin is on
@@ -62,6 +66,8 @@ rules:
   - pipelines/finalizers
   - prometheusrulebindings/finalizers
   - folders/finalizers
+  - streams/finalizers
+  - savedviews/finalizers
   verbs:
   - update
 # cmd/operator clusterID reads kube-system's UID when CLUSTER_NAME is unset
@@ -89,7 +95,7 @@ rules:
   - get
   - list
   - watch
-# Event recorders (pipeline and PrometheusRuleBinding controllers) write core/v1 Events
+# Event recorders (alert, pipeline and PrometheusRuleBinding controllers) write core/v1 Events
 - apiGroups:
   - ""
   resources:

@@ -20,13 +20,20 @@
    resource exists in OpenObserve (folders included), and `updates.sh` confirms
    edits and folder changes keep IDs and that renames are refused.
    `settings.sh` reads each optional alert setting, template kind and folder
-   icon back from the server, sets values through the API (as the UI would) and
-   checks an operator update keeps the ones the spec leaves unset, checks a
-   `Folder` that still holds alerts is not deleted (`FolderNotEmpty`), and
-   changes a template in OpenObserve and waits for the resync to undo it (the
-   suite runs the operator with `RESYNC_INTERVAL_SECONDS=60`).
+   icon back from the server, checks a setting the server dropped is reported as
+   `FieldsDropped` (with a Warning event) while the alert stays Ready, sets
+   values through the API (as the UI would) and checks an operator update keeps
+   the ones the spec leaves unset, checks a `Folder` that still holds alerts is
+   not deleted (`FolderNotEmpty`), checks the `Stream` examples (one created and
+   configured, one adopted), that an existing stream is refused without
+   `adopt` (`StreamExists`) and left unchanged, that a stream update writes only
+   the differences, and that `Retain` keeps and `Delete` deletes the stream;
+   checks the `SavedView` example, its rename in place and the `SavedViewExists`
+   refusal; and changes a template and a stream's retention in OpenObserve and
+   waits for the resync to undo both (the suite runs the operator with
+   `RESYNC_INTERVAL_SECONDS=60`).
 7. Deletes every resource and confirms OpenObserve is clean. In Helm mode it
-   then runs `helm uninstall` and checks the nine CRDs are kept
+   then runs `helm uninstall` and checks the eleven CRDs are kept
    (`helm.sh/resource-policy: keep`) and no cluster-scoped object of the
    release remains.
 
@@ -82,7 +89,7 @@ real OpenObserve:
 The target is usually shared, so the script enforces its own safety rules:
 
 - Every object it creates (alerts, folders, dashboards, functions, templates,
-  destinations, pipelines, streams) is named with a fresh prefix
+  destinations, pipelines, streams, saved views) is named with a fresh prefix
   `o2e2e_<UTC yyyymmddHHMMSS>_<4 hex>`. Preflight snapshots every object type
   and aborts if anything with that prefix already exists.
 - Alerts and pipelines are created disabled, destinations point at
@@ -102,9 +109,13 @@ It checks, per run: the server's `build_type` is accepted and the `Config` is
 Ready; every kind (`remote/*.yaml`: two folders, a custom and a content
 template, alert and pipeline destinations, a function with test events, six
 alerts including one with every optional notification setting, two pipelines,
-two dashboards, a `PrometheusRule` with its binding) becomes Ready; each set
-setting reaches the server and values set through the API survive an operator
-update; a `Folder` holding alerts is not deleted; a changed template is restored
+two dashboards, a `PrometheusRule` with its binding, a `Stream` the operator
+creates and a `SavedView`) becomes Ready; each set setting reaches the server,
+or is reported as `FieldsDropped` when this server drops it, and values set
+through the API survive an operator update; an existing stream of the run is
+refused without `adopt` (`StreamExists`) and left unchanged, then adopted, and
+kept by `Retain` when its resource is deleted; a stream update and a saved view
+rename keep identity; a duplicate saved view is refused (`SavedViewExists`); a `Folder` holding alerts is not deleted; a changed template is restored
 by the resync; on Enterprise, `createsIncident` reaches the server; the server shows each object,
 alerts disabled in their folder; a dashboard edit and folder move, an alert
 folder move and an alert field update keep the OpenObserve ID; `spec.name` is

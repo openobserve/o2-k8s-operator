@@ -799,6 +799,19 @@ operator upgrade. Lists take `[]` to clear them.
 A real-time alert takes none of the recovery settings, no pending period and no
 warning destinations; the webhook refuses them.
 
+After each write the operator reads the alert back. A setting from this table
+that the server did not keep, typically because the server predates it, sets
+the condition `FieldsDropped=True` with the spec paths in its message (for
+example `spec.warningDestinations` on a server older than v1.3.0-rc1) and
+records a `Warning` event with reason `FieldsDropped`. The alert is still
+`Ready`; upgrade OpenObserve or remove the field. `FieldsDropped=False`
+(reason `AllFieldsStored`) means every setting was kept.
+
+```bash
+kubectl -n o2operator get alerts.openobserve.ai my-alert \
+  -o jsonpath='{.status.conditions[?(@.type=="FieldsDropped")].message}'
+```
+
 ```yaml
 # A scheduled SQL alert with the optional notification settings. Each one is sent only
 # when set: left out, an update keeps the value on the server, so a setting made in the

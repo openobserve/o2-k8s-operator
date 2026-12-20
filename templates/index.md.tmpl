@@ -82,6 +82,8 @@ All kinds are in the `openobserve.ai/v1alpha1` API group and are namespaced.
 | [`Dashboard`](resources/dashboard.md) | `o2dash`, `o2dashboard` | Dashboards, placed in a folder |
 | [`PrometheusRuleBinding`](resources/prometheus_rule_binding.md) | `prb` | Syncs `PrometheusRule` objects into OpenObserve alerts |
 | [`Folder`](resources/folder.md) | `o2folder` | Folders of dashboards, alerts, reports, synthetics or downtimes |
+| [`Stream`](resources/stream.md) | `o2stream` | Stream settings: retention, query range, partitioning and indexing |
+| [`SavedView`](resources/saved_view.md) | `o2savedview` | Saved views of the logs, traces or metrics explorer |
 
 Every resource other than `Config` names its `Config` in `spec.configRef`
 (`name`, plus `namespace` when the `Config` is in another namespace and grants
@@ -95,8 +97,13 @@ suite applies them against a live OpenObserve on every change.
   (10 minutes by default) to undo changes made outside Kubernetes. Label and
   annotation changes do not push it.
 - Optional settings a spec leaves unset (an alert's priority, a template's
-  kind, a folder's icon) keep the value stored on the server, so a value set in
-  the UI survives the operator.
+  kind, a folder's icon, a stream's retention) keep the value stored on the
+  server, so a value set in the UI survives the operator.
+- After writing an alert the operator reads it back. A setting the spec sets
+  that the server did not keep (an older server drops fields it does not know,
+  such as `warningDestinations` before v1.3.0-rc1) is reported as condition
+  `FieldsDropped=True` and a `Warning` event naming the fields; the sync still
+  succeeds.
 - Updating an `Alert` or `Dashboard` keeps its OpenObserve ID. Alert updates read
   the stored alert first, so settings the resource does not cover (for example,
   ones made in the UI) are kept.
@@ -125,8 +132,8 @@ Still accepted; the webhook returns a warning when they are used.
 ## Admission webhooks
 
 The operator registers a validating webhook for `Config`, `Alert`,
-`AlertTemplate`, `Destination`, `Function`, `Pipeline` and `Dashboard`
-(`failurePolicy: Fail`, 10 second timeout). `PrometheusRuleBinding` has none.
+`AlertTemplate`, `Destination`, `Function`, `Pipeline`, `Dashboard`, `Folder`,
+`Stream` and `SavedView` (`failurePolicy: Fail`, 10 second timeout). `PrometheusRuleBinding` has none.
 
 - **Apply order matters.** Resources are checked against OpenObserve when they
   are created or updated, so apply the `Config` and its Secret first, then alert

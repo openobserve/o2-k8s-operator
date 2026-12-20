@@ -3,7 +3,7 @@
 # (Enterprise or Cloud) given by O2_E2E_ENDPOINT, O2_E2E_ORG, O2_E2E_USERNAME and O2_E2E_PASSWORD.
 #
 # The target is a shared server, so the safety rules are enforced here, not left to the caller:
-#   - every object the run creates is named with a fresh prefix P (o2e2e_<UTC time>_<random>);
+#   - every object the run creates (saved views and streams included) is named with a fresh prefix P (o2e2e_<UTC time>_<random>);
 #   - preflight aborts if anything named P already exists, and snapshots every object type;
 #   - alerts and pipelines are created disabled, destinations point at example.com, data goes only into P streams;
 #   - teardown always runs, deletes only names starting with P, and fails unless every non-P object
@@ -150,6 +150,7 @@ snapshot() {
   for t in logs metrics traces; do
     sget "/api/${org}/streams?type=${t}" && jq -r --arg t "$t" '.list[]? | "streams_\($t)\t\(.name)"' <<<"$BODY" >> "$out"
   done
+  sget "/api/${org}/savedviews" && jq -r '.views[]? | "savedviews\t\(.view_name)"' <<<"$BODY" >> "$out"
   LC_ALL=C sort -o "$out" "$out"
   return "$err"
 }
@@ -258,6 +259,10 @@ sweep() {
       is_ours "$name" && guarded_delete "$name" "/api/v2/${org}/folders/${t}/${id}"
     done < "${work}/l"
   done
+  get "/api/${org}/savedviews" && jq -r '.views[]? | "\(.view_name)\t\(.view_id)"' <<<"$BODY" > "${work}/l"
+  while IFS=$'\t' read -r name id; do
+    is_ours "$name" && guarded_delete "$name" "/api/${org}/savedviews/${id}"
+  done < "${work}/l"
   for t in logs metrics traces; do
     get "/api/${org}/streams?type=${t}" && jq -r '.list[]?.name' <<<"$BODY" > "${work}/l"
     while read -r name; do
@@ -273,7 +278,7 @@ teardown() {
   trap - EXIT
   if ((cluster_up)); then
     log "teardown: delete the custom resources through the operator"
-    for kind in prometheusrulebindings dashboards pipelines alerts functions destinations alerttemplates folders.openobserve.ai; do
+    for kind in savedviews.openobserve.ai streams.openobserve.ai prometheusrulebindings dashboards pipelines alerts functions destinations alerttemplates folders.openobserve.ai; do
       kubectl -n "$ns" delete "$kind" --all --wait=true --timeout=180s >/dev/null 2>&1 || echo "delete ${kind} did not finish"
     done
   fi
@@ -466,7 +471,7 @@ for d in "${work}"/docs/*.yaml; do
   fi
   sleep 3
 done
-for kind in folders.openobserve.ai alerttemplates destinations functions alerts pipelines dashboards prometheusrulebindings; do
+for kind in folders.openobserve.ai alerttemplates destinations functions alerts pipelines dashboards prometheusrulebindings streams.openobserve.ai savedviews.openobserve.ai; do
   for res in $(kget "$kind" -o name); do
     if kubectl -n "$ns" wait --for=condition=Ready "$res" --timeout=180s >/dev/null 2>&1; then
       pass "ready: ${res}"
@@ -624,6 +629,109 @@ spec:
   fi
 fi
 
+log "settings the server did not keep are reported, not failed"
+res="alert/${K}-alert-settings"
+fd_status=$(kget "$res" -o jsonpath='{.status.conditions[?(@.type=="FieldsDropped")].status}')
+fd_msg=$(kget "$res" -o jsonpath='{.status.conditions[?(@.type=="FieldsDropped")].message}')
+if [[ "$(jq -c .warning_destinations <<<"$a")" == null ]]; then
+  if [[ "$fd_status" == True && "$fd_msg" == *spec.warningDestinations* ]]; then
+    pass "dropped: FieldsDropped=True names spec.warningDestinations, which this server dropped"
+  else
+    failc "dropped: FieldsDropped=${fd_status} '${fd_msg}', want True naming spec.warningDestinations"
+  fi
+elif [[ "$fd_status" == False ]]; then
+  pass "dropped: FieldsDropped=False, the server kept every setting"
+else
+  failc "dropped: FieldsDropped=${fd_status} '${fd_msg}' although the server kept warning_destinations"
+fi
+if kubectl -n "$ns" wait --for=condition=Ready "$res" --timeout=1s >/dev/null 2>&1; then
+  pass "dropped: the alert is still Ready"
+else
+  failc "dropped: the alert is not Ready"
+fi
+
+log "streams: created, refused without adopt, adopted, updated"
+stream_settings() { get "/api/${org}/streams/$1/schema?type=logs" >/dev/null && jq -c .settings <<<"$BODY"; }
+st=$(stream_settings "${P}_managed" || true)
+expect "stream: created max_query_range" "${st:-null}" .max_query_range 24
+expect "stream: created full_text_search_keys" "${st:-null}" .full_text_search_keys '["message"]'
+expect "stream: created index_fields" "${st:-null}" '(.index_fields // []) - (.bloom_filter_fields // [])' '["level"]'
+before=$(stream_settings "${P}_logs" || true)
+stream_doc() {
+  printf 'apiVersion: openobserve.ai/v1alpha1\nkind: Stream\nmetadata:\n  name: %s-stream-adopt\nspec:\n  configRef:\n    name: %s-config\n  name: %s_logs\n  streamType: logs\n  adopt: %s\n  fullTextSearchKeys: [message, level]\n' "$K" "$K" "$P" "$1"
+}
+if apply_doc "$(stream_doc false)" 2>"${work}/err"; then
+  reason=""
+  for _ in $(seq 1 30); do
+    reason=$(kget "stream.openobserve.ai/${K}-stream-adopt" -o jsonpath='{.status.conditions[?(@.type=="Ready")].reason}')
+    [[ "$reason" == StreamExists ]] && break
+    sleep 2
+  done
+  if [[ "$reason" == StreamExists ]]; then pass "stream: existing ${P}_logs refused with StreamExists"; else failc "stream: existing ${P}_logs reason '${reason}', want StreamExists"; fi
+  expect "stream: refused stream settings unchanged" "$(stream_settings "${P}_logs" || echo null)" . "${before:-null}"
+  apply_doc "$(stream_doc true)" >/dev/null 2>&1 || true
+  if wait_synced "stream.openobserve.ai/${K}-stream-adopt"; then
+    st=$(stream_settings "${P}_logs" || true)
+    expect "stream: adopted full_text_search_keys" "${st:-null}" '.full_text_search_keys | sort' '["level","message"]'
+    expect "stream: adopted status" "\"$(kget "stream.openobserve.ai/${K}-stream-adopt" -o jsonpath='{.status.adopted}')\"" . '"true"'
+  else
+    failc "stream: adopting ${P}_logs did not sync"
+  fi
+else
+  failc "stream: apply ${K}-stream-adopt: $(cat "${work}/err")"
+fi
+kubectl -n "$ns" patch "stream.openobserve.ai/${K}-stream-new" --type=merge -p '{"spec":{"maxQueryRange":48,"indexFields":[]}}' >/dev/null 2>&1 || true
+if wait_synced "stream.openobserve.ai/${K}-stream-new"; then
+  st=$(stream_settings "${P}_managed" || true)
+  expect "stream: update max_query_range" "${st:-null}" .max_query_range 48
+  expect "stream: update index_fields cleared" "${st:-null}" '(.index_fields // []) - (.bloom_filter_fields // [])' '[]'
+else
+  failc "stream: update of ${P}_managed did not sync"
+fi
+kubectl -n "$ns" delete "stream.openobserve.ai/${K}-stream-adopt" --wait=true --timeout=120s >/dev/null 2>&1 || true
+get "/api/${org}/streams/${P}_logs/schema?type=logs" >/dev/null || true
+expect "stream: Retain kept ${P}_logs after its resource was deleted" "$BODY" .name "\"${P}_logs\""
+
+log "saved views: created, renamed in place, refused without adopt"
+res="savedview.openobserve.ai/${K}-view"
+vid=$(kget "$res" -o jsonpath='{.status.viewId}')
+get "/api/${org}/savedviews/${vid}" >/dev/null || true
+expect "view: name" "$BODY" .view_name "\"${P}_view\""
+expect "view: data" "$BODY" .data.data.query "\"level = 'error'\""
+if [[ "$(jq -r '.view_type // "none"' <<<"$BODY")" == none ]]; then
+  diffc "view: this server stores saved views without view_type"
+else
+  expect "view: type" "$BODY" .view_type '"logs"'
+fi
+kubectl -n "$ns" patch "$res" --type=merge -p "{\"spec\":{\"name\":\"${P}_view_renamed\"}}" >/dev/null 2>&1 || true
+wait_synced "$res" || true
+get "/api/${org}/savedviews/${vid}" >/dev/null || true
+expect "view: rename kept the id" "\"$(kget "$res" -o jsonpath='{.status.viewId}')\"" . "\"${vid}\""
+expect "view: renamed on the server" "$BODY" .view_name "\"${P}_view_renamed\""
+dup="apiVersion: openobserve.ai/v1alpha1
+kind: SavedView
+metadata:
+  name: ${K}-view-dup
+spec:
+  configRef:
+    name: ${K}-config
+  name: ${P}_view_renamed
+  data: {query: o2e2e}"
+if apply_doc "$dup" 2>"${work}/err"; then
+  reason=""
+  for _ in $(seq 1 30); do
+    reason=$(kget "savedview.openobserve.ai/${K}-view-dup" -o jsonpath='{.status.conditions[?(@.type=="Ready")].reason}')
+    [[ "$reason" == SavedViewExists ]] && break
+    sleep 2
+  done
+  if [[ "$reason" == SavedViewExists ]]; then pass "view: same-name view refused with SavedViewExists"; else failc "view: same-name view reason '${reason}', want SavedViewExists"; fi
+  kubectl -n "$ns" delete "savedview.openobserve.ai/${K}-view-dup" --wait=true --timeout=60s >/dev/null 2>&1 || true
+  get "/api/${org}/savedviews/${vid}" >/dev/null || true
+  expect "view: refused resource left the original" "$BODY" .view_id "\"${vid}\""
+else
+  failc "view: apply ${K}-view-dup: $(cat "${work}/err")"
+fi
+
 log "a value set in the UI survives an operator update when the spec leaves it unset"
 res="alert/${K}-alert-sql"
 aid=$(kget "$res" -o jsonpath='{.status.openobserveId}')
@@ -692,17 +800,28 @@ if get "/api/${org}/alerts/templates/${P}_tpl" >/dev/null; then
 fi
 
 log "delete through the operator"
-for kind in prometheusrulebindings dashboards pipelines alerts functions destinations alerttemplates folders.openobserve.ai; do
+for kind in savedviews.openobserve.ai streams.openobserve.ai prometheusrulebindings dashboards pipelines alerts functions destinations alerttemplates folders.openobserve.ai; do
   if kubectl -n "$ns" delete "$kind" --all --wait=true --timeout=180s >/dev/null 2>"${work}/err"; then
     pass "delete: ${kind}"
   else
     failc "delete: ${kind}: $(cat "${work}/err")"
   fi
 done
+gone=""
+for i in $(seq 1 20); do
+  get "/api/${org}/streams?type=logs" >/dev/null || continue
+  if ! jq -e --arg n "${P}_managed" '[.list[]? | select(.name == $n)] | length > 0' <<<"$BODY" >/dev/null; then gone=$i; break; fi
+  sleep 3
+done
+if [[ -n "$gone" ]]; then
+  pass "delete: stream ${P}_managed (deletionPolicy Delete) deleted with its resource"
+else
+  diffc "delete: stream ${P}_managed still listed 60s after the operator deleted it (OpenObserve deletes streams asynchronously)"
+fi
 snapshot "${work}/mid.snap"
 if ours "${work}/mid.snap" | grep -v -E $'^(folders_alerts|folders_dashboards|streams_[a-z]+)\t' | grep -q .; then
   ours "${work}/mid.snap" | grep -v -E $'^(folders_alerts|folders_dashboards|streams_[a-z]+)\t' | sed 's/^/  left: /'
   failc "delete: objects the operator created are still on the server"
 else
-  pass "delete: no alert, dashboard, pipeline, function, template or destination of this run is left (folders and streams are removed by the sweep)"
+  pass "delete: no alert, dashboard, pipeline, function, template, destination or saved view of this run is left (folders and streams are removed by the sweep)"
 fi

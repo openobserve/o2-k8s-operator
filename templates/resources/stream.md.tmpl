@@ -1,0 +1,55 @@
+---
+page_title: "Stream"
+subcategory: "Resources"
+description: |-
+  The settings of an OpenObserve stream: retention, query range, partitioning and indexing.
+---
+
+# Stream ({{ .Group }}/{{ .Version }})
+
+A `Stream` manages the settings of one OpenObserve stream: retention, maximum
+query range, flattening, partition keys, full-text search, secondary index,
+bloom filter, distinct-value and user-defined-schema fields, and the
+original-data and log-pattern switches.
+
+- A setting the spec leaves out keeps the server's value, so one changed in the
+  UI survives. A list the spec sets is managed as a whole: missing entries are
+  added, extra ones removed, and `[]` clears it.
+- OpenObserve creates a stream on its first ingest, and its settings API needs
+  the stream to exist. A stream that does not exist yet is therefore created
+  empty and then configured, as the Terraform provider does, so the settings
+  are in place before the first record.
+- An existing stream (for example one ingestion already created) is never taken
+  over silently: the resource reports `Ready=False` with reason `StreamExists`
+  until `spec.adopt: true` is set. An adopted stream is changed only in the
+  settings its spec sets.
+- `spec.deletionPolicy` decides what deleting the resource does: `Retain`
+  (default) leaves the stream, its settings and its data in OpenObserve;
+  `Delete` deletes the stream and all its data. OpenObserve deletes streams in
+  the background, so the stream can stay listed for a while.
+- `spec.name`, `spec.streamType` and `spec.org` cannot be changed. Names use only
+  letters, digits, `_` and `:`; OpenObserve replaces any other character with
+  `_`, so the webhook refuses them and names the stored form. `status.effectiveName`
+  is the name the server reports.
+- Each sync, and every `RESYNC_INTERVAL_SECONDS`, compares the settings the spec
+  sets with the server's and writes only the differences; a stream deleted
+  outside Kubernetes is created again.
+- A partition key missing from `spec.partitionKeys` is retired: the server
+  keeps it, disabled, for the data already written. A key whose type or bucket
+  count changes is retired and added again.
+
+Short names: {{ range $i, $n := .ShortNames }}{{ if $i }}, {{ end }}`{{ $n }}`{{ end }}. Scope: {{ .Scope }}.
+
+## Example Usage
+
+{{ example "examples/streams/managed-logs-stream.yaml" }}
+
+{{ example "examples/streams/adopt-existing-stream.yaml" }}
+
+## Spec
+
+{{ fields }}
+
+## Status
+
+{{ status }}

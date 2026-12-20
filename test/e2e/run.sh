@@ -220,6 +220,8 @@ apply_dir functions functions
 apply_dir alerts alerts
 apply_dir pipelines pipelines
 apply_dir dashboards dashboards
+apply_dir streams.openobserve.ai streams
+apply_dir savedviews.openobserve.ai savedviews
 
 log "operator permissions"
 if forbidden=$(kubectl -n "$ns" logs "deploy/${deploy}" --all-containers --tail=-1 2>/dev/null | grep -i 'forbidden' | head -5) && [[ -n "$forbidden" ]]; then
@@ -234,13 +236,13 @@ log "server state"
 log "updates keep identity"
 "${root}/test/e2e/updates.sh" "$local_port" "$oo_user" "$oo_pass" "$ns" || fail "updates.sh"
 
-log "optional settings, UI-set values, folders and drift correction"
+log "optional settings, dropped fields, UI-set values, folders, streams, saved views and drift correction"
 "${root}/test/e2e/settings.sh" "$local_port" "$oo_user" "$oo_pass" "$ns" || fail "settings.sh"
 
 
 if [[ "${KEEP:-0}" != 1 ]]; then
   log "delete everything and check the server is clean"
-  for kind in dashboards pipelines alerts functions destinations alerttemplates folders.openobserve.ai; do
+  for kind in savedviews.openobserve.ai streams.openobserve.ai dashboards pipelines alerts functions destinations alerttemplates folders.openobserve.ai; do
     kubectl -n "$ns" delete "$kind" --all --wait=true --timeout=180s >/dev/null || fail "delete ${kind}"
   done
   "${root}/test/e2e/checks.sh" --deleted "$local_port" "$oo_user" "$oo_pass" "$ns" || fail "server not clean after delete"
@@ -250,10 +252,10 @@ if [[ "${KEEP:-0}" != 1 ]]; then
     kubectl -n "$ns" delete configs.openobserve.ai --all --wait=true --timeout=120s >/dev/null || fail "delete configs"
     helm uninstall "$release" --namespace "$ns" --wait --timeout 3m || fail "helm uninstall"
     kept=$(kubectl get crds -o name | grep -c '\.openobserve\.ai$' || true)
-    if [[ "$kept" == 9 ]]; then
-      echo "all 9 openobserve.ai CRDs kept (helm.sh/resource-policy: keep)"
+    if [[ "$kept" == 11 ]]; then
+      echo "all 11 openobserve.ai CRDs kept (helm.sh/resource-policy: keep)"
     else
-      fail "expected 9 openobserve.ai CRDs after helm uninstall, found ${kept}"
+      fail "expected 11 openobserve.ai CRDs after helm uninstall, found ${kept}"
     fi
     if left=$(kubectl get clusterroles,clusterrolebindings,validatingwebhookconfigurations -o name | grep "${release}") && [[ -n "$left" ]]; then
       fail "helm uninstall left cluster objects: ${left}"

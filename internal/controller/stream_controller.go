@@ -1,0 +1,205 @@
+package controller
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/log"
+
+	o2operator "github.com/openobserve/o2-k8s-operator/v2/api/v1"
+	"github.com/openobserve/o2-k8s-operator/v2/internal/configref"
+	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
+)
+
+const streamFinalizer = "openobserve.ai/stream-finalizer"
+
+// streamRetry is how long a stream that cannot be managed or deleted yet waits before the next attempt.
+const streamRetry = time.Minute
+
+// StreamReconciler reconciles an OpenObserveStream object
+type StreamReconciler struct {
+	client.Client
+	Scheme         *runtime.Scheme
+	Concurrency    int
+	ResyncInterval time.Duration
+}
+
+// +kubebuilder:rbac:groups=openobserve.ai,resources=streams,verbs=get;list;watch;update
+// +kubebuilder:rbac:groups=openobserve.ai,resources=streams/status,verbs=update
+// +kubebuilder:rbac:groups=openobserve.ai,resources=streams/finalizers,verbs=update
+// +kubebuilder:rbac:groups=openobserve.ai,resources=configs,verbs=get;list;watch
+// +kubebuilder:rbac:groups="",resources=secrets,verbs=get
+
+// Reconcile creates a stream when absent and keeps every setting its spec sets; deletion follows spec.deletionPolicy.
+func (r *StreamReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	stream := &o2operator.OpenObserveStream{}
+	if err := r.Get(ctx, req.NamespacedName, stream); err != nil {
+		return ctrl.Result{}, client.IgnoreNotFound(err)
+	}
+	if !stream.DeletionTimestamp.IsZero() {
+		return r.finalize(ctx, stream)
+	}
+	if !controllerutil.ContainsFinalizer(stream, streamFinalizer) {
+		controllerutil.AddFinalizer(stream, streamFinalizer)
+		if err := r.Update(ctx, stream); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+
+	c, org, reason, err := r.connect(ctx, stream)
+	if err != nil {
+		return ctrl.Result{}, r.fail(ctx, stream, reason, err)
+	}
+	managed := stream.Status.EffectiveName != ""
+	if managed && stream.Status.ObservedGeneration == stream.Generation && !resyncDue(stream.Status.LastSyncTime, r.ResyncInterval) {
+		return resyncResult(r.ResyncInterval), nil
+	}
+
+	s := stream.Spec
+	current, err := c.GetStreamDetails(ctx, org, s.StreamType, s.Name)
+	if err != nil {
+		return ctrl.Result{}, r.fail(ctx, stream, "LookupFailed", err)
+	}
+	if current != nil && !managed && !s.Adopt {
+		msg := fmt.Sprintf("a %s stream named %q already exists in OpenObserve; set spec.adopt: true to manage its settings", s.StreamType, s.Name)
+		r.setCondition(stream, metav1.ConditionFalse, "StreamExists", msg)
+		return ctrl.Result{RequeueAfter: 5 * streamRetry}, r.Status().Update(ctx, stream)
+	}
+	stream.Status.Organization = org
+	stream.Status.Adopted = stream.Status.Adopted || (current != nil && !managed)
+	if current == nil {
+		// OpenObserve creates a stream on its first ingest; the settings API needs it to exist, so create it empty first.
+		err := c.CreateEmptyStream(ctx, org, s.StreamType, s.Name)
+		switch {
+		case err == nil:
+		case !openobserve.IsStreamExistsError(err):
+			return ctrl.Result{}, r.fail(ctx, stream, "CreateFailed", err)
+		case !managed && !s.Adopt:
+			msg := fmt.Sprintf("a %s stream named %q appeared in OpenObserve before the operator created it; set spec.adopt: true to manage its settings", s.StreamType, s.Name)
+			r.setCondition(stream, metav1.ConditionFalse, "StreamExists", msg)
+			return ctrl.Result{RequeueAfter: 5 * streamRetry}, r.Status().Update(ctx, stream)
+		case !managed:
+			stream.Status.Adopted = true
+		}
+		// Recorded at once so a failure below cannot make the operator's own stream look like a foreign one.
+		if stream.Status.EffectiveName == "" {
+			stream.Status.EffectiveName = s.Name
+		}
+		if current, err = c.GetStreamDetails(ctx, org, s.StreamType, s.Name); err != nil || current == nil {
+			if err == nil {
+				err = fmt.Errorf("stream %s was created but cannot be read back yet", s.Name)
+			}
+			return ctrl.Result{}, r.fail(ctx, stream, "LookupFailed", err)
+		}
+	}
+	stream.Status.EffectiveName = current.Name
+
+	update, changed := openobserve.StreamSettingsDelta(&stream.Spec, &current.Settings)
+	if len(changed) > 0 {
+		if err := c.UpdateStreamSettings(ctx, org, s.StreamType, s.Name, update); err != nil {
+			return ctrl.Result{}, r.fail(ctx, stream, "SettingsFailed", err)
+		}
+	}
+
+	stream.Status.ObservedGeneration = stream.Generation
+	stream.Status.LastSyncTime = &metav1.Time{Time: time.Now()}
+	msg := fmt.Sprintf("%s stream %q in sync", s.StreamType, current.Name)
+	if len(changed) > 0 {
+		msg = fmt.Sprintf("%s stream %q synced; updated %s", s.StreamType, current.Name, strings.Join(changed, ", "))
+	}
+	r.setCondition(stream, metav1.ConditionTrue, "Synced", msg)
+	if err := r.Status().Update(ctx, stream); err != nil {
+		if errors.IsConflict(err) {
+			return ctrl.Result{RequeueAfter: time.Second}, nil
+		}
+		return ctrl.Result{}, err
+	}
+	log.FromContext(ctx).Info("Stream synced", "type", s.StreamType, "name", current.Name, "changed", changed)
+	return resyncResult(r.ResyncInterval), nil
+}
+
+// finalize deletes the stream and its data only with deletionPolicy Delete; Retain leaves it in OpenObserve.
+func (r *StreamReconciler) finalize(ctx context.Context, stream *o2operator.OpenObserveStream) (ctrl.Result, error) {
+	if !controllerutil.ContainsFinalizer(stream, streamFinalizer) {
+		return ctrl.Result{}, nil
+	}
+	if stream.Spec.DeletionPolicy == "Delete" && stream.Status.EffectiveName != "" {
+		c, org, reason, err := r.connect(ctx, stream)
+		switch {
+		case err != nil && (configref.IsNotPermitted(err) || reason == "OrgResolveFailed"):
+			// Without the grant or the organization the stream cannot be deleted, so the resource is kept rather than orphaning it.
+			return ctrl.Result{RequeueAfter: streamRetry}, r.fail(ctx, stream, reason, err)
+		case err != nil:
+			log.FromContext(ctx).Info("Config unavailable; removing the finalizer without deleting the stream", "error", err.Error())
+		default:
+			if stream.Status.Organization != "" {
+				org = stream.Status.Organization
+			}
+			if err := c.DeleteStreamAndData(ctx, org, stream.Spec.StreamType, stream.Status.EffectiveName); err != nil {
+				return ctrl.Result{RequeueAfter: streamRetry}, r.fail(ctx, stream, "DeleteFailed", err)
+			}
+			log.FromContext(ctx).Info("Stream deleted", "type", stream.Spec.StreamType, "name", stream.Status.EffectiveName)
+		}
+	}
+	controllerutil.RemoveFinalizer(stream, streamFinalizer)
+	return ctrl.Result{}, r.Update(ctx, stream)
+}
+
+// connect resolves the Config, client and organization; the reason names what failed.
+func (r *StreamReconciler) connect(ctx context.Context, stream *o2operator.OpenObserveStream) (*openobserve.Client, string, string, error) {
+	config, err := resolveReadyConfig(ctx, r.Client, stream.Spec.ConfigRef, stream.Namespace)
+	if err != nil {
+		return nil, "", configErrorReason(err), err
+	}
+	c, err := newClientFromConfig(ctx, r.Client, config)
+	if err != nil {
+		return nil, "", "ClientError", err
+	}
+	orgName := stream.Spec.Org
+	if orgName == "" {
+		orgName = config.Spec.Organization
+	}
+	org, err := c.ResolveOrgIdentifier(ctx, orgName)
+	if err != nil {
+		return nil, "", "OrgResolveFailed", err
+	}
+	return c, org, "", nil
+}
+
+// fail records a Ready=False condition and returns err for a retry.
+func (r *StreamReconciler) fail(ctx context.Context, stream *o2operator.OpenObserveStream, reason string, err error) error {
+	r.setCondition(stream, metav1.ConditionFalse, reason, strings.TrimSpace(err.Error()))
+	if updateErr := r.Status().Update(ctx, stream); updateErr != nil && !errors.IsConflict(updateErr) {
+		log.FromContext(ctx).Error(updateErr, "Failed to update status")
+	}
+	return err
+}
+
+func (r *StreamReconciler) setCondition(stream *o2operator.OpenObserveStream, status metav1.ConditionStatus, reason, message string) {
+	meta.SetStatusCondition(&stream.Status.Conditions, metav1.Condition{
+		Type: "Ready", Status: status, ObservedGeneration: stream.Generation,
+		LastTransitionTime: metav1.Now(), Reason: reason, Message: message,
+	})
+}
+
+// SetupWithManager sets up the controller with the Manager
+func (r *StreamReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	concurrency := r.Concurrency
+	if concurrency <= 0 {
+		concurrency = 1
+	}
+	return ctrl.NewControllerManagedBy(mgr).
+		For(&o2operator.OpenObserveStream{}).
+		WithOptions(controller.Options{MaxConcurrentReconciles: concurrency}).
+		Complete(r)
+}
