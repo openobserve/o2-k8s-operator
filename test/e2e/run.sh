@@ -352,6 +352,7 @@ echo "Secret writes enabled for the IncidentIntegration examples"
 
 log "Enterprise kinds: anomaly alerts, downtimes, regex patterns, on-call, incident integrations"
 "${root}/test/e2e/enterprise.sh" "$ent_port" "$oo_user" "$oo_pass" "$ns" || fail "enterprise.sh"
+"${root}/test/e2e/identity.sh" "$local_port" "$ent_port" "$oo_user" "$oo_pass" "$ns" "$install_method" || fail "identity.sh"
 
 
 "${root}/test/e2e/orgkinds.sh" "$local_port" "$ent_port" "$oo_user" "$oo_pass" "$ns" "$install_method" || fail "orgkinds.sh"
