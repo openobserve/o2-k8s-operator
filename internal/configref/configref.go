@@ -32,6 +32,8 @@ var (
 	ErrNotPermitted = errors.New("config not permitted for this namespace")
 	// ErrEndpointRefused marks a Config endpoint the operator's policy refuses.
 	ErrEndpointRefused = errors.New("endpoint refused by operator policy")
+	// ErrUnresolvedCredentials marks a credentials Secret that still holds the placeholder of an o2 export.
+	ErrUnresolvedCredentials = errors.New("still holds " + openobserve.SecretPlaceholder + " from o2 export")
 )
 
 // Policy is the operator-wide endpoint policy, set by the operator's administrator.
@@ -187,6 +189,9 @@ func ReadCredentials(ctx context.Context, c client.Reader, config *v1.OpenObserv
 		}
 		creds.Username, creds.Password = string(username), string(password)
 	}
+	if err := unresolvedCredentials(name, creds); err != nil {
+		return nil, err
+	}
 
 	if ref := config.Spec.CABundleSecretRef; ref != nil {
 		key := ref.Key
@@ -204,6 +209,30 @@ func ReadCredentials(ctx context.Context, c client.Reader, config *v1.OpenObserv
 		creds.CA = ca
 	}
 	return creds, nil
+}
+
+// IsUnresolvedCredentials reports whether err comes from a credentials Secret that holds an o2 export placeholder.
+func IsUnresolvedCredentials(err error) bool {
+	return errors.Is(err, ErrUnresolvedCredentials)
+}
+
+// unresolvedCredentials refuses credentials holding the export placeholder, naming the Secret's keys but never their values.
+func unresolvedCredentials(name string, creds *Credentials) error {
+	var keys []string
+	for _, kv := range [][2]string{{"username", creds.Username}, {"password", creds.Password}, {"token", creds.Token}} {
+		if openobserve.IsSecretPlaceholder(kv[1]) {
+			keys = append(keys, kv[0])
+		}
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	label := "key"
+	if len(keys) > 1 {
+		label = "keys"
+	}
+	return fmt.Errorf("credentialsSecretRef: Secret %s, %s %s %w: put the real credential in the Secret; nothing is sent to OpenObserve until then",
+		name, label, strings.Join(keys, ", "), ErrUnresolvedCredentials)
 }
 
 // NewClient checks the Config against the operator policy, then builds a client bound to ctx

@@ -17,7 +17,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	o2operator "github.com/openobserve/o2-k8s-operator/v2/api/v1"
-	"github.com/openobserve/o2-k8s-operator/v2/internal/configref"
 	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
 )
 
@@ -136,7 +135,7 @@ func (r *StreamReconciler) finalize(ctx context.Context, stream *o2operator.Open
 	if stream.Spec.DeletionPolicy == "Delete" && stream.Status.EffectiveName != "" {
 		c, org, reason, err := r.connect(ctx, stream)
 		switch {
-		case err != nil && (configref.IsNotPermitted(err) || reason == "OrgResolveFailed"):
+		case err != nil && keepForDelete(err, reason):
 			// Without the grant or the organization the stream cannot be deleted, so the resource is kept rather than orphaning it.
 			return ctrl.Result{RequeueAfter: streamRetry}, r.fail(ctx, stream, reason, err)
 		case err != nil:
@@ -163,7 +162,7 @@ func (r *StreamReconciler) connect(ctx context.Context, stream *o2operator.OpenO
 	}
 	c, err := newClientFromConfig(ctx, r.Client, config)
 	if err != nil {
-		return nil, "", "ClientError", err
+		return nil, "", credentialsReason(err, "ClientError"), err
 	}
 	orgName := stream.Spec.Org
 	if orgName == "" {

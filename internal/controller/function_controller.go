@@ -153,7 +153,7 @@ func (r *FunctionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	o2Client, err := r.createClientFromConfig(ctx, config)
 	if err != nil {
 		log.Error(err, "Failed to create OpenObserve client")
-		r.setCondition(function, "Ready", metav1.ConditionFalse, "ClientError", err.Error())
+		r.setCondition(function, "Ready", metav1.ConditionFalse, credentialsReason(err, "ClientError"), err.Error())
 		function.Status.LastError = err.Error()
 		if updateErr := r.updateStatusSafely(ctx, function); updateErr != nil {
 			log.Error(updateErr, "Failed to update status")
@@ -348,7 +348,7 @@ func (r *FunctionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 			return ctrl.Result{}, err
 		}
 	} else if ready := meta.FindStatusCondition(function.Status.Conditions, "Ready"); ready != nil && ready.Status != metav1.ConditionTrue &&
-		(ready.Reason == "ConfigError" || ready.Reason == "ClientError" || ready.Reason == "OrgResolveFailed") {
+		(ready.Reason == "ConfigError" || ready.Reason == "ClientError" || ready.Reason == "UnresolvedCredentials" || ready.Reason == "OrgResolveFailed") {
 		// Already in sync, but a transient failure before the sync step (for example the
 		// config was briefly not ready) left Ready=False; clear it now that it succeeded
 		function.Status.LastError = ""

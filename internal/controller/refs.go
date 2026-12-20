@@ -60,7 +60,7 @@ func connectOrg(ctx context.Context, c client.Client, ref o2operator.ConfigRefer
 	}
 	o2, err := newClientFromConfig(ctx, c, config)
 	if err != nil {
-		return nil, "", "ClientError", err
+		return nil, "", credentialsReason(err, "ClientError"), err
 	}
 	orgName := specOrg
 	if orgName == "" {

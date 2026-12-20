@@ -18,7 +18,9 @@ rules), its escalation policy and its channel.
   is `FeatureDisabled`.
 - `spec.members` is the whole roster: members not listed are removed. Each
   person is an `email` or an `emailFrom` Secret key in the same namespace; a
-  member must be a user of the organization.
+  member must be a user of the organization. An `emailFrom` value that still
+  holds `REDACTED_BY_O2_EXPORT` stops the sync before anything is written,
+  with reason `UnresolvedCredentials` naming the field, Secret and key.
 - `spec.schedule`, `spec.escalationPolicy` and `spec.channel` are optional;
   each one set replaces what the server holds, each one unset is left to the
   server (which generates a `Primary` rotation and a default ladder when

@@ -13,7 +13,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	o2operator "github.com/openobserve/o2-k8s-operator/v2/api/v1"
-	"github.com/openobserve/o2-k8s-operator/v2/internal/configref"
 	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
 )
 
@@ -43,7 +42,7 @@ func referenceBlocked(what string, conds []metav1.Condition) error {
 func remoteDelete(ctx context.Context, c client.Client, ref o2operator.ConfigReference, ns, specOrg, what string, del func(*openobserve.Client) error) (string, error) {
 	o2, _, reason, err := connectOrg(ctx, c, ref, ns, specOrg)
 	switch {
-	case err != nil && (configref.IsNotPermitted(err) || reason == "OrgResolveFailed"):
+	case err != nil && keepForDelete(err, reason):
 		// Without the grant or the organization the object cannot be deleted, so the resource is kept rather than orphaning it.
 		return reason, err
 	case err != nil:

@@ -58,7 +58,7 @@ func (r *ServiceAccountReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		return identityBlocked(ctx, r.Client, sa, b)
 	}
 	if err != nil {
-		return ctrl.Result{}, identityFail(ctx, r.Client, sa, orDefault(reason, "ConfigError"), err)
+		return ctrl.Result{}, identityFail(ctx, r.Client, sa, orDefault(reason, credentialsReason(err, "ConfigError")), err)
 	}
 	o2, org, reason, err := connectOrg(ctx, r.Client, sa.Spec.ConfigRef, sa.Namespace, sa.Spec.Org)
 	if err != nil {

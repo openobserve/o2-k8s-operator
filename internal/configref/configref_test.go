@@ -18,6 +18,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	v1 "github.com/openobserve/o2-k8s-operator/v2/api/v1"
+	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
 )
 
 func fakeClient(t *testing.T, objs ...client.Object) client.Client {
@@ -139,6 +140,28 @@ func TestReadCredentialsUsesConfigNamespace(t *testing.T) {
 	creds, err := ReadCredentials(context.Background(), c, cfg)
 	if err != nil || creds.Username != "u" || creds.Password != "p" {
 		t.Fatalf("ReadCredentials = %+v, %v", creds, err)
+	}
+}
+
+func TestReadCredentialsRefusesAnExportPlaceholder(t *testing.T) {
+	cfg := config("ops", "https://o2.example.com")
+	for _, tc := range []struct {
+		name, keys string
+		data       map[string]string
+		token      bool
+	}{
+		{"password", "key password", map[string]string{"username": "u", "password": openobserve.SecretPlaceholder}, false},
+		{"username and password", "keys username, password", map[string]string{"username": openobserve.SecretPlaceholder, "password": "x" + openobserve.SecretPlaceholder}, false},
+		{"token", "key token", map[string]string{"username": "sa@example.com", "token": openobserve.SecretPlaceholder}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg.Spec.CredentialsSecretRef.Key = map[bool]string{true: "token"}[tc.token]
+			_, err := ReadCredentials(context.Background(), fakeClient(t, secret("ops", "creds", tc.data)), cfg)
+			if !IsUnresolvedCredentials(err) || !strings.Contains(err.Error(), "credentialsSecretRef: Secret creds, "+tc.keys+" still holds") ||
+				strings.Contains(err.Error(), "sa@example.com") {
+				t.Fatalf("ReadCredentials error = %v", err)
+			}
+		})
 	}
 }
 

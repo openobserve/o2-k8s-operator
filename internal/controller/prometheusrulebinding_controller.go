@@ -121,7 +121,7 @@ func (r *PrometheusRuleBindingReconciler) Reconcile(ctx context.Context, req ctr
 	previousOrg := binding.Status.Organization
 	s, err := r.connect(ctx, binding)
 	if err != nil {
-		r.setReady(binding, metav1.ConditionFalse, "ConnectFailed", err.Error())
+		r.setReady(binding, metav1.ConditionFalse, credentialsReason(err, "ConnectFailed"), err.Error())
 		return r.finish(ctx, binding, nil, err)
 	}
 	if previousOrg != "" && previousOrg != s.org {

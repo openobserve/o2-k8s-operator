@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fills them from the server, but the operator sent them as literal values: an exported `FleetConfig` (which has
   `adopt: true`) could publish the placeholder over working credentials. The webhook now refuses such a spec, naming
   each field, and the controller reports `Ready=False` reason `UnresolvedCredentials` without calling OpenObserve.
+- **A Secret holding `REDACTED_BY_O2_EXPORT` is never sent either.** The spec check above could not see Secret values,
+  so a Secret produced from an export reached OpenObserve as a credential. The operator now checks each request once
+  its Secrets are resolved and before anything is written: `Synthetic` auth, cookies and variables and `OncallTeam`
+  `emailFrom` report `UnresolvedCredentials` naming the field, Secret and key (never the value) and recheck every 30
+  seconds; a `Config` whose credentials Secret holds the placeholder reports `UnresolvedCredentials`, contacts nothing,
+  and its dependents send nothing; the kinds that keep their finalizer when the organization cannot be resolved keep it
+  here too rather than orphan the server object. The webhooks that read a `Config`'s credentials refuse it the same way.
 - **Collector yaml redaction catches more credentials** (`pkg/openobserve`, used by `o2 export`): a literal next to an
   `${env:...}` or `${file:...}` reference (only a value that is nothing but one reference, optionally after `Bearer`,
   `Basic`, `Token` or `Splunk`, stays), every header value except plain ones such as `Content-Type`, `Accept`,

@@ -65,6 +65,7 @@ func (r *OpenObserveConfigReconciler) Reconcile(ctx context.Context, req ctrl.Re
 		if stderrors.Is(err, configref.ErrEndpointRefused) {
 			reason = "EndpointRefused"
 		}
+		reason = credentialsReason(err, reason)
 		r.setCondition(config, "Ready", metav1.ConditionFalse, reason, err.Error())
 		r.setCondition(config, "ConnectionFailed", metav1.ConditionTrue, "ConnectionError", err.Error())
 		if updateErr := r.Status().Update(ctx, config); updateErr != nil {

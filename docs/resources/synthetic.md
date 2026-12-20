@@ -33,7 +33,11 @@ notifies alert destinations when it fails.
   credential query values of a `target` URL) is refused by the webhook and
   never written: the resource reports `UnresolvedCredentials` naming each
   field. `o2 apply` fills a withheld `target` part from the server only while
-  the target keeps its scheme, host, port and user name.
+  the target keeps its scheme, host, port and user name. The same holds for a
+  Secret value: the operator checks the request once every Secret is read
+  and, if a value still holds the placeholder, reports `UnresolvedCredentials`
+  naming the field, Secret and key (never the value), writes nothing, and
+  checks again every 30 seconds.
 - The webhook applies the server's limits: retries 0 to 3 (0 to 2 for
   browser), browser checks at most once a minute, `sessionReplay` and
   `collectRumData` only for browser checks, variable names

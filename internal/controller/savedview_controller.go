@@ -17,7 +17,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	o2operator "github.com/openobserve/o2-k8s-operator/v2/api/v1"
-	"github.com/openobserve/o2-k8s-operator/v2/internal/configref"
 	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
 )
 
@@ -113,7 +112,7 @@ func (r *SavedViewReconciler) finalize(ctx context.Context, view *o2operator.Ope
 	if view.Status.ViewID != "" {
 		c, org, reason, err := r.connect(ctx, view)
 		switch {
-		case err != nil && (configref.IsNotPermitted(err) || reason == "OrgResolveFailed"):
+		case err != nil && keepForDelete(err, reason):
 			// Without the grant or the organization the view cannot be deleted, so the resource is kept rather than orphaning it.
 			return ctrl.Result{RequeueAfter: savedViewRetry}, r.fail(ctx, view, reason, err)
 		case err != nil:
@@ -139,7 +138,7 @@ func (r *SavedViewReconciler) connect(ctx context.Context, view *o2operator.Open
 	}
 	c, err := newClientFromConfig(ctx, r.Client, config)
 	if err != nil {
-		return nil, "", "ClientError", err
+		return nil, "", credentialsReason(err, "ClientError"), err
 	}
 	orgName := view.Spec.Org
 	if orgName == "" {
