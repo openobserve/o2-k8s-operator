@@ -41,6 +41,13 @@ var resourceCRDs = map[string]string{
 	"oncall_team":                "01-o2oncallteams.crd.yaml",
 	"oncall_ownership_rule":      "01-o2oncallownershiprules.crd.yaml",
 	"incident_integration":       "01-o2incidentintegrations.crd.yaml",
+	"org_settings":               "01-o2orgsettings.crd.yaml",
+	"alert_calibration_config":   "01-o2alertcalibrationconfigs.crd.yaml",
+	"fleet_settings":             "01-o2fleetsettings.crd.yaml",
+	"oncall_routing_config":      "01-o2oncallroutingconfigs.crd.yaml",
+	"fleet_config":               "01-o2fleetconfigs.crd.yaml",
+	"fleet":                      "01-o2fleets.crd.yaml",
+	"fleet_token":                "01-o2fleettokens.crd.yaml",
 }
 
 // Schema is the subset of an OpenAPI v3 schema the reference tables show.

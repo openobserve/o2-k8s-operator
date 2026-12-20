@@ -203,3 +203,10 @@ own kubeconfig, so it never touches your current context. See
 ## License
 
 Apache License 2.0. See [LICENSE](LICENSE).
+
+## Organization and fleet kinds (opt-in)
+
+`OrgSettings`, `AlertCalibrationConfig`, `FleetSettings`, `OncallRoutingConfig`, `FleetConfig`, `Fleet` and
+`FleetToken` change organization-wide state, so they are off by default: a cluster admin enables them with
+`O2_ENABLE_ORG_KINDS` (Helm `config.orgKinds`) and each `Config` must carry `openobserve.ai/org-wide-kinds: org`.
+The singletons support `managementPolicy: Observe`. See [docs/guides/org-kinds.md](docs/guides/org-kinds.md).

@@ -12,6 +12,150 @@ metadata:
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
+  name: alertcalibrationconfigs.openobserve.ai
+spec:
+  group: openobserve.ai
+  names:
+    kind: AlertCalibrationConfig
+    listKind: AlertCalibrationConfigList
+    plural: alertcalibrationconfigs
+    singular: alertcalibrationconfig
+    shortNames:
+      - o2alertcalibration
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required:
+                - configRef
+              properties:
+                configRef:
+                  type: object
+                  required:
+                    - name
+                  properties:
+                    name:
+                      type: string
+                      description: Name of the OpenObserveConfig resource
+                    namespace:
+                      type: string
+                      description: Namespace of the OpenObserveConfig resource (defaults to the resource's namespace; the Config must grant it)
+                  description: ConfigRef references the OpenObserveConfig containing connection details; it must consent to org-wide kinds.
+                org:
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: spec.org cannot be changed; create a new AlertCalibrationConfig instead
+                  type: string
+                  description: "The organization whose config is managed; defaults to the Config's organization."
+                managementPolicy:
+                  type: string
+                  enum:
+                    - "Enforce"
+                    - "Observe"
+                  default: "Enforce"
+                  description: Enforce, which writes the config, or Observe, which only reads it and reports drift.
+                enabled:
+                  type: boolean
+                  default: true
+                  description: Enabled runs alert calibration for the organization.
+                frequencyMinutes:
+                  type: integer
+                  format: int64
+                  maximum: 43200
+                  minimum: 60
+                  default: 1440
+                  description: How often a run starts, from 60 to 43200 minutes.
+                windowMinutes:
+                  type: integer
+                  format: int64
+                  maximum: 129600
+                  minimum: 1
+                  default: 43200
+                  description: How much alert history a run reads, from 1 to 129600 minutes.
+                resetOnDelete:
+                  type: boolean
+                  default: false
+                  description: ResetOnDelete writes the server defaults when the resource is deleted; false leaves the config as it is.
+            status:
+              type: object
+              properties:
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    required:
+                      - type
+                      - status
+                      - lastTransitionTime
+                      - reason
+                      - message
+                    properties:
+                      type:
+                        type: string
+                      status:
+                        type: string
+                      observedGeneration:
+                        type: integer
+                        format: int64
+                      lastTransitionTime:
+                        type: string
+                        format: date-time
+                      reason:
+                        type: string
+                      message:
+                        type: string
+                  description: "Conditions represent the latest available observations: Ready, Synced and Drifted."
+                organization:
+                  type: string
+                  description: The organization identifier the settings belong to.
+                endpoint:
+                  type: string
+                  description: "The Config's endpoint, normalized, which with the organization keys the one-per-organization rule."
+                observed:
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+                  description: Observed holds the managed fields as the server last returned them.
+                appliedGeneration:
+                  type: integer
+                  format: int64
+                  description: The generation last written in Enforce mode; 0 means the operator never wrote, so delete changes nothing.
+                lastSyncTime:
+                  type: string
+                  format: date-time
+                  description: When the settings were last read or written.
+                observedGeneration:
+                  type: integer
+                  format: int64
+                  description: The generation last synced.
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Org
+          type: string
+          jsonPath: .status.organization
+        - name: Policy
+          type: string
+          jsonPath: .spec.managementPolicy
+        - name: Drifted
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Drifted")].status
+        - name: Ready
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Ready")].status
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
   name: alerts.openobserve.ai
 spec:
   group: openobserve.ai
@@ -1753,6 +1897,709 @@ spec:
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
+  name: fleetconfigs.openobserve.ai
+spec:
+  group: openobserve.ai
+  names:
+    kind: FleetConfig
+    listKind: FleetConfigList
+    plural: fleetconfigs
+    singular: fleetconfig
+    shortNames:
+      - o2fleetconfig
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required:
+                - configRef
+                - yaml
+              properties:
+                configRef:
+                  type: object
+                  required:
+                    - name
+                  properties:
+                    name:
+                      type: string
+                      description: Name of the OpenObserveConfig resource
+                    namespace:
+                      type: string
+                      description: Namespace of the OpenObserveConfig resource (defaults to the configuration's namespace; the Config must grant it)
+                  description: ConfigRef references the OpenObserveConfig containing connection details; it must consent to org-wide kinds.
+                org:
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: spec.org cannot be changed; create a new FleetConfig instead
+                  type: string
+                  description: "The organization the configuration lives in; defaults to the Config's organization."
+                configId:
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: spec.configId cannot be changed; create a new FleetConfig
+                  type: string
+                  pattern: '^[a-z0-9][a-z0-9-]{0,62}$'
+                  description: "The configuration's ID and name; defaults to the resource name and cannot change."
+                description:
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: spec.description cannot be changed; OpenObserve fixes it at creation, so create a new FleetConfig
+                  type: string
+                  maxLength: 1024
+                  description: Fixed when the configuration is created and cannot change.
+                yaml:
+                  type: string
+                  minLength: 1
+                  description: The OpenTelemetry collector configuration; a change is validated and then published as the next version.
+                message:
+                  type: string
+                  maxLength: 1024
+                  description: Recorded on the version the next change to yaml publishes.
+                adopt:
+                  type: boolean
+                  default: false
+                  description: Adopt takes over an existing configuration with the same ID instead of reporting FleetConfigExists.
+            status:
+              type: object
+              properties:
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    required:
+                      - type
+                      - status
+                      - lastTransitionTime
+                      - reason
+                      - message
+                    properties:
+                      type:
+                        type: string
+                      status:
+                        type: string
+                      observedGeneration:
+                        type: integer
+                        format: int64
+                      lastTransitionTime:
+                        type: string
+                        format: date-time
+                      reason:
+                        type: string
+                      message:
+                        type: string
+                  description: "Conditions represent the latest available observations of the configuration's state."
+                configId:
+                  type: string
+                  description: "The configuration's ID on the server."
+                organization:
+                  type: string
+                  description: The organization identifier the configuration lives in.
+                version:
+                  type: integer
+                  format: int64
+                  description: The latest version the operator published.
+                yamlHash:
+                  type: string
+                  description: The sha256 of the yaml published as version.
+                lastSyncTime:
+                  type: string
+                  format: date-time
+                  description: When the configuration was last written to OpenObserve.
+                observedGeneration:
+                  type: integer
+                  format: int64
+                  description: The generation last synced.
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Config
+          type: string
+          jsonPath: .status.configId
+        - name: Version
+          type: integer
+          jsonPath: .status.version
+        - name: Ready
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Ready")].status
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: fleets.openobserve.ai
+spec:
+  group: openobserve.ai
+  names:
+    kind: Fleet
+    listKind: FleetList
+    plural: fleets
+    singular: fleet
+    shortNames:
+      - o2fleet
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required:
+                - configRef
+                - name
+              properties:
+                configRef:
+                  type: object
+                  required:
+                    - name
+                  properties:
+                    name:
+                      type: string
+                      description: Name of the OpenObserveConfig resource
+                    namespace:
+                      type: string
+                      description: Namespace of the OpenObserveConfig resource (defaults to the fleet's namespace; the Config must grant it)
+                  description: ConfigRef references the OpenObserveConfig containing connection details; it must consent to org-wide kinds.
+                org:
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: spec.org cannot be changed; create a new Fleet instead
+                  type: string
+                  description: "The organization the fleet lives in; defaults to the Config's organization."
+                name:
+                  type: string
+                  maxLength: 256
+                  minLength: 1
+                  description: "The fleet's name, unique in the organization; default is the built-in fleet's."
+                settings:
+                  type: object
+                  properties:
+                    heartbeatIntervalSecs:
+                      type: integer
+                      format: int64
+                      maximum: 3600
+                      minimum: 5
+                      description: How often collectors send a heartbeat, 5 to 3600 seconds.
+                    offlineHeartbeats:
+                      type: integer
+                      format: int64
+                      maximum: 100
+                      minimum: 1
+                      description: How many missed heartbeats make a collector offline, 1 to 100.
+                    retentionDays:
+                      type: integer
+                      format: int64
+                      maximum: 3650
+                      minimum: 0
+                      description: When offline collectors are removed, 0 to 3650 days; 0 keeps them.
+                    offlineRatioPercent:
+                      type: integer
+                      format: int64
+                      maximum: 100
+                      minimum: 1
+                      description: "The share of a rollout phase's collectors that may be offline before it halts, 1 to 100."
+                    phaseTimeoutSecs:
+                      type: integer
+                      format: int64
+                      maximum: 86400
+                      minimum: 60
+                      description: How long a rollout phase may take to converge, 60 to 86400 seconds.
+                    gate:
+                      type: object
+                      required:
+                        - observeSecs
+                        - windowSecs
+                        - passPercent
+                      properties:
+                        observeSecs:
+                          type: integer
+                          format: int64
+                          maximum: 86400
+                          minimum: 0
+                          description: How long to wait after a phase before measuring, 0 to 86400 seconds.
+                        windowSecs:
+                          type: integer
+                          format: int64
+                          maximum: 86400
+                          minimum: 30
+                          description: How long to measure for, 30 to 86400 seconds.
+                        passPercent:
+                          type: integer
+                          format: int64
+                          maximum: 100
+                          minimum: 1
+                          description: The share of expected heartbeats the phase must send to pass, 1 to 100.
+                      description: The health gate a verified rollout runs after each phase.
+                  description: "Settings override the organization's fleet defaults; a field left out inherits the default."
+                fleetConfigRef:
+                  type: string
+                  description: The name of a FleetConfig in the same namespace whose version the fleet runs.
+                configId:
+                  type: string
+                  description: The ID of a collector configuration the fleet runs, instead of fleetConfigRef.
+                configVersion:
+                  type: integer
+                  format: int64
+                  minimum: 1
+                  description: The configuration version the fleet runs; unset is the latest version the operator knows.
+                adopt:
+                  type: boolean
+                  default: false
+                  description: Adopt takes over an existing fleet with the same name instead of reporting FleetExists.
+            status:
+              type: object
+              properties:
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    required:
+                      - type
+                      - status
+                      - lastTransitionTime
+                      - reason
+                      - message
+                    properties:
+                      type:
+                        type: string
+                      status:
+                        type: string
+                      observedGeneration:
+                        type: integer
+                        format: int64
+                      lastTransitionTime:
+                        type: string
+                        format: date-time
+                      reason:
+                        type: string
+                      message:
+                        type: string
+                  description: "Conditions represent the latest available observations of the fleet's state."
+                fleetId:
+                  type: string
+                  description: The ID OpenObserve assigned to the fleet.
+                organization:
+                  type: string
+                  description: The organization identifier the fleet lives in.
+                desiredConfig:
+                  type: string
+                  description: The configuration the fleet was last set to run.
+                desiredVersion:
+                  type: integer
+                  format: int64
+                  description: The configuration version the fleet was last set to run.
+                lastSyncTime:
+                  type: string
+                  format: date-time
+                  description: When the fleet was last written to OpenObserve.
+                observedGeneration:
+                  type: integer
+                  format: int64
+                  description: The generation last synced.
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Fleet
+          type: string
+          jsonPath: .spec.name
+        - name: ID
+          type: string
+          jsonPath: .status.fleetId
+        - name: Config
+          type: string
+          jsonPath: .status.desiredConfig
+        - name: Version
+          type: integer
+          jsonPath: .status.desiredVersion
+        - name: Ready
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Ready")].status
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: fleetsettings.openobserve.ai
+spec:
+  group: openobserve.ai
+  names:
+    kind: FleetSettings
+    listKind: FleetSettingsList
+    plural: fleetsettings
+    singular: fleetsetting
+    shortNames:
+      - o2fleetsettings
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required:
+                - configRef
+              properties:
+                configRef:
+                  type: object
+                  required:
+                    - name
+                  properties:
+                    name:
+                      type: string
+                      description: Name of the OpenObserveConfig resource
+                    namespace:
+                      type: string
+                      description: Namespace of the OpenObserveConfig resource (defaults to the resource's namespace; the Config must grant it)
+                  description: ConfigRef references the OpenObserveConfig containing connection details; it must consent to org-wide kinds.
+                org:
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: spec.org cannot be changed; create a new FleetSettings instead
+                  type: string
+                  description: "The organization whose settings are managed; defaults to the Config's organization."
+                managementPolicy:
+                  type: string
+                  enum:
+                    - "Enforce"
+                    - "Observe"
+                  default: "Enforce"
+                  description: Enforce, which writes the settings, or Observe, which only reads them and reports drift.
+                targetCollectorVersion:
+                  type: string
+                  pattern: '^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$'
+                  description: "The collector version fleets should run, as MAJOR.MINOR.PATCH; unset is the server's built-in target."
+                restrictedComponents:
+                  type: array
+                  items:
+                    type: string
+                  description: Component types configurations may not use; the server ignores case and underscores.
+                fleetDefaults:
+                  type: object
+                  properties:
+                    heartbeatIntervalSecs:
+                      type: integer
+                      format: int64
+                      maximum: 3600
+                      minimum: 5
+                      description: How often collectors send a heartbeat, 5 to 3600 seconds.
+                    offlineHeartbeats:
+                      type: integer
+                      format: int64
+                      maximum: 100
+                      minimum: 1
+                      description: How many missed heartbeats make a collector offline, 1 to 100.
+                    retentionDays:
+                      type: integer
+                      format: int64
+                      maximum: 3650
+                      minimum: 0
+                      description: When offline collectors are removed, 0 to 3650 days; 0 keeps them.
+                    offlineRatioPercent:
+                      type: integer
+                      format: int64
+                      maximum: 100
+                      minimum: 1
+                      description: "The share of a rollout phase's collectors that may be offline before it halts, 1 to 100."
+                    phaseTimeoutSecs:
+                      type: integer
+                      format: int64
+                      maximum: 86400
+                      minimum: 60
+                      description: How long a rollout phase may take to converge, 60 to 86400 seconds.
+                    gate:
+                      type: object
+                      required:
+                        - observeSecs
+                        - windowSecs
+                        - passPercent
+                      properties:
+                        observeSecs:
+                          type: integer
+                          format: int64
+                          maximum: 86400
+                          minimum: 0
+                          description: How long to wait after a phase before measuring, 0 to 86400 seconds.
+                        windowSecs:
+                          type: integer
+                          format: int64
+                          maximum: 86400
+                          minimum: 30
+                          description: How long to measure for, 30 to 86400 seconds.
+                        passPercent:
+                          type: integer
+                          format: int64
+                          maximum: 100
+                          minimum: 1
+                          description: The share of expected heartbeats the phase must send to pass, 1 to 100.
+                      description: The health gate a verified rollout runs after each phase.
+                  description: "The settings every fleet inherits; a field left out is the server's built-in default."
+                resetOnDelete:
+                  type: boolean
+                  default: false
+                  description: ResetOnDelete writes the server defaults when the resource is deleted; false leaves the settings as they are.
+            status:
+              type: object
+              properties:
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    required:
+                      - type
+                      - status
+                      - lastTransitionTime
+                      - reason
+                      - message
+                    properties:
+                      type:
+                        type: string
+                      status:
+                        type: string
+                      observedGeneration:
+                        type: integer
+                        format: int64
+                      lastTransitionTime:
+                        type: string
+                        format: date-time
+                      reason:
+                        type: string
+                      message:
+                        type: string
+                  description: "Conditions represent the latest available observations: Ready, Synced and Drifted."
+                organization:
+                  type: string
+                  description: The organization identifier the settings belong to.
+                endpoint:
+                  type: string
+                  description: "The Config's endpoint, normalized, which with the organization keys the one-per-organization rule."
+                observed:
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+                  description: Observed holds the managed fields as the server last returned them.
+                appliedGeneration:
+                  type: integer
+                  format: int64
+                  description: The generation last written in Enforce mode; 0 means the operator never wrote, so delete changes nothing.
+                lastSyncTime:
+                  type: string
+                  format: date-time
+                  description: When the settings were last read or written.
+                observedGeneration:
+                  type: integer
+                  format: int64
+                  description: The generation last synced.
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Org
+          type: string
+          jsonPath: .status.organization
+        - name: Policy
+          type: string
+          jsonPath: .spec.managementPolicy
+        - name: Drifted
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Drifted")].status
+        - name: Ready
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Ready")].status
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: fleettokens.openobserve.ai
+spec:
+  group: openobserve.ai
+  names:
+    kind: FleetToken
+    listKind: FleetTokenList
+    plural: fleettokens
+    singular: fleettoken
+    shortNames:
+      - o2fleettoken
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required:
+                - configRef
+                - name
+                - tokenSecretRef
+              properties:
+                configRef:
+                  type: object
+                  required:
+                    - name
+                  properties:
+                    name:
+                      type: string
+                      description: Name of the OpenObserveConfig resource
+                    namespace:
+                      type: string
+                      description: Namespace of the OpenObserveConfig resource (defaults to the token's namespace; the Config must grant it)
+                  description: ConfigRef references the OpenObserveConfig containing connection details; it must consent to org-wide kinds.
+                org:
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: spec.org cannot be changed; create a new FleetToken instead
+                  type: string
+                  description: "The organization the token lives in; defaults to the Config's organization."
+                name:
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: spec.name cannot be changed; OpenObserve cannot change a token, so create a new FleetToken
+                  type: string
+                  maxLength: 240
+                  minLength: 1
+                  description: "The token's name; a rotated token gets the suffix -r<rotateToken>, since a revoked token keeps its name."
+                fleetRef:
+                  type: string
+                  description: The name of a Fleet in the same namespace the token enrolls into.
+                fleetId:
+                  type: string
+                  description: The ID of the fleet the token enrolls into; with neither fleetRef nor fleetId it is the default fleet.
+                expiresInDays:
+                  type: integer
+                  format: int64
+                  maximum: 3650
+                  minimum: 1
+                  description: How many days after its creation the token stops enrolling collectors; unset never expires.
+                maxUses:
+                  type: integer
+                  format: int64
+                  minimum: 1
+                  description: How many collectors may enroll with the token; unset is no limit.
+                tokenSecretRef:
+                  type: object
+                  required:
+                    - name
+                  properties:
+                    name:
+                      type: string
+                      minLength: 1
+                      description: A Secret in the same namespace that the operator creates and owns.
+                    tokenKey:
+                      type: string
+                      default: "token"
+                      description: The key that holds the token.
+                  description: The Secret the token is written to, the only place it is ever kept.
+                rotateToken:
+                  type: integer
+                  format: int64
+                  minimum: 0
+                  description: RotateToken revokes the token and issues a new one whenever it is raised.
+            status:
+              type: object
+              properties:
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    required:
+                      - type
+                      - status
+                      - lastTransitionTime
+                      - reason
+                      - message
+                    properties:
+                      type:
+                        type: string
+                      status:
+                        type: string
+                      observedGeneration:
+                        type: integer
+                        format: int64
+                      lastTransitionTime:
+                        type: string
+                        format: date-time
+                      reason:
+                        type: string
+                      message:
+                        type: string
+                  description: "Conditions represent the latest available observations of the token's state."
+                tokenId:
+                  type: string
+                  description: The ID OpenObserve assigned to the current token.
+                tokenName:
+                  type: string
+                  description: "The current token's name on the server."
+                prefix:
+                  type: string
+                  description: "The token's first characters, shown while the secret stays masked."
+                fleetId:
+                  type: string
+                  description: The fleet the token enrolls into.
+                organization:
+                  type: string
+                  description: The organization identifier the token lives in.
+                expiresAt:
+                  type: string
+                  description: When the token expires, RFC 3339; empty never expires.
+                tokenRotation:
+                  type: integer
+                  format: int64
+                  description: The rotateToken value last applied.
+                tokenSecret:
+                  type: string
+                  description: The Secret the current token was written to.
+                lastSyncTime:
+                  type: string
+                  format: date-time
+                  description: When the token was last checked against OpenObserve.
+                observedGeneration:
+                  type: integer
+                  format: int64
+                  description: The generation last synced.
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Token
+          type: string
+          jsonPath: .status.tokenName
+        - name: Prefix
+          type: string
+          jsonPath: .status.prefix
+        - name: Fleet
+          type: string
+          jsonPath: .status.fleetId
+        - name: Ready
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Ready")].status
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
   name: folders.openobserve.ai
 spec:
   group: openobserve.ai
@@ -2371,6 +3218,137 @@ spec:
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
+  name: oncallroutingconfigs.openobserve.ai
+spec:
+  group: openobserve.ai
+  names:
+    kind: OncallRoutingConfig
+    listKind: OncallRoutingConfigList
+    plural: oncallroutingconfigs
+    singular: oncallroutingconfig
+    shortNames:
+      - o2oncallrouting
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required:
+                - configRef
+              properties:
+                configRef:
+                  type: object
+                  required:
+                    - name
+                  properties:
+                    name:
+                      type: string
+                      description: Name of the OpenObserveConfig resource
+                    namespace:
+                      type: string
+                      description: Namespace of the OpenObserveConfig resource (defaults to the resource's namespace; the Config must grant it)
+                  description: ConfigRef references the OpenObserveConfig containing connection details; it must consent to org-wide kinds.
+                org:
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: spec.org cannot be changed; create a new OncallRoutingConfig instead
+                  type: string
+                  description: "The organization whose routing is managed; defaults to the Config's organization."
+                managementPolicy:
+                  type: string
+                  enum:
+                    - "Enforce"
+                    - "Observe"
+                  default: "Enforce"
+                  description: Enforce, which sets the default team, or Observe, which only reads it and reports drift.
+                defaultTeamRef:
+                  type: string
+                  description: The name of an OncallTeam in the same namespace, resolved to its team ID.
+                defaultTeamId:
+                  type: string
+                  description: The ID of a team of the organization.
+                defaultTeamName:
+                  type: string
+                  description: The name of a team of the organization, resolved through the team list.
+            status:
+              type: object
+              properties:
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    required:
+                      - type
+                      - status
+                      - lastTransitionTime
+                      - reason
+                      - message
+                    properties:
+                      type:
+                        type: string
+                      status:
+                        type: string
+                      observedGeneration:
+                        type: integer
+                        format: int64
+                      lastTransitionTime:
+                        type: string
+                        format: date-time
+                      reason:
+                        type: string
+                      message:
+                        type: string
+                  description: "Conditions represent the latest available observations: Ready, Synced and Drifted."
+                organization:
+                  type: string
+                  description: The organization identifier the settings belong to.
+                endpoint:
+                  type: string
+                  description: "The Config's endpoint, normalized, which with the organization keys the one-per-organization rule."
+                observed:
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+                  description: Observed holds the managed fields as the server last returned them.
+                appliedGeneration:
+                  type: integer
+                  format: int64
+                  description: The generation last written in Enforce mode; 0 means the operator never wrote, so delete changes nothing.
+                lastSyncTime:
+                  type: string
+                  format: date-time
+                  description: When the settings were last read or written.
+                observedGeneration:
+                  type: integer
+                  format: int64
+                  description: The generation last synced.
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Org
+          type: string
+          jsonPath: .status.organization
+        - name: Policy
+          type: string
+          jsonPath: .spec.managementPolicy
+        - name: Drifted
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Drifted")].status
+        - name: Ready
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Ready")].status
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
   name: oncallteams.openobserve.ai
 spec:
   group: openobserve.ai
@@ -2769,6 +3747,195 @@ spec:
         - name: ID
           type: string
           jsonPath: .status.teamId
+        - name: Ready
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Ready")].status
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: orgsettings.openobserve.ai
+spec:
+  group: openobserve.ai
+  names:
+    kind: OrgSettings
+    listKind: OrgSettingsList
+    plural: orgsettings
+    singular: orgsetting
+    shortNames:
+      - o2orgsettings
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required:
+                - configRef
+              properties:
+                configRef:
+                  type: object
+                  required:
+                    - name
+                  properties:
+                    name:
+                      type: string
+                      description: Name of the OpenObserveConfig resource
+                    namespace:
+                      type: string
+                      description: Namespace of the OpenObserveConfig resource (defaults to the resource's namespace; the Config must grant it)
+                  description: ConfigRef references the OpenObserveConfig containing connection details; it must consent to org-wide kinds.
+                org:
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: spec.org cannot be changed; create a new OrgSettings instead
+                  type: string
+                  description: "The organization whose settings are managed; defaults to the Config's organization."
+                managementPolicy:
+                  type: string
+                  enum:
+                    - "Enforce"
+                    - "Observe"
+                  default: "Enforce"
+                  description: Enforce, which writes the set fields, or Observe, which only reads them and reports drift.
+                scrapeInterval:
+                  type: integer
+                  format: int64
+                  maximum: 4294967295
+                  minimum: 1
+                  description: The Prometheus scrape interval in seconds that metrics queries align to.
+                traceIdFieldName:
+                  type: string
+                  minLength: 1
+                  description: The log field holding the trace ID.
+                spanIdFieldName:
+                  type: string
+                  minLength: 1
+                  description: The log field holding the span ID.
+                toggleIngestionLogs:
+                  type: boolean
+                  description: ToggleIngestionLogs shows the ingestion logs toggle in the UI.
+                enableStreamingSearch:
+                  type: boolean
+                  description: EnableStreamingSearch streams search results to the UI as they arrive.
+                lightModeThemeColor:
+                  type: string
+                  description: The accent color of the light theme; it cannot be unset once set.
+                darkModeThemeColor:
+                  type: string
+                  description: The accent color of the dark theme; it cannot be unset once set.
+                maxSeriesPerQuery:
+                  type: integer
+                  format: int64
+                  maximum: 1000000
+                  minimum: 1000
+                  description: The most series a metrics query may return; it cannot be unset once set.
+                usageStreamEnabled:
+                  type: boolean
+                  description: "UsageStreamEnabled writes the organization's usage data to its usage stream."
+                redInsightsEnabled:
+                  type: boolean
+                  description: RedInsightsEnabled shows rate, errors and duration insights for services.
+                aiRcaThreadToolOutput:
+                  type: boolean
+                  description: AIRCAThreadToolOutput shows raw tool input and output in incident investigation threads.
+                claimParserFunction:
+                  type: string
+                  description: The VRL function mapping SSO claims to roles; Enterprise only.
+                crossLinks:
+                  type: array
+                  items:
+                    type: object
+                    required:
+                      - name
+                      - url
+                    properties:
+                      name:
+                        type: string
+                        maxLength: 256
+                        minLength: 1
+                        description: Shown for the link.
+                      url:
+                        type: string
+                        minLength: 1
+                        description: "A template with {field_name} placeholders filled from the record."
+                      fields:
+                        type: array
+                        items:
+                          type: string
+                        description: The record fields of which one must be present for the link to show; empty always shows it.
+                  description: The links shown next to log records, in order; an empty list removes every link.
+            status:
+              type: object
+              properties:
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    required:
+                      - type
+                      - status
+                      - lastTransitionTime
+                      - reason
+                      - message
+                    properties:
+                      type:
+                        type: string
+                      status:
+                        type: string
+                      observedGeneration:
+                        type: integer
+                        format: int64
+                      lastTransitionTime:
+                        type: string
+                        format: date-time
+                      reason:
+                        type: string
+                      message:
+                        type: string
+                  description: "Conditions represent the latest available observations: Ready, Synced and Drifted."
+                organization:
+                  type: string
+                  description: The organization identifier the settings belong to.
+                endpoint:
+                  type: string
+                  description: "The Config's endpoint, normalized, which with the organization keys the one-per-organization rule."
+                observed:
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+                  description: Observed holds the managed fields as the server last returned them.
+                appliedGeneration:
+                  type: integer
+                  format: int64
+                  description: The generation last written in Enforce mode; 0 means the operator never wrote, so delete changes nothing.
+                lastSyncTime:
+                  type: string
+                  format: date-time
+                  description: When the settings were last read or written.
+                observedGeneration:
+                  type: integer
+                  format: int64
+                  description: The generation last synced.
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Org
+          type: string
+          jsonPath: .status.organization
+        - name: Policy
+          type: string
+          jsonPath: .spec.managementPolicy
+        - name: Drifted
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Drifted")].status
         - name: Ready
           type: string
           jsonPath: .status.conditions[?(@.type=="Ready")].status
@@ -4802,6 +5969,48 @@ rules:
     verbs:
       - create
       - patch
+  # Org-wide kinds (opt-in, O2_ENABLE_ORG_KINDS): controllers and dormant stand-ins watch them; the singleton webhooks list them across namespaces
+  - apiGroups:
+      - openobserve.ai
+    resources:
+      - orgsettings
+      - alertcalibrationconfigs
+      - fleetsettings
+      - oncallroutingconfigs
+      - fleetconfigs
+      - fleets
+      - fleettokens
+    verbs:
+      - get
+      - list
+      - watch
+      - update
+  # Org-wide kinds: r.Status().Update, including the dormant KindDisabled condition
+  - apiGroups:
+      - openobserve.ai
+    resources:
+      - orgsettings/status
+      - alertcalibrationconfigs/status
+      - fleetsettings/status
+      - oncallroutingconfigs/status
+      - fleetconfigs/status
+      - fleets/status
+      - fleettokens/status
+    verbs:
+      - update
+  # Org-wide kinds: finalizer changes where the OwnerReferencesPermissionEnforcement admission plugin is on
+  - apiGroups:
+      - openobserve.ai
+    resources:
+      - orgsettings/finalizers
+      - alertcalibrationconfigs/finalizers
+      - fleetsettings/finalizers
+      - oncallroutingconfigs/finalizers
+      - fleetconfigs/finalizers
+      - fleets/finalizers
+      - fleettokens/finalizers
+    verbs:
+      - update
 ---
 # ClusterRoleBinding
 apiVersion: rbac.authorization.k8s.io/v1
@@ -4964,6 +6173,11 @@ data:
   # Namespaces whose PrometheusRuleBindings may read PrometheusRules from other namespaces through
   # spec.namespaceSelector (comma-separated, "*" for all). Empty: every binding reads only its own namespace.
   O2_PROMRULE_CROSS_NAMESPACE_BINDINGS: ""
+  # Org-wide kinds (OrgSettings, AlertCalibrationConfig, FleetSettings, OncallRoutingConfig, FleetConfig, Fleet, FleetToken)
+  # are off unless listed here: "all" or a comma list of kind names. Any other value stops the operator at startup.
+  O2_ENABLE_ORG_KINDS: ""
+  # "true" forces Observe mode on every org kind: the singletons only read, the fleet kinds write nothing.
+  O2_ORG_KINDS_OBSERVE_ONLY: "false"
 # How long a resolved organization identifier is reused before /api/organizations is listed again
 # (Default: 5m; 0 turns the cache off)
 # O2_ORG_CACHE_TTL: "5m"
@@ -5688,6 +6902,167 @@ webhooks:
           - v1alpha1
         resources:
           - incidentintegrations
+        operations:
+          - CREATE
+          - UPDATE
+    admissionReviewVersions:
+      - v1
+      - v1beta1
+    sideEffects: None
+    failurePolicy: Fail
+    timeoutSeconds: 10
+  - name: validate.orgsettings.openobserve.ai
+    clientConfig:
+      service:
+        name: openobserve-webhook-service
+        namespace: o2operator
+        path: /validate-openobserve-ai-v1alpha1-openobserveorgsettings
+      caBundle: Cg==
+    rules:
+      - apiGroups:
+          - openobserve.ai
+        apiVersions:
+          - v1alpha1
+        resources:
+          - orgsettings
+        operations:
+          - CREATE
+          - UPDATE
+    admissionReviewVersions:
+      - v1
+      - v1beta1
+    sideEffects: None
+    failurePolicy: Fail
+    timeoutSeconds: 10
+  - name: validate.alertcalibrationconfigs.openobserve.ai
+    clientConfig:
+      service:
+        name: openobserve-webhook-service
+        namespace: o2operator
+        path: /validate-openobserve-ai-v1alpha1-openobservealertcalibrationconfig
+      caBundle: Cg==
+    rules:
+      - apiGroups:
+          - openobserve.ai
+        apiVersions:
+          - v1alpha1
+        resources:
+          - alertcalibrationconfigs
+        operations:
+          - CREATE
+          - UPDATE
+    admissionReviewVersions:
+      - v1
+      - v1beta1
+    sideEffects: None
+    failurePolicy: Fail
+    timeoutSeconds: 10
+  - name: validate.fleetsettings.openobserve.ai
+    clientConfig:
+      service:
+        name: openobserve-webhook-service
+        namespace: o2operator
+        path: /validate-openobserve-ai-v1alpha1-openobservefleetsettings
+      caBundle: Cg==
+    rules:
+      - apiGroups:
+          - openobserve.ai
+        apiVersions:
+          - v1alpha1
+        resources:
+          - fleetsettings
+        operations:
+          - CREATE
+          - UPDATE
+    admissionReviewVersions:
+      - v1
+      - v1beta1
+    sideEffects: None
+    failurePolicy: Fail
+    timeoutSeconds: 10
+  - name: validate.oncallroutingconfigs.openobserve.ai
+    clientConfig:
+      service:
+        name: openobserve-webhook-service
+        namespace: o2operator
+        path: /validate-openobserve-ai-v1alpha1-openobserveoncallroutingconfig
+      caBundle: Cg==
+    rules:
+      - apiGroups:
+          - openobserve.ai
+        apiVersions:
+          - v1alpha1
+        resources:
+          - oncallroutingconfigs
+        operations:
+          - CREATE
+          - UPDATE
+    admissionReviewVersions:
+      - v1
+      - v1beta1
+    sideEffects: None
+    failurePolicy: Fail
+    timeoutSeconds: 10
+  - name: validate.fleetconfigs.openobserve.ai
+    clientConfig:
+      service:
+        name: openobserve-webhook-service
+        namespace: o2operator
+        path: /validate-openobserve-ai-v1alpha1-openobservefleetconfig
+      caBundle: Cg==
+    rules:
+      - apiGroups:
+          - openobserve.ai
+        apiVersions:
+          - v1alpha1
+        resources:
+          - fleetconfigs
+        operations:
+          - CREATE
+          - UPDATE
+    admissionReviewVersions:
+      - v1
+      - v1beta1
+    sideEffects: None
+    failurePolicy: Fail
+    timeoutSeconds: 10
+  - name: validate.fleets.openobserve.ai
+    clientConfig:
+      service:
+        name: openobserve-webhook-service
+        namespace: o2operator
+        path: /validate-openobserve-ai-v1alpha1-openobservefleet
+      caBundle: Cg==
+    rules:
+      - apiGroups:
+          - openobserve.ai
+        apiVersions:
+          - v1alpha1
+        resources:
+          - fleets
+        operations:
+          - CREATE
+          - UPDATE
+    admissionReviewVersions:
+      - v1
+      - v1beta1
+    sideEffects: None
+    failurePolicy: Fail
+    timeoutSeconds: 10
+  - name: validate.fleettokens.openobserve.ai
+    clientConfig:
+      service:
+        name: openobserve-webhook-service
+        namespace: o2operator
+        path: /validate-openobserve-ai-v1alpha1-openobservefleettoken
+      caBundle: Cg==
+    rules:
+      - apiGroups:
+          - openobserve.ai
+        apiVersions:
+          - v1alpha1
+        resources:
+          - fleettokens
         operations:
           - CREATE
           - UPDATE

@@ -150,3 +150,19 @@ condition (`kubectl describe`).
 HTTP 429 `rate_limit_exceeded` is retried up to 5 times with backoff
 (`Retry-After` honoured). If syncs still fail, lower `config.rateLimit.rps` or
 the controller concurrency.
+
+## Organization and fleet kinds (opt-in)
+
+| Reason or rejection | Fix |
+|---|---|
+| Webhook: `<Kind> is an org-wide kind and is off in this operator` | A cluster admin lists the kind in `O2_ENABLE_ORG_KINDS` (Helm `config.orgKinds`) |
+| `KindDisabled` | The kind was turned off with objects present; turn it on to manage or delete them, or remove the finalizer by hand |
+| Webhook: `does not allow org-wide kinds`, or `OrgWideNotAllowed` | The credential owner adds `org` to the Config annotation `openobserve.ai/org-wide-kinds` |
+| Webhook: `already manages organization`, or `DuplicateSingleton` | An organization has one object of each singleton kind; delete one |
+| `Observed` with `Drifted=True` | Observe mode: the listed fields differ from the server; switch to `Enforce` to write them |
+| `FieldsNotKept` | The server accepted the write but reads back other values (an edition without the field, e.g. `claimParserFunction` on open source) |
+| `ObserveOnly` | `O2_ORG_KINDS_OBSERVE_ONLY` is true; fleet kinds write nothing under it |
+| `ValidationFailed` | The server refuses the collector yaml; fix the listed issues |
+| `ConfigInUse` / `FleetInUse` | A fleet runs the configuration, or a fleet has collectors or unrevoked tokens; delete those first (retried) |
+| `TokenLost` / `TokenRevoked` | Raise `spec.rotateToken` to issue a new enrollment token |
+| `TokenNameTaken` | A revoked token keeps its name until its fleet is deleted; change `spec.name` or raise `rotateToken` |

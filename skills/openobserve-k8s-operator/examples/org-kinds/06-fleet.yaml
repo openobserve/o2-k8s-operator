@@ -1,0 +1,13 @@
+# A fleet running the latest version of the FleetConfig edge-otel; setting it starts a rollout.
+apiVersion: openobserve.ai/v1alpha1
+kind: Fleet
+metadata:
+  name: edge
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-org-admin
+  name: edge
+  fleetConfigRef: edge-otel
+  settings:
+    heartbeatIntervalSecs: 60

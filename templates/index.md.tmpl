@@ -169,3 +169,18 @@ The operator registers a validating webhook for `Config`, `Alert`,
   pipelines reference it, an `AlertTemplate` while a destination uses it, a
   `Destination` while an alert uses it, and a `Function` while OpenObserve
   reports pipelines using it.
+
+## Organization and fleet kinds (opt-in)
+
+Off unless a cluster admin lists them in `O2_ENABLE_ORG_KINDS` (Helm `config.orgKinds`) and the `Config` carries
+`openobserve.ai/org-wide-kinds: org`; see [Organization and fleet kinds](guides/org-kinds.md).
+
+| Kind | Short name | What it manages |
+|------|------------|-----------------|
+| [`OrgSettings`](resources/org_settings.md) | `o2orgsettings` | One organization's settings; only the fields set are managed |
+| [`AlertCalibrationConfig`](resources/alert_calibration_config.md) | `o2alertcalibration` | Enterprise: the organization's alert calibration config |
+| [`FleetSettings`](resources/fleet_settings.md) | `o2fleetsettings` | Enterprise: the organization's fleet management settings |
+| [`OncallRoutingConfig`](resources/oncall_routing_config.md) | `o2oncallrouting` | Enterprise: the organization's default on-call team |
+| [`FleetConfig`](resources/fleet_config.md) | `o2fleetconfig` | Enterprise: a collector configuration; each yaml change is a new version |
+| [`Fleet`](resources/fleet.md) | `o2fleet` | Enterprise: a fleet of collectors and the configuration version it runs |
+| [`FleetToken`](resources/fleet_token.md) | `o2fleettoken` | Enterprise: an enrollment token, written to a Secret, revoked on delete |

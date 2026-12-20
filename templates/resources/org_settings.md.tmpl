@@ -1,0 +1,48 @@
+---
+page_title: "OrgSettings"
+subcategory: "Resources"
+description: |-
+  The settings of one OpenObserve organization; an opt-in org-wide kind.
+---
+
+# OrgSettings ({{ .Group }}/{{ .Version }})
+
+An `OrgSettings` manages the settings of one organization: trace field names,
+the scrape interval, query limits, ingestion and streaming toggles, theme
+colors and cross links. It works on open source and Enterprise servers.
+
+- **Off by default.** It is an org-wide kind: a cluster admin enables it with
+  `O2_ENABLE_ORG_KINDS` (Helm `config.orgKinds`), and the `Config` it uses must
+  carry the annotation `openobserve.ai/org-wide-kinds` listing `org`. See
+  [Organization and fleet kinds](../guides/org-kinds.md).
+- **Only the fields the spec sets are managed.** The server merges each write
+  into what it holds, and so does the operator: a setting changed in the UI
+  that the spec leaves out keeps its value. Removing a field from the spec
+  stops managing it; it does not reset it.
+- **One per organization.** A second `OrgSettings` for the same server and
+  organization, in any namespace, is refused by the webhook; without webhooks
+  the newer one reports `Ready=False` with reason `DuplicateSingleton`.
+- **`managementPolicy: Observe`** only reads: `status.observed` shows the
+  managed fields as the server has them and the `Drifted` condition lists those
+  that differ from the spec. Nothing is written, ever, through a client that
+  refuses every method but GET and HEAD.
+- **Deleting it changes nothing on the server**: OpenObserve cannot reset
+  settings, and several defaults come from its environment.
+- `streaming_aggregation_enabled` and `min_auto_refresh_interval` are read-only
+  on OpenObserve v1.2.0 and are not in the spec. `claimParserFunction` needs
+  Enterprise; `lightModeThemeColor`, `darkModeThemeColor` and
+  `maxSeriesPerQuery` cannot be unset once set.
+
+Short names: {{ range $i, $n := .ShortNames }}{{ if $i }}, {{ end }}`{{ $n }}`{{ end }}. Scope: {{ .Scope }}.
+
+## Example Usage
+
+{{ example "examples/orgsettings/org-settings.yaml" }}
+
+## Spec
+
+{{ fields }}
+
+## Status
+
+{{ status }}

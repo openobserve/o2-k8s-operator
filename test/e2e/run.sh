@@ -8,6 +8,7 @@
 #   KIND_CLUSTER       kind cluster to use or create (default o2-operator-e2e)
 #   OPENOBSERVE_IMAGE  server image (default public.ecr.aws/zinclabs/openobserve:latest)
 #   ENTERPRISE_IMAGE   Enterprise server for the Enterprise kinds (default public.ecr.aws/zinclabs/openobserve-enterprise:latest)
+#   OPERATOR_IMAGE     operator image built and loaded into kind (default o2operator:e2e); distinct tags keep parallel runs apart
 #   KEEP=1             leave everything running afterwards
 set -euo pipefail
 
@@ -15,7 +16,7 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 cluster="${KIND_CLUSTER:-o2-operator-e2e}"
 server_image="${OPENOBSERVE_IMAGE:-public.ecr.aws/zinclabs/openobserve:latest}"
 enterprise_image="${ENTERPRISE_IMAGE:-public.ecr.aws/zinclabs/openobserve-enterprise:latest}"
-operator_image="o2operator:e2e"
+operator_image="${OPERATOR_IMAGE:-o2operator:e2e}"
 install_method="${INSTALL_METHOD:-helm}"
 ns=o2operator
 release=o2-k8s-operator
@@ -148,7 +149,7 @@ if [[ "$install_method" == manifests ]] && helm -n "$ns" status "$release" >/dev
 fi
 if [[ "$install_method" == helm ]]; then
   helm upgrade --install "$release" "$chart" --namespace "$ns" --create-namespace \
-    --set image.repository=o2operator --set image.tag=e2e --set image.pullPolicy=IfNotPresent \
+    --set image.repository="${operator_image%:*}" --set image.tag="${operator_image##*:}" --set image.pullPolicy=IfNotPresent \
     --set "config.allowedEndpoints={${endpoint},${ent_endpoint}}" --set config.allowInsecureEndpoints=true \
     --set config.resyncIntervalSeconds=60 \
     --wait --timeout 5m
@@ -165,7 +166,7 @@ if [[ "$install_method" == helm ]]; then
     fail "helm upgrade changed the webhook CA or caBundle does not match the Secret"
   fi
 else
-  "${root}/deploy.sh" --image o2operator --tag e2e --image-pull-policy IfNotPresent \
+  "${root}/deploy.sh" --image "${operator_image%:*}" --tag "${operator_image##*:}" --image-pull-policy IfNotPresent \
     --allowed-endpoints "${endpoint},${ent_endpoint}" --allow-insecure-endpoints
   # A short drift-correction interval, so settings.sh can watch a change made in OpenObserve being undone.
   kubectl -n "$ns" patch configmap openobserve-operator-config --type merge -p '{"data":{"RESYNC_INTERVAL_SECONDS":"60"}}' >/dev/null
@@ -353,6 +354,7 @@ log "Enterprise kinds: anomaly alerts, downtimes, regex patterns, on-call, incid
 "${root}/test/e2e/enterprise.sh" "$ent_port" "$oo_user" "$oo_pass" "$ns" || fail "enterprise.sh"
 
 
+"${root}/test/e2e/orgkinds.sh" "$local_port" "$ent_port" "$oo_user" "$oo_pass" "$ns" "$install_method" || fail "orgkinds.sh"
 if [[ "${KEEP:-0}" != 1 ]]; then
   log "delete everything and check the server is clean"
   for kind in streampatternassociations.openobserve.ai regexpatterns.openobserve.ai oncallownershiprules.openobserve.ai oncallteams.openobserve.ai downtimes.openobserve.ai anomalyalerts.openobserve.ai incidentintegrations.openobserve.ai synthetics.openobserve.ai compositealerts.openobserve.ai savedviews.openobserve.ai streams.openobserve.ai dashboards pipelines slos.openobserve.ai alerts functions destinations alerttemplates folders.openobserve.ai; do
@@ -365,10 +367,11 @@ if [[ "${KEEP:-0}" != 1 ]]; then
     kubectl -n "$ns" delete configs.openobserve.ai --all --wait=true --timeout=120s >/dev/null || fail "delete configs"
     helm uninstall "$release" --namespace "$ns" --wait --timeout 3m || fail "helm uninstall"
     kept=$(kubectl get crds -o name | grep -c '\.openobserve\.ai$' || true)
-    if [[ "$kept" == 21 ]]; then
-      echo "all 21 openobserve.ai CRDs kept (helm.sh/resource-policy: keep)"
+    want_crds=$(find "${root}/manifests" -maxdepth 1 -name '01-*.crd.yaml' | wc -l | tr -d ' ')
+    if [[ "$kept" == "$want_crds" ]]; then
+      echo "all ${want_crds} openobserve.ai CRDs kept (helm.sh/resource-policy: keep)"
     else
-      fail "expected 21 openobserve.ai CRDs after helm uninstall, found ${kept}"
+      fail "expected ${want_crds} openobserve.ai CRDs after helm uninstall, found ${kept}"
     fi
     if left=$(kubectl get clusterroles,clusterrolebindings,validatingwebhookconfigurations -o name | grep "${release}") && [[ -n "$left" ]]; then
       fail "helm uninstall left cluster objects: ${left}"
