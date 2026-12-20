@@ -13,7 +13,10 @@ log in to it. Every other resource names a `Config` in `spec.configRef`.
 The credentials come from a Secret in the `Config`'s own namespace. With
 `credentialsSecretRef.key: token` the Secret needs `username` (the service
 account email) and `token`; with `password`, `username` or no key it needs
-`username` and `password`. Both are sent with HTTP Basic authentication.
+`username` and `password`. Both are sent with HTTP Basic authentication. A
+Secret value that still holds `REDACTED_BY_O2_EXPORT` is never sent: the
+`Config` reports `Ready=False` with reason `UnresolvedCredentials` naming the
+Secret and key, and the resources that use it send nothing either.
 
 The endpoint must match the operator's allowlist (`config.allowedEndpoints` in
 the Helm chart, `O2_ALLOWED_ENDPOINTS` in the manifests). Until it does, the

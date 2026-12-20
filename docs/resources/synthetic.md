@@ -31,7 +31,10 @@ notifies alert destinations when it fails.
 - A spec that still holds `REDACTED_BY_O2_EXPORT` (an `o2 export` of a check
   writes it for Secret names and config credentials) is refused by the webhook
   and never written: the resource reports `UnresolvedCredentials` naming each
-  field.
+  field. The same holds for a Secret value: the operator checks the request
+  once every Secret is read and, if a value still holds the placeholder,
+  reports `UnresolvedCredentials` naming the field, Secret and key (never the
+  value), writes nothing, and checks again every 30 seconds.
 - The webhook applies the server's limits: retries 0 to 3 (0 to 2 for
   browser), browser checks at most once a minute, `sessionReplay` and
   `collectRumData` only for browser checks, variable names

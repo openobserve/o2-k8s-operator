@@ -374,7 +374,7 @@ func orgConnect(ctx context.Context, c client.Reader, config *o2operator.OpenObs
 	}
 	o2, err := newClientFromConfig(ctx, c, config)
 	if err != nil {
-		return nil, "", "ClientError", err
+		return nil, "", credentialsReason(err, "ClientError"), err
 	}
 	if readOnly {
 		o2 = o2.ReadOnly()

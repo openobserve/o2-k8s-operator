@@ -69,6 +69,14 @@ func (r *OncallTeamReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	if err != nil {
 		return ctrl.Result{RequeueAfter: enterpriseRetry}, r.fail(ctx, t, "SecretError", err)
 	}
+	// Every person is resolved by now, so a Secret holding an export placeholder stops the sync before the first write.
+	if b := unresolvedOutbound(members, people.sources); b != nil {
+		readyCondition(&t.Status.Conditions, t.Generation, metav1.ConditionFalse, b.reason, b.msg)
+		if err := r.Status().Update(ctx, t); err != nil && !errors.IsConflict(err) {
+			return ctrl.Result{}, err
+		}
+		return ctrl.Result{RequeueAfter: enterpriseRetry}, nil
+	}
 
 	id, action, err := r.write(ctx, t, o2, org, members, people)
 	if id != "" && t.Status.TeamID == "" {
@@ -301,10 +309,11 @@ func oncallPolicy(p *o2operator.OncallEscalationPolicy, people *personResolver) 
 
 // personResolver reads people's emails from the spec or from Secrets in the resource's namespace.
 type personResolver struct {
-	ctx   context.Context
-	r     client.Client
-	ns    string
-	cache map[string]string
+	ctx     context.Context
+	r       client.Client
+	ns      string
+	cache   map[string]string
+	sources secretSources
 }
 
 // emails resolves every person of a list; a Secret that is missing or lacks the key is a reference not ready yet.
@@ -319,11 +328,13 @@ func (p *personResolver) emails(field string, people []o2operator.OncallPerson) 
 		v, ok := p.cache[key]
 		if !ok {
 			var err error
-			if v, err = secretValue(p.ctx, p.r, p.ns, fmt.Sprintf("%s[%d].emailFrom", field, i), person.EmailFrom.Name, person.EmailFrom.Key); err != nil {
+			at := fmt.Sprintf("%s[%d].emailFrom", field, i)
+			if v, err = secretValue(p.ctx, p.r, p.ns, at, person.EmailFrom.Name, person.EmailFrom.Key); err != nil {
 				return nil, err
 			}
 			v = strings.TrimSpace(v)
 			p.cache[key] = v
+			p.sources.add(at, person.EmailFrom.Name, person.EmailFrom.Key, v)
 		}
 		out = append(out, v)
 	}

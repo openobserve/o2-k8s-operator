@@ -144,7 +144,7 @@ func (r *AlertTemplateReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	o2Client, err := r.createClientFromConfig(ctx, config)
 	if err != nil {
 		log.Error(err, "Failed to create OpenObserve client")
-		r.setCondition(alertTemplate, "Ready", metav1.ConditionFalse, "ClientError", err.Error())
+		r.setCondition(alertTemplate, "Ready", metav1.ConditionFalse, credentialsReason(err, "ClientError"), err.Error())
 		if updateErr := r.Status().Update(ctx, alertTemplate); updateErr != nil {
 			log.Error(updateErr, "Failed to update status")
 		}

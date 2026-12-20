@@ -18,7 +18,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	o2operator "github.com/openobserve/o2-k8s-operator/v2/api/v1"
-	"github.com/openobserve/o2-k8s-operator/v2/internal/configref"
 	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
 )
 
@@ -161,7 +160,7 @@ func (r *SLOReconciler) finalize(ctx context.Context, slo *o2operator.OpenObserv
 	if slo.Status.SloID != "" {
 		o2, _, reason, err := connectOrg(ctx, r.Client, slo.Spec.ConfigRef, slo.Namespace, slo.Spec.Org)
 		switch {
-		case err != nil && (configref.IsNotPermitted(err) || reason == "OrgResolveFailed"):
+		case err != nil && keepForDelete(err, reason):
 			// Without the grant or the organization the SLO cannot be deleted, so the resource is kept rather than orphaning it.
 			return ctrl.Result{RequeueAfter: sloRetry}, r.fail(ctx, slo, reason, err)
 		case err != nil:

@@ -19,7 +19,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	o2operator "github.com/openobserve/o2-k8s-operator/v2/api/v1"
-	"github.com/openobserve/o2-k8s-operator/v2/internal/configref"
 	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
 )
 
@@ -72,9 +71,17 @@ func (r *SyntheticReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	if syn.Status.SyntheticID != "" && syn.Status.ObservedGeneration == syn.Generation && !resyncDue(syn.Status.LastSyncTime, r.ResyncInterval) {
 		return resyncResult(r.ResyncInterval), nil
 	}
-	body, err := r.check(ctx, syn)
+	body, sources, err := r.check(ctx, syn)
 	if err != nil {
 		return ctrl.Result{RequeueAfter: syntheticRetry}, r.fail(ctx, syn, "SecretError", err)
+	}
+	// The spec check above cannot see Secret values, so the resolved body is checked before anything is created, moved or written.
+	if b := unresolvedOutbound(body, sources); b != nil {
+		readyCondition(&syn.Status.Conditions, syn.Generation, metav1.ConditionFalse, b.reason, b.msg)
+		if err := r.Status().Update(ctx, syn); err != nil && !errors.IsConflict(err) {
+			return ctrl.Result{}, err
+		}
+		return ctrl.Result{RequeueAfter: syntheticRetry}, nil
 	}
 	folderID, err := resolveFolderID(o2, org, "synthetics", syn.Spec.FolderName, syn.Spec.FolderID)
 	if err != nil {
@@ -141,10 +148,11 @@ func (r *SyntheticReconciler) write(ctx context.Context, syn *o2operator.OpenObs
 	return id, action, o2.UpdateSynthetic(ctx, org, id, folderID, body)
 }
 
-// check builds the API body, reading every credential from the Secrets the spec names in its own namespace.
-func (r *SyntheticReconciler) check(ctx context.Context, syn *o2operator.OpenObserveSynthetic) (*openobserve.Synthetic, error) {
+// check builds the API body, reading every credential from the Secrets the spec names in its own namespace, and records where each came from.
+func (r *SyntheticReconciler) check(ctx context.Context, syn *o2operator.OpenObserveSynthetic) (*openobserve.Synthetic, secretSources, error) {
 	s := syn.Spec
 	secrets := map[string]*corev1.Secret{}
+	var sources secretSources
 	value := func(field, name, key string) (string, error) {
 		sec, ok := secrets[name]
 		if !ok {
@@ -159,6 +167,7 @@ func (r *SyntheticReconciler) check(ctx context.Context, syn *o2operator.OpenObs
 		if !ok {
 			return "", fmt.Errorf("%s: Secret %s has no key %q", field, name, key)
 		}
+		sources.add(field, name, key, string(v))
 		return string(v), nil
 	}
 	out := &openobserve.Synthetic{
@@ -189,21 +198,21 @@ func (r *SyntheticReconciler) check(ctx context.Context, syn *o2operator.OpenObs
 		switch {
 		case a.Type == "basic" && a.SecretRef != nil:
 			if out.Auth.Username, err = value("spec.auth", a.SecretRef.Name, orDefault(a.SecretRef.UsernameKey, "username")); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			if out.Auth.Password, err = value("spec.auth", a.SecretRef.Name, orDefault(a.SecretRef.PasswordKey, "password")); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		case a.Type == "bearer" && a.SecretRef != nil:
 			if out.Auth.Token, err = value("spec.auth", a.SecretRef.Name, orDefault(a.SecretRef.TokenKey, "token")); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		}
 	}
 	for i, c := range s.Cookies {
 		v, err := value(fmt.Sprintf("spec.cookies[%d]", i), c.ValueFrom.Name, c.ValueFrom.Key)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		out.Cookies = append(out.Cookies, openobserve.SyntheticCookie{Name: c.Name, Value: v, Domain: c.Domain,
 			Path: orDefault(c.Path, "/"), HTTPOnly: c.HTTPOnly, Secure: c.Secure})
@@ -213,12 +222,12 @@ func (r *SyntheticReconciler) check(ctx context.Context, syn *o2operator.OpenObs
 		if v.ValueFrom != nil {
 			var err error
 			if val, err = value(fmt.Sprintf("spec.variables[%d]", i), v.ValueFrom.Name, v.ValueFrom.Key); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		}
 		out.Variables = append(out.Variables, openobserve.SyntheticVariable{Name: v.Name, Value: val, Secure: v.Secure, Example: v.Example})
 	}
-	return out, nil
+	return out, sources, nil
 }
 
 // finalize deletes the check from OpenObserve before the resource goes.
@@ -229,7 +238,7 @@ func (r *SyntheticReconciler) finalize(ctx context.Context, syn *o2operator.Open
 	if syn.Status.SyntheticID != "" {
 		o2, _, reason, err := connectOrg(ctx, r.Client, syn.Spec.ConfigRef, syn.Namespace, syn.Spec.Org)
 		switch {
-		case err != nil && (configref.IsNotPermitted(err) || reason == "OrgResolveFailed"):
+		case err != nil && keepForDelete(err, reason):
 			// Without the grant or the organization the check cannot be deleted, so the resource is kept rather than orphaning it.
 			return ctrl.Result{RequeueAfter: syntheticRetry}, r.fail(ctx, syn, reason, err)
 		case err != nil:

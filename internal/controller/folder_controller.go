@@ -17,7 +17,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	o2operator "github.com/openobserve/o2-k8s-operator/v2/api/v1"
-	"github.com/openobserve/o2-k8s-operator/v2/internal/configref"
 	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
 )
 
@@ -114,7 +113,7 @@ func (r *FolderReconciler) finalize(ctx context.Context, folder *o2operator.Open
 	if folder.Status.FolderID != "" {
 		target, reason, err := r.connect(ctx, folder)
 		switch {
-		case err != nil && (configref.IsNotPermitted(err) || reason == "OrgResolveFailed"):
+		case err != nil && keepForDelete(err, reason):
 			// Without the grant or the organization the folder cannot be checked, so it is kept rather than orphaned.
 			return ctrl.Result{RequeueAfter: folderRetry}, r.fail(ctx, folder, reason, err)
 		case err != nil:
@@ -161,7 +160,7 @@ func (r *FolderReconciler) connect(ctx context.Context, folder *o2operator.OpenO
 	}
 	c, err := newClientFromConfig(ctx, r.Client, config)
 	if err != nil {
-		return nil, "ClientError", err
+		return nil, credentialsReason(err, "ClientError"), err
 	}
 	orgName := folder.Spec.Org
 	if orgName == "" {
