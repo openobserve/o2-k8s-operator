@@ -223,8 +223,10 @@ func restoreDestinationURL(file, server string) (string, bool) {
 		// The unedited export keeps the server's URL exactly, query order and escaping included.
 		return server, !IsSecretPlaceholder(server)
 	}
-	u, err := neturl.Parse(file)
-	su, serr := neturl.Parse(server)
+	lead, fileURL, trail := cutSpaceAround(file)
+	_, serverURL, _ := cutSpaceAround(server)
+	u, err := neturl.Parse(fileURL)
+	su, serr := neturl.Parse(serverURL)
 	if err != nil || serr != nil {
 		return file, false
 	}
@@ -253,13 +255,14 @@ func restoreDestinationURL(file, server string) (string, bool) {
 	if u.Path == "/"+SecretPlaceholder {
 		u.Path, u.RawPath = su.Path, su.RawPath
 	}
-	out := u.String()
+	out := lead + u.String() + trail
 	return out, !IsSecretPlaceholder(out)
 }
 
 // redactURL replaces the password, credential query values and secret webhook paths of raw with the placeholder.
 func redactURL(raw string) (string, bool) {
-	u, err := neturl.Parse(raw)
+	lead, core, trail := cutSpaceAround(raw)
+	u, err := neturl.Parse(core)
 	if err != nil || u.Host == "" {
 		return raw, false
 	}
@@ -293,7 +296,7 @@ func redactURL(raw string) (string, bool) {
 	if !changed {
 		return raw, false
 	}
-	return u.String(), true
+	return lead + u.String() + trail, true
 }
 
 // isSecretQueryKey reports whether a query parameter name looks like a credential.

@@ -40,6 +40,61 @@ func TestSameCredentialOrigin(t *testing.T) {
 	}
 }
 
+func TestSameCredentialOriginKeepsReferencesExact(t *testing.T) {
+	cases := []struct {
+		file, server string
+		want         bool
+	}{
+		{"https://${env:HOST}/a", "https://${env:host}/a", false},
+		{"https://api.${env:REGION}.example.com", "https://API.${env:REGION}.Example.com", true},
+		{"https://api.${env:REGION}.example.com", "https://api.${env:region}.example.com", false},
+		{"https://h.example.com:${env:PORT}", "https://H.example.com:${env:PORT}", true},
+		{"https://h.example.com:${env:PORT}", "https://h.example.com:${env:port}", false},
+		{"https://h.example.com:${env:PORT}", "https://h.example.com", false},
+		{"https://${env:HOST}:${env:PORT}/x", "https://${env:HOST}:${env:PORT}/y", true},
+		{"https://${env:H:-Default.example.com}", "https://${env:H:-default.example.com}", false},
+		{"https://${file:/run/a}/x", "https://${file:/run/b}/x", false},
+		{"https://${env:USER}:" + SecretPlaceholder + "@h.example.com", "https://${env:user}:pw@h.example.com", false},
+		{"${env:SCHEME}://H.example.com/a", "${env:SCHEME}://h.example.com/b", true},
+		{"${env:SCHEME}://h.example.com", "${env:scheme}://h.example.com", false},
+		{"${HOST}:4317", "${host}:4317", false},
+		{"$HOST:4317", "$host:4317", false},
+		{"${HOST}:4317", "${HOST}:4317 ", true},
+		{"Kafka.${env:ZONE}.example.com:9092", "kafka.${env:ZONE}.EXAMPLE.com:9092", true},
+		{"kafka.${env:ZONE}.example.com:9092", "kafka.${env:zone}.example.com:9092", false},
+	}
+	for _, c := range cases {
+		if got := SameCredentialOrigin(c.file, c.server); got != c.want {
+			t.Errorf("SameCredentialOrigin(%q, %q) = %v, want %v", c.file, c.server, got, c.want)
+		}
+	}
+	pw := strings.Repeat("P", 10)
+	server := "exporters:\n  otlphttp:\n    endpoint: https://u:" + pw + "@api.${env:REGION}.example.com:${env:PORT}/v1\n" +
+		"  otlp:\n    endpoint: ${env:SCHEME}://u:" + pw + "@grpc.example.com\n"
+	out, n, err := FleetConfigYAMLRedact(server)
+	if err != nil || n != 2 || strings.Contains(out, pw) {
+		t.Fatalf("a URL whose scheme or port is a reference still has its password withheld: %d %v\n%s", n, err, out)
+	}
+	if back, err := FleetConfigYAMLRestore(strings.Replace(out, "api.${env:REGION}.example.com", "API.${env:REGION}.Example.com", 1), server); err != nil ||
+		strings.Count(back, pw) != 2 {
+		t.Fatalf("literal host parts ignore case: %v\n%s", err, back)
+	}
+	user, _, err := FleetConfigYAMLRedact("endpoint: https://${env:USER}:" + pw + "@h.example.com\n")
+	if err != nil || !strings.Contains(user, "https://${env:USER}:"+SecretPlaceholder+"@h.example.com") {
+		t.Fatalf("a user name given by reference keeps its colon, and only the password is withheld: %v\n%s", err, user)
+	}
+	for name, edit := range map[string][2]string{
+		"host reference":   {"${env:REGION}", "${env:region}"},
+		"port reference":   {"${env:PORT}", "${env:port}"},
+		"scheme reference": {"${env:SCHEME}", "${env:scheme}"},
+	} {
+		back, err := FleetConfigYAMLRestore(strings.Replace(out, edit[0], edit[1], 1), server)
+		if err == nil || !strings.Contains(err.Error(), "differ") || strings.Contains(back+err.Error(), pw) {
+			t.Fatalf("%s: another variable can resolve to another endpoint, so nothing is restored: %v\n%s", name, err, back)
+		}
+	}
+}
+
 func TestKeepDestinationSecretsRefusesAnotherEndpoint(t *testing.T) {
 	pw, tok, hdr, meta := strings.Repeat("P", 10), strings.Repeat("T", 10), strings.Repeat("H", 10), strings.Repeat("M", 10)
 	server := func() o2operator.OpenObserveDestinationSpec {
@@ -105,5 +160,33 @@ func TestKeepDestinationSecretsRefusesAnotherEndpoint(t *testing.T) {
 	if err := KeepDestinationSecrets(&file, o2operator.OpenObserveDestinationSpec{URL: "https://h.example.com"}); err == nil ||
 		!strings.Contains(err.Error(), "spec.headers.X-Key") || !strings.Contains(err.Error(), "no value to keep") {
 		t.Fatalf("a header the server does not have must be refused, not blanked: %v", err)
+	}
+}
+
+func TestDestinationURLInsideWhitespaceIsRedacted(t *testing.T) {
+	pw, tok := strings.Repeat("P", 10), strings.Repeat("T", 10)
+	for _, space := range [][2]string{{"", "\n"}, {"  ", " "}} {
+		lead, trail := space[0], space[1]
+		raw := lead + "https://ops:" + pw + "@hooks.example.com/in?token=" + tok + trail
+		spec, notes, err := DestinationSpecFromServer(map[string]interface{}{"name": "hook", "type": "http", "url": raw}, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		RedactDestinationSecrets(&spec, notes)
+		if strings.Contains(spec.URL, pw) || strings.Contains(spec.URL, tok) || !IsSecretPlaceholder(spec.URL) {
+			t.Fatalf("a URL inside whitespace must lose its credentials on export: %q", spec.URL)
+		}
+		if !strings.HasPrefix(spec.URL, lead+"https://ops:") || !strings.HasSuffix(spec.URL, trail) {
+			t.Fatalf("the surrounding whitespace is kept: %q", spec.URL)
+		}
+		server := o2operator.OpenObserveDestinationSpec{Name: "hook", Type: "http", URL: raw}
+		edited := spec
+		edited.URL = strings.Replace(edited.URL, "/in?", "/v2?", 1)
+		if err := KeepDestinationSecrets(&edited, server); err != nil || !strings.Contains(edited.URL, "ops:"+pw+"@hooks.example.com/v2?token="+tok) {
+			t.Fatalf("an edited path on the same origin is filled: %v %q", err, edited.URL)
+		}
+		if err := KeepDestinationSecrets(&spec, server); err != nil || spec.URL != raw {
+			t.Fatalf("an unedited export keeps the server's URL exactly: %v %q", err, spec.URL)
+		}
 	}
 }

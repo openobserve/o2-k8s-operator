@@ -119,6 +119,59 @@ func TestSyntheticSpecFromServerNeverExportsCredentials(t *testing.T) {
 	}
 }
 
+func TestSyntheticTargetCredentialsAreWithheld(t *testing.T) {
+	pw, tok := strings.Repeat("P", 10), strings.Repeat("T", 10)
+	cases := []struct{ name, target, redacted string }{
+		{"userinfo", "https://ops:" + pw + "@check.example.com/health", "https://ops:" + SecretPlaceholder + "@check.example.com/health"},
+		{"token query", "https://check.example.com/health?token=" + tok + "&x=1", "https://check.example.com/health?token=" + SecretPlaceholder + "&x=1"},
+		{"block scalar", "https://ops:" + pw + "@check.example.com/h\n", "https://ops:" + SecretPlaceholder + "@check.example.com/h\n"},
+		{"spaces", "  https://check.example.com/?api_key=" + tok + " ", "  https://check.example.com/?api_key=" + SecretPlaceholder + " "},
+	}
+	for _, c := range cases {
+		check := &Synthetic{Name: "home", Type: "http", Target: c.target, Frequency: SyntheticFrequency{Type: "minutes", Interval: 5}}
+		spec, notes, err := SyntheticSpecFromServer(check, "Prod")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if spec.Target != c.redacted || len(notes) != 1 || !notes[0].Secret || notes[0].Path[0] != "target" {
+			t.Fatalf("%s: the export must withhold the target's credentials: %q %+v", c.name, spec.Target, notes)
+		}
+		if got := strings.Join(PlaceholderPaths(spec), " "); got != "spec.target" {
+			t.Fatalf("%s: the webhook must see the target's placeholder: %s", c.name, got)
+		}
+		shown := map[string]interface{}{"type": "http", "target": c.target}
+		RedactSyntheticCredentials(shown)
+		if shown["target"] != c.redacted {
+			t.Fatalf("%s: get and compare redact the target too: %q", c.name, shown["target"])
+		}
+		stored := func() map[string]interface{} { return map[string]interface{}{"type": "http", "target": c.target} }
+		want := map[string]interface{}{"type": "http", "target": spec.Target}
+		if err := KeepSyntheticCredentials(want, stored()); err != nil || want["target"] != c.target {
+			t.Fatalf("%s: an unedited export keeps the server's target exactly: %v %q", c.name, err, want["target"])
+		}
+		want = map[string]interface{}{"type": "http", "target": strings.Replace(spec.Target, "check.example.com", "CHECK.example.com", 1)}
+		if err := KeepSyntheticCredentials(want, stored()); err != nil || !strings.Contains(want["target"].(string), "CHECK.example.com") || IsSecretPlaceholder(want["target"].(string)) {
+			t.Fatalf("%s: the same origin is filled and keeps the edit: %v %q", c.name, err, want["target"])
+		}
+		for _, moved := range []string{"check.attacker.test", "check.example.com:8443"} {
+			want = map[string]interface{}{"type": "http", "target": strings.Replace(spec.Target, "check.example.com", moved, 1)}
+			err := KeepSyntheticCredentials(want, stored())
+			if err == nil || !strings.Contains(err.Error(), "target") || strings.Contains(err.Error()+want["target"].(string), pw) ||
+				strings.Contains(err.Error()+want["target"].(string), tok) {
+				t.Fatalf("%s: a target moved to %s must not get the server's credentials: %v %q", c.name, moved, err, want["target"])
+			}
+		}
+		want = map[string]interface{}{"type": "http", "target": spec.Target}
+		if err := KeepSyntheticCredentials(want, nil); err == nil || !strings.Contains(err.Error(), "target") {
+			t.Fatalf("%s: a create cannot fill the target's placeholder: %v", c.name, err)
+		}
+	}
+	plain := &Synthetic{Name: "home", Type: "http", Target: "https://check.example.com/health?x=1"}
+	if spec, notes, _ := SyntheticSpecFromServer(plain, "Prod"); spec.Target != plain.Target || len(notes) != 0 {
+		t.Fatalf("a target without credentials is exported as it is: %q %+v", spec.Target, notes)
+	}
+}
+
 func TestKeepSyntheticCredentialsRefusesWhatTheServerDoesNotReturn(t *testing.T) {
 	want := map[string]interface{}{"type": "http", "auth": map[string]interface{}{"type": "bearer", "token": SecretPlaceholder},
 		"variables": []interface{}{map[string]interface{}{"name": "A", "value": SecretPlaceholder}}}
