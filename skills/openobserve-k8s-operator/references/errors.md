@@ -150,3 +150,14 @@ condition (`kubectl describe`).
 HTTP 429 `rate_limit_exceeded` is retried up to 5 times with backoff
 (`Retry-After` honoured). If syncs still fail, lower `config.rateLimit.rps` or
 the controller concurrency.
+
+## Identity kinds (opt-in)
+
+| Message or reason | Fix |
+|---|---|
+| `<Kind> is an org-wide kind and is off in this operator` | A cluster admin sets `config.identityKinds` / `O2_ENABLE_IDENTITY_KINDS` |
+| `Config <ns>/<name> does not allow it` / `OrgWideNotAllowed` | The credential owner adds `openobserve.ai/org-wide-kinds: identity` to the Config |
+| `KindDisabled` | The kind was turned off; turn it on to clean up, or remove the finalizer (the server object stays) |
+| `IngestionTokenExists` | Names are never freed (no delete API): use a new name, or `spec.adopt: true` |
+| `SelfReference` | Do not manage the Config's own account |
+| Others | [identity.md](identity.md#reasons) |

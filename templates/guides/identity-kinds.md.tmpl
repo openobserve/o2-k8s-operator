@@ -1,0 +1,91 @@
+---
+page_title: "Identity kinds"
+subcategory: "Guides"
+description: |-
+  Opt-in kinds that mint OpenObserve credentials and permissions: ingestion tokens, service accounts, roles and groups.
+---
+
+# Identity kinds
+
+[`IngestionToken`](../resources/ingestion_token.md),
+[`OpenObserveServiceAccount`](../resources/service_account.md),
+[`OpenObserveRole`](../resources/role.md) and
+[`OpenObserveGroup`](../resources/group.md) manage objects that belong to the
+whole OpenObserve organization and decide who can send data or sign in. They are
+off by default and need two separate yeses.
+
+## Security model
+
+Anyone who may create these resources in a namespace can mint OpenObserve
+credentials (ingestion tokens and service account tokens) and grant permissions,
+with the rights of the `Config`'s account, and read the tokens from the Secrets
+the operator writes. Treat create access to these kinds like access to the
+`Config`'s own credentials: grant it only to namespace users you would give
+those credentials to.
+
+## 1. The cluster admin enables the kinds
+
+| Install | Setting |
+|---------|---------|
+| Helm | `config.identityKinds: [all]`, or a list of kind names |
+| Manifests | `O2_ENABLE_IDENTITY_KINDS` in the `openobserve-operator-config` ConfigMap, then restart the operator |
+
+The value is `""` (default, all off), `all`, or a comma list of
+`IngestionToken`, `OpenObserveServiceAccount`, `OpenObserveRole`,
+`OpenObserveGroup`. Any other value stops the operator at startup with a message
+naming the setting.
+
+While a kind is off:
+
+- its webhook refuses creating an object and changing a spec, with
+  `<Kind> is an org-wide kind and is off in this operator; a cluster admin
+  enables it with O2_ENABLE_IDENTITY_KINDS (Helm: config.identityKinds)`;
+  metadata-only changes (such as removing a finalizer) and deletes pass;
+- existing objects report `Ready=False` with reason `KindDisabled`, and nothing
+  is sent to OpenObserve. A deleted object waits on its finalizer: enable the
+  kind again so the operator cleans up, or remove the finalizer by hand and the
+  OpenObserve object stays.
+
+## 2. The credential owner consents on the Config
+
+Whoever owns a `Config`'s credentials allows identity kinds on it with an
+annotation; without it the webhook refuses the create, naming the `Config` and
+the annotation, and the controller reports `OrgWideNotAllowed` and writes
+nothing. Cleanup of objects already created still runs.
+
+```yaml
+metadata:
+  annotations:
+    openobserve.ai/org-wide-kinds: identity
+```
+
+The value is a comma list; `identity` is the token these kinds read.
+
+## Secrets
+
+Tokens are written only to Secrets the operator creates in the resource's
+namespace and owns (deleted with the resource), never to an existing Secret, and
+never to status, events or logs. Writing Secrets is a separate opt-in shared
+with `IncidentIntegration`: Helm `rbac.secretsWrite=true`, or
+`manifests/06-secrets-write.yaml` (`deploy.sh --enable-secret-write`). Without
+it a resource reports `SecretWriteForbidden` and creates nothing in OpenObserve
+(checked with a dry-run write first).
+
+A service account's Secret holds `username` and `token`, the keys a `Config`
+with `credentialsSecretRef.key: token` reads, so it can be used as one directly.
+
+## Why ingestion tokens are never deleted
+
+OpenObserve has no API to delete an ingestion token. Deleting an `IngestionToken`
+disables the token, which revokes it, and reports "disabled, not deleted:
+OpenObserve has no delete API". The record and its name stay; a new resource
+with the same name reports `IngestionTokenExists` unless it adopts the old
+token. Use a new name to cycle a credential.
+
+## Editions
+
+| Kind | Open source | Enterprise | Enterprise with OpenFGA |
+|------|-------------|------------|-------------------------|
+| `IngestionToken` | yes | yes | yes |
+| `OpenObserveServiceAccount` | yes (no `customRoles`) | yes (no `customRoles`) | yes |
+| `OpenObserveRole`, `OpenObserveGroup` | `EnterpriseRequired` | `FeatureDisabled` | yes |

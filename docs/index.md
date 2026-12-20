@@ -236,3 +236,16 @@ The operator registers a validating webhook for `Config`, `Alert`,
   pipelines reference it, an `AlertTemplate` while a destination uses it, a
   `Destination` while an alert uses it, and a `Function` while OpenObserve
   reports pipelines using it.
+
+## Identity kinds (opt-in)
+
+Org-wide kinds that mint credentials and permissions. They are off until a cluster admin sets
+`O2_ENABLE_IDENTITY_KINDS` (Helm `config.identityKinds`) and the `Config`'s owner adds the annotation
+`openobserve.ai/org-wide-kinds: identity`; see [Identity kinds](guides/identity-kinds.md).
+
+| Kind | Short names | OpenObserve object |
+|------|-------------|--------------------|
+| [`IngestionToken`](resources/ingestion_token.md) | `o2ingesttoken` | Org-level ingestion token, written to a Secret; disabled, never deleted |
+| [`OpenObserveServiceAccount`](resources/service_account.md) | `o2sa` | Service account, token written to a Secret usable as Config credentials |
+| [`OpenObserveRole`](resources/role.md) | `o2role` | Enterprise with OpenFGA: custom role and its permissions |
+| [`OpenObserveGroup`](resources/group.md) | `o2group` | Enterprise with OpenFGA: user group with members and roles |

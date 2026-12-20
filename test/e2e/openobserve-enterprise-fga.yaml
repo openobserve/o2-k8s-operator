@@ -1,0 +1,43 @@
+# OpenObserve Enterprise with OpenFGA (custom roles and groups), for identity.sh; deployed on demand and deleted after.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: openobserve-enterprise-fga
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: openobserve-enterprise-fga}
+  template:
+    metadata:
+      labels: {app: openobserve-enterprise-fga}
+    spec:
+      containers:
+      - name: openobserve-enterprise-fga
+        image: __IMAGE__
+        env:
+        - {name: ZO_ROOT_USER_EMAIL, value: "__USER__"}
+        - {name: ZO_ROOT_USER_PASSWORD, value: "__PASS__"}
+        - {name: ZO_DATA_DIR, value: /data}
+        - {name: O2_OPENFGA_ENABLED, value: "true"}
+        # The OpenFGA client appends /stores itself; a base URL ending in /stores fails at startup with 404.
+        - {name: O2_OPENFGA_BASE_URL, value: "http://openfga:8080"}
+        ports:
+        - containerPort: 5080
+        readinessProbe:
+          httpGet: {path: /healthz, port: 5080}
+          periodSeconds: 3
+        volumeMounts:
+        - {name: data, mountPath: /data}
+      volumes:
+      - name: data
+        emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: openobserve-enterprise-fga
+spec:
+  selector: {app: openobserve-enterprise-fga}
+  ports:
+  - port: 5080
+    targetPort: 5080

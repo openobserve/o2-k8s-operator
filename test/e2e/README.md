@@ -62,7 +62,7 @@
    every kind's `...Exists` refusal, and deleting every Enterprise resource
    leaves the server clean.
 7. Deletes every resource and confirms OpenObserve is clean. In Helm mode it
-   then runs `helm uninstall` and checks the twenty-one CRDs are kept
+   then runs `helm uninstall` and checks every openobserve.ai CRD is kept
    (`helm.sh/resource-policy: keep`) and no cluster-scoped object of the
    release remains.
 
@@ -76,6 +76,7 @@
 | `ENTERPRISE_PORT` | `15081` | Local port for the Enterprise port-forward |
 | `LOCAL_PORT` | `15080` | Local port for the OpenObserve port-forward |
 | `KEEP` | `0` | `1` leaves the resources (and the Helm release) in place for inspection |
+| `OPERATOR_IMAGE` | `o2operator:e2e` | Tag the operator image is built and loaded as; give parallel runs distinct tags |
 
 In Helm mode the suite copies `CHART_DIR` to a temporary directory, replaces
 its CRDs with this checkout's `manifests/01-*.crd.yaml` (the chart's
@@ -184,3 +185,16 @@ immutable; deleting the resources removes them from the server.
 
 The `PrometheusRule` CRD (prometheus-operator v0.81.0) is installed into kind
 for the binding, which creates its alert disabled (`defaults.enabled: false`).
+
+## Identity kinds (identity.sh)
+
+`run.sh` calls `identity.sh` after the Enterprise kinds. On the local servers only, it checks that a default install
+refuses all four identity kinds, enables them (Helm `config.identityKinds={all}`, or the ConfigMap key
+`O2_ENABLE_IDENTITY_KINDS=all` and a restart), checks consent on the `Config`, then on OSS and Enterprise creates,
+disables, deletes and re-adopts an `IngestionToken` (posting a record with its token) and creates, rotates and deletes
+an `OpenObserveServiceAccount` (a second `Config` signs in with its Secret; the old token gets 401). Roles and groups
+report `EnterpriseRequired` on OSS and `FeatureDisabled` on plain Enterprise; for the real thing the script deploys
+`openfga.yaml` and `openobserve-enterprise-fga.yaml` on demand and removes them afterwards. Last it turns the setting
+off with an object present (`KindDisabled`, server untouched), back on, and deletes it. In remote mode
+`remote-identity.sh` only checks that the webhook refuses both kinds while they are off and that no run-prefixed token
+or account exists (read-only lists, printed as booleans).

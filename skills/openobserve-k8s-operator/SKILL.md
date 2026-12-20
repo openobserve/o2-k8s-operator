@@ -160,3 +160,14 @@ those files, other than the `Config`, against a live server).
 [examples/rejected](examples/rejected/) must be rejected by the webhook.
 [examples/prometheus-rules](examples/prometheus-rules/) needs the
 `PrometheusRule` CRD.
+
+## Identity kinds (opt-in)
+
+`IngestionToken` (`o2ingesttoken`), `OpenObserveServiceAccount` (`o2sa`),
+`OpenObserveRole` (`o2role`) and `OpenObserveGroup` (`o2group`) mint org-wide
+credentials and permissions. They are off unless the cluster admin sets
+`config.identityKinds` (`O2_ENABLE_IDENTITY_KINDS`) and the `Config` carries
+`openobserve.ai/org-wide-kinds: identity`. Ingestion tokens are disabled, never
+deleted, and their names cannot be reused. See
+[references/identity.md](references/identity.md) and
+[examples/identity](examples/identity/).

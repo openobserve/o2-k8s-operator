@@ -1,0 +1,45 @@
+---
+page_title: "OpenObserveRole"
+subcategory: "Resources"
+description: |-
+  An OpenObserve Enterprise custom role with permissions and optional users. Opt-in.
+---
+
+# OpenObserveRole ({{ .Group }}/{{ .Version }})
+
+An `OpenObserveRole` manages one custom role and the permissions it grants.
+
+- **Opt-in, org-wide.** Off until `O2_ENABLE_IDENTITY_KINDS` (Helm
+  `config.identityKinds`) enables it, and the `Config` must carry
+  `openobserve.ai/org-wide-kinds: identity`. See
+  [Identity kinds](../guides/identity-kinds.md).
+- **Needs OpenObserve Enterprise with OpenFGA** (`O2_OPENFGA_ENABLED=true`). On
+  an open source server it reports `EnterpriseRequired`; on Enterprise without
+  OpenFGA, `FeatureDisabled` with the hint `O2_OPENFGA_ENABLED is not true`.
+- `name` may hold only letters, digits and underscores (OpenObserve rewrites
+  anything else) and cannot change; built-in role names such as `admin` are
+  refused.
+- A permission's `object` is a resource type (`stream`, meaning every stream of
+  the organization, stored as `stream:_all_<org>`) or one object
+  (`stream:app_logs`). Writes are deltas: missing permissions are added and
+  extra ones removed, nothing else is sent.
+- `users`, when set, is owned the same way (emails compared ignoring case);
+  when unset the role's users are never touched. Assign a role from one side
+  only: here, through an `OpenObserveGroup`, or through a service account's
+  `customRoles`.
+- An existing role is reported as `RoleExists` until `spec.adopt: true`.
+  Deleting the resource deletes the role.
+
+Short names: {{ range $i, $n := .ShortNames }}{{ if $i }}, {{ end }}`{{ $n }}`{{ end }}. Scope: {{ .Scope }}.
+
+## Example Usage
+
+{{ example "examples/roles/stream-readers.yaml" }}
+
+## Spec
+
+{{ fields }}
+
+## Status
+
+{{ status }}

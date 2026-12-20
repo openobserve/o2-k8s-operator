@@ -1047,6 +1047,10 @@ if [[ "$edition" != opensource ]]; then
   source "${root}/test/e2e/remote-enterprise.sh"
 fi
 
+log "identity kinds (off by default): refused by the webhook, nothing on the server"
+# shellcheck source=remote-identity.sh
+source "${root}/test/e2e/remote-identity.sh"
+
 log "a value set in the UI survives an operator update when the spec leaves it unset"
 res="alert/${K}-alert-sql"
 aid=$(kget "$res" -o jsonpath='{.status.openobserveId}')

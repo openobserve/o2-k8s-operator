@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Identity kinds (opt-in)
+
+- New kinds `IngestionToken`, `OpenObserveServiceAccount`, `OpenObserveRole` and `OpenObserveGroup`, off by default:
+  a cluster admin enables them with `O2_ENABLE_IDENTITY_KINDS` (Helm `config.identityKinds`), and each `Config`
+  they use needs the annotation `openobserve.ai/org-wide-kinds: identity`. A disabled kind's webhook refuses
+  creates and spec changes, and its objects report `KindDisabled` without any call to OpenObserve.
+- Ingestion tokens and service account tokens are written to Secrets the operator owns (Secret write opt-in,
+  `rbac.secretsWrite`); a service account's Secret is a ready `Config` credentials Secret, and `rotateToken`
+  rotates it. Deleting an `IngestionToken` disables the token: OpenObserve has no delete API.
+- Roles and groups (Enterprise with OpenFGA) are written as deltas; `users` is owned only when set.
+
 ## [2.0.0] - UNRELEASED
 
 The operator is open source under the Apache License 2.0 and now works with

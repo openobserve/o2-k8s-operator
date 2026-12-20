@@ -1,0 +1,31 @@
+# An org-wide ingestion token for a collector, written to the Secret otel-collector-ingestion-token (key token).
+# Opt-in: the operator needs O2_ENABLE_IDENTITY_KINDS (Helm config.identityKinds) and the Secret write grant
+# (Helm rbac.secretsWrite=true, or manifests/06-secrets-write.yaml), and the Config's owner must consent below.
+# OpenObserve cannot delete a token: deleting this resource disables it, and the name can never be used again.
+apiVersion: openobserve.ai/v1alpha1
+kind: Config
+metadata:
+  name: openobserve-identity
+  namespace: o2operator
+  annotations:
+    openobserve.ai/org-wide-kinds: identity   # the credential owner allows identity kinds on this Config
+spec:
+  endpoint: https://example.openobserve.ai
+  organization: default
+  credentialsSecretRef:
+    name: openobserve-credentials
+    key: password
+---
+apiVersion: openobserve.ai/v1alpha1
+kind: IngestionToken
+metadata:
+  name: otel-collector
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-identity
+  name: otel-collector
+  description: OpenTelemetry collector in this cluster
+  enabled: false   # set true when the collector is ready to send
+  tokenSecretRef:
+    name: otel-collector-ingestion-token
