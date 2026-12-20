@@ -34,6 +34,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `spec.yaml:<path> (document N)`; before, a credential in a later document was exported in clear and passed the
   webhook, and redacting the first document dropped the rest. A placeholder outside any value (a key) is refused as
   `spec.yaml`.
+- **An endpoint's config references are compared exactly** (`SameCredentialOrigin`, used by `o2 apply`). Before,
+  the whole host was lowercased, so `https://${env:HOST}` and `https://${env:host}`, which can resolve to different
+  servers, counted as one origin and the server's credentials were restored into the other. Now only literal scheme
+  and host text ignores case (`api.${env:REGION}.Example.com` matches `api.${env:REGION}.example.com`); references
+  (`${env:...}`, `${file:...}`, `${...}`, `$NAME`), a port given by reference and a scheme given by reference must
+  match as written, and a `:`, `/`, `?`, `#` or `@` inside a reference no longer cuts the URL. A URL whose scheme is a
+  reference now has its password withheld too.
+- **A URL inside surrounding whitespace is redacted.** A collector yaml block scalar (`|`, `>`, `|+`) ends with a
+  newline and a quoted value can hold spaces, which made the URL classifier skip the value and export its password
+  and credential query values in clear; a `Destination` URL with surrounding whitespace was exported in clear the same
+  way. Redaction, restore and the origin check now look inside the whitespace and keep it as written.
+- **A synthetic check's target URL no longer exports its credentials.** `o2 export` (and `o2 synthetic get`, through
+  `RedactSyntheticCredentials`) wrote `target` as stored, so `https://user:password@host` or a `?token=` value was
+  exported in clear. Its password, a lone user name and credential query values now become `REDACTED_BY_O2_EXPORT`
+  (surrounding whitespace kept); `KeepSyntheticCredentials` fills them from the server only when the target's origin
+  is unchanged, and a create refuses them.
+- **Collector yaml redaction has a tested credential inventory and per-component rules.** Known settings are withheld
+  by component type whatever the key words say (`basicauth` `htpasswd.inline`, `sqlquery`/`sqlserver` `datasource`,
+  `datadog` `api.key`, `kafka` SASL passwords and more), and AWS access keys and `application_key`, `account_key`,
+  `license_key` style keys are now credentials. Redaction stays classification-based: a custom component's
+  credential under a name no rule recognises is exported as it is, so review exported yaml before sharing it
+  (`docs/resources/fleet_config.md` lists what is covered).
 - **A token Secret replaced between the ownership check and the write is refused** with `SecretNotOwned` for
   `IngestionToken`, `OpenObserveServiceAccount`, `FleetToken` and `IncidentIntegration`; the operator re-reads and
   checks ownership right before it writes, and the write carries that read's resourceVersion.

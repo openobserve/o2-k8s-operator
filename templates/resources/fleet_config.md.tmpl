@@ -27,7 +27,27 @@ A `FleetConfig` manages a collector configuration and publishes its versions.
   value or an `${env:...}` / `${file:...}` reference there; `o2 apply` instead
   fills the placeholders from the server, unless an endpoint of the YAML moved
   to another scheme, host, port or user name. Every document of multi-document
-  YAML is checked.
+  YAML is checked. An `${env:...}` or `${file:...}` reference in an endpoint is
+  compared exactly (another variable can resolve to another host); only literal
+  scheme and host text ignores case.
+- **Export redaction is classification-based, so review exported YAML before
+  sharing it.** `o2 export` and `o2 fleet config get` withhold values by key
+  name (password, token, secret, API, access, application and similar keys),
+  every header value but plain ones such as `Content-Type`, the password and
+  credential query values of any URL (surrounding whitespace and block scalars
+  included), and the settings known to hold a credential in these components:
+  `otlp`/`otlphttp` and `loki` headers, `prometheusremotewrite` headers,
+  `datadog` `api.key`, `splunk_hec` `token`, `azuremonitor` connection string
+  and instrumentation key, `azuredataexplorer` `application_key`, `basicauth`
+  `client_auth.password` and `htpasswd.inline`, `bearertokenauth` `token(s)`,
+  `oauth2client` `client_secret`, `kafka` SASL, plain-text and Kerberos
+  passwords, `elasticsearch`/`opensearch` passwords, API keys and URL
+  credentials, AWS access keys and session tokens, `sqlquery`/`sqlserver`
+  `datasource`, inline TLS `key`/`key_pem`, and vendor tokens such as
+  `signalfx` and `sapm` `access_token`. A lone `${env:...}` or `${file:...}`
+  reference is kept, since it holds no credential. A custom or unknown
+  component can carry a credential under a name none of these rules
+  recognise, and it is then exported as it is.
 - **Delete** removes the configuration and its versions. While a fleet,
   collector or rollout uses it the server refuses: the resource reports
   `ConfigInUse`, keeps its finalizer and retries.

@@ -353,6 +353,81 @@ func TestFleetConfigYAMLRedactKeepsLaterDocuments(t *testing.T) {
 	}
 }
 
+// fleetBlockScalarYAML puts URL credentials in every block scalar style and inside surrounding spaces, built so no literal looks real.
+var fleetBlockScalarYAML = strings.Join([]string{
+	"exporters:",
+	"  otlphttp/literal:",
+	"    endpoint: |",
+	"      https://u:" + strings.Repeat("A", 10) + "@a.example.com/v1?api_key=" + strings.Repeat("K", 10),
+	"  otlphttp/folded:",
+	"    endpoint: >",
+	"      https://u:" + strings.Repeat("B", 10) + "@b.example.com",
+	"  otlphttp/keep:",
+	"    endpoint: |+",
+	"      https://" + strings.Repeat("C", 10) + "@c.example.com",
+	"",
+	"  otlphttp/strip:",
+	"    endpoint: |-",
+	"      https://u:" + strings.Repeat("D", 10) + "@d.example.com",
+	"  otlphttp/spaces:",
+	"    endpoint: \"  https://u:" + strings.Repeat("E", 10) + "@e.example.com \\t\"",
+	"",
+}, "\n")
+
+func TestFleetConfigYAMLRedactURLInsideWhitespace(t *testing.T) {
+	out, n, err := FleetConfigYAMLRedact(fleetBlockScalarYAML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"AAAAAAAAAA", "KKKKKKKKKK", "BBBBBBBBBB", "CCCCCCCCCC", "DDDDDDDDDD", "EEEEEEEEEE"} {
+		if strings.Contains(out, secret) {
+			t.Fatalf("redacted YAML still holds %s:\n%s", secret, out)
+		}
+	}
+	if n != 5 {
+		t.Fatalf("redacted %d values, want 5:\n%s", n, out)
+	}
+	var got map[string]map[string]map[string]string
+	if err := yaml.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"otlphttp/literal": "https://u:" + SecretPlaceholder + "@a.example.com/v1?api_key=" + SecretPlaceholder + "\n",
+		"otlphttp/folded":  "https://u:" + SecretPlaceholder + "@b.example.com\n",
+		"otlphttp/keep":    "https://" + SecretPlaceholder + "@c.example.com\n\n",
+		"otlphttp/strip":   "https://u:" + SecretPlaceholder + "@d.example.com",
+		"otlphttp/spaces":  "  https://u:" + SecretPlaceholder + "@e.example.com \t",
+	}
+	for k, v := range want {
+		if got["exporters"][k]["endpoint"] != v {
+			t.Errorf("%s endpoint = %q, want %q", k, got["exporters"][k]["endpoint"], v)
+		}
+	}
+	back, err := FleetConfigYAMLRestore(out, fleetBlockScalarYAML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var w, b interface{}
+	_ = yaml.Unmarshal([]byte(fleetBlockScalarYAML), &w)
+	_ = yaml.Unmarshal([]byte(back), &b)
+	if !equalYAML(w, b) {
+		t.Fatalf("restore must give back every value, whitespace included:\n%s", back)
+	}
+	moved := strings.Replace(out, "@a.example.com", "@a.attacker.test", 1)
+	if back, err := FleetConfigYAMLRestore(moved, fleetBlockScalarYAML); err == nil || !strings.Contains(err.Error(), "exporters.otlphttp/literal.endpoint") ||
+		strings.Contains(back+err.Error(), "AAAAAAAAAA") {
+		t.Fatalf("a block scalar endpoint moved to another host must not be filled: %v", err)
+	}
+	for _, v := range []string{"https://u:p@h.example.com\n", "  https://u:p@h.example.com", "\thttps://h.example.com/?token=t\n\n"} {
+		if !FleetConfigSecretValue([]string{"exporters", "x", "endpoint"}, v) {
+			t.Errorf("FleetConfigSecretValue(endpoint, %q) = false, want true", v)
+		}
+	}
+	if !SameCredentialOrigin("https://h.example.com\n", " https://h.example.com:443") || SameCredentialOrigin("https://h.example.com\n", "https://g.example.com\n") {
+		t.Fatal("an origin is compared without the value's surrounding whitespace")
+	}
+}
+
 func equalYAML(a, b interface{}) bool {
 	x, _ := yaml.Marshal(a)
 	y, _ := yaml.Marshal(b)

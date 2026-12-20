@@ -26,6 +26,11 @@ and `FleetConfig`, `Fleet`, `FleetToken` (Enterprise v1.2.0 fleet management) ch
 | `Fleet` | Name, `settings` overrides, and the version of `fleetConfigRef`/`configId` it runs (starts a rollout) | Deletes; `FleetInUse` while it has collectors or live tokens |
 | `FleetToken` | Token into an owned Secret; `rotateToken` revokes and issues `<name>-r<N>` | Revokes (no delete API; revoked tokens stay listed) |
 
+Exported collector yaml (`o2 export`, `o2 fleet config get`) withholds credentials by classification: key names,
+non-plain header values, URL passwords and credential query values, and the known settings of common components
+(listed in `docs/resources/fleet_config.md`). An unknown or custom component's credential under an unrecognised name
+is exported as it is: review the yaml before sharing it, and prefer `${env:...}` / `${file:...}` references.
+
 Delete order: `OncallRoutingConfig` before its `OncallTeam`; `FleetToken` before its `Fleet`; `Fleet` before its
 `FleetConfig`.
 

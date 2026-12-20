@@ -129,12 +129,15 @@ func SyntheticCredentials(body map[string]interface{}) []SyntheticCredential {
 	return out
 }
 
-// RedactSyntheticCredentials replaces every non-empty credential of a raw check body with SecretPlaceholder.
+// RedactSyntheticCredentials replaces every non-empty credential of a raw check body, and the target URL's credential parts, with SecretPlaceholder.
 func RedactSyntheticCredentials(body map[string]interface{}) {
 	for _, c := range SyntheticCredentials(body) {
 		if c.Value != "" {
 			c.set(SecretPlaceholder)
 		}
+	}
+	if target, ok := body["target"].(string); ok {
+		body["target"], _ = redactSyntheticTarget(target)
 	}
 }
 
@@ -160,6 +163,15 @@ func KeepSyntheticCredentials(want, stored map[string]interface{}) error {
 		}
 	}
 	var missing []string
+	if target := jsonString(want, "target"); IsSecretPlaceholder(target) {
+		u, ok := parseFleetURL(target)
+		su, sok := parseFleetURL(jsonString(stored, "target"))
+		if ok && sok && u.restore(su) {
+			want["target"] = u.String()
+		} else {
+			missing = append(missing, "target")
+		}
+	}
 	for _, c := range SyntheticCredentials(want) {
 		if !IsSecretPlaceholder(c.Value) {
 			continue
@@ -184,6 +196,9 @@ func KeepSyntheticCredentials(want, stored map[string]interface{}) error {
 // syntheticEndpointKept refuses to keep want's placeholders when the check would send the server's credentials somewhere else.
 func syntheticEndpointKept(want, stored map[string]interface{}) error {
 	var held []string
+	if IsSecretPlaceholder(jsonString(want, "target")) {
+		held = append(held, "target")
+	}
 	for _, c := range SyntheticCredentials(want) {
 		if IsSecretPlaceholder(c.Value) {
 			held = append(held, c.Path)
@@ -265,6 +280,15 @@ func syntheticCookieDomains(want, stored map[string]interface{}) []string {
 		}
 	}
 	return out
+}
+
+// redactSyntheticTarget withholds the password, a lone user name and credential query values of a check's target URL, keeping the rest as written.
+func redactSyntheticTarget(target string) (string, bool) {
+	u, ok := parseFleetURL(target)
+	if !ok || !u.redact() {
+		return target, false
+	}
+	return u.String(), true
 }
 
 // cookieDomain is a cookie domain as browsers match it: without case or a leading dot.

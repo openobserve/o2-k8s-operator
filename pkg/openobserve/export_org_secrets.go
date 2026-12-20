@@ -19,9 +19,36 @@ import (
 // fleetSecretComment marks a value an export withheld inside collector YAML.
 const fleetSecretComment = "# credential not exported; apply keeps the server's value, or put the real one here"
 
+// fleetWhitespace surrounds a URL in a block scalar, which ends with a newline, or in a quoted value.
+const fleetWhitespace = " \t\r\n"
+
 // fleetSecretKeyWords are the key name parts that mark a collector setting as a credential, compared without case.
 var fleetSecretKeyWords = []string{"password", "passwd", "secret", "token", "apikey", "api_key", "authorization", "bearer",
-	"credential", "private_key", "client_secret", "connection_string", "instrumentation_key"}
+	"credential", "private_key", "client_secret", "connection_string", "instrumentation_key", "access_key", "accesskey", "account_key",
+	"application_key", "license_key", "signing_key", "shared_key", "master_key", "ingest_key", "write_key"}
+
+// fleetSecretSections are the top-level keys whose children are components, named type or type/name.
+var fleetSecretSections = map[string]bool{"receivers": true, "processors": true, "exporters": true, "extensions": true, "connectors": true}
+
+// fleetComponentSecrets are, per component type, the settings below the component known to hold a credential, whatever their key words say.
+var fleetComponentSecrets = map[string][]string{
+	"azuredataexplorer": {"application_key"},
+	"azuremonitor":      {"connection_string", "instrumentation_key"},
+	"basicauth":         {"client_auth.password", "htpasswd.inline"},
+	"bearertokenauth":   {"token", "tokens"},
+	"clickhouse":        {"password"},
+	"coralogix":         {"private_key"},
+	"datadog":           {"api.key"},
+	"elasticsearch":     {"password", "api_key"},
+	"influxdb":          {"token", "password"},
+	"kafka":             {"auth.sasl.password", "auth.plain_text.password", "auth.kerberos.password", "auth.tls.key_pem"},
+	"oauth2client":      {"client_secret"},
+	"sapm":              {"access_token"},
+	"signalfx":          {"access_token"},
+	"splunk_hec":        {"token"},
+	"sqlquery":          {"datasource"},
+	"sqlserver":         {"datasource", "password"},
+}
 
 // fleetSecretUnderParent are keys too common to redact anywhere that hold a credential under one parent: Datadog api.key and inline TLS keys.
 var fleetSecretUnderParent = map[string][]string{"api": {"key"}, "tls": {"key", "key_pem"}}
@@ -38,21 +65,21 @@ var fleetReference = regexp.MustCompile(`^(?i:(?:bearer|basic|token|splunk)\s+)?
 var fleetEndpointKeys = []string{"endpoint", "endpoints", "url", "urls", "uri", "host", "hosts", "hostname", "address", "addresses", "addr",
 	"server", "servers", "broker", "brokers", "target", "targets", "site", "domain", "authenticator", "proxy"}
 
-// fleetURLScheme starts a value that is a URL, whose userinfo and query can carry a credential.
-var fleetURLScheme = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://`)
+// fleetURLScheme starts a value that is a URL, whose userinfo and query can carry a credential; the scheme may be one reference.
+var fleetURLScheme = regexp.MustCompile(`^(?:[A-Za-z][A-Za-z0-9+.-]*|\$\{[^{}]+\})://`)
 
 // credURL is a URL value cut into the pieces a credential can sit in, each kept as written so the rest round-trips unchanged.
 type credURL struct {
-	scheme, userinfo, rest, fragment string
-	hasUser, hasQuery                bool
-	query                            []string
+	lead, scheme, userinfo, rest, fragment, trail string
+	hasUser, hasQuery                             bool
+	query                                         []string
 }
 
 // redact replaces the password, or a lone user name, and every credential query value with SecretPlaceholder.
 func (u *credURL) redact() bool {
 	changed := false
 	if u.hasUser {
-		user, pass, hasPass := strings.Cut(u.userinfo, ":")
+		user, pass, hasPass := cutOutsideRefs(u.userinfo, ':')
 		switch {
 		case hasPass && fleetSecretValue(pass):
 			u.userinfo, changed = user+":"+SecretPlaceholder, true
@@ -76,8 +103,8 @@ func (u *credURL) restore(server *credURL) bool {
 		return false
 	}
 	if u.hasUser {
-		user, pass, hasPass := strings.Cut(u.userinfo, ":")
-		suser, spass, sHasPass := strings.Cut(server.userinfo, ":")
+		user, pass, hasPass := cutOutsideRefs(u.userinfo, ':')
+		suser, spass, sHasPass := cutOutsideRefs(server.userinfo, ':')
 		switch {
 		case hasPass && pass == SecretPlaceholder && server.hasUser && sHasPass:
 			u.userinfo = user + ":" + spass
@@ -100,17 +127,17 @@ func (u *credURL) restore(server *credURL) bool {
 	return !IsSecretPlaceholder(u.String())
 }
 
-// origin is where the URL connects and as whom, from the authority as written.
+// origin is where the URL connects and as whom, from the authority as written; references are kept exactly as written.
 func (u *credURL) origin() urlOrigin {
-	scheme := strings.ToLower(strings.TrimSuffix(u.scheme, "://"))
-	authority, _, _ := strings.Cut(u.rest, "/")
+	scheme := foldLiterals(strings.TrimSuffix(u.scheme, "://"))
+	authority, _, _ := cutOutsideRefs(u.rest, '/')
 	host, port := splitAuthority(authority)
 	if port == defaultPorts[scheme] {
 		port = ""
 	}
-	o := urlOrigin{scheme: scheme, host: strings.ToLower(host), port: port, hasUser: u.hasUser}
+	o := urlOrigin{scheme: scheme, host: foldLiterals(host), port: port, hasUser: u.hasUser}
 	if u.hasUser {
-		user, _, _ := strings.Cut(u.userinfo, ":")
+		user, _, _ := cutOutsideRefs(u.userinfo, ':')
 		o.user = pathUnescape(user)
 	}
 	return o
@@ -133,6 +160,7 @@ func (u *credURL) queryValue(key string, nth int) (string, bool) {
 
 func (u *credURL) String() string {
 	var b strings.Builder
+	b.WriteString(u.lead)
 	b.WriteString(u.scheme)
 	if u.hasUser {
 		b.WriteString(u.userinfo)
@@ -144,6 +172,7 @@ func (u *credURL) String() string {
 		b.WriteString(strings.Join(u.query, "&"))
 	}
 	b.WriteString(u.fragment)
+	b.WriteString(u.trail)
 	return b.String()
 }
 
@@ -157,6 +186,9 @@ func FleetConfigSecretPath(path []string) bool {
 	}
 	if last < 0 {
 		return false
+	}
+	if fleetComponentSecret(path) {
+		return true
 	}
 	if last > 0 && strings.EqualFold(path[last-1], "headers") {
 		return !fleetPlainHeaders[strings.ToLower(path[last])]
@@ -308,6 +340,27 @@ func fleetSecretKey(key, parent string) bool {
 	return false
 }
 
+// fleetComponentSecret reports whether path is, or is under, a setting fleetComponentSecrets names for its component's type.
+func fleetComponentSecret(path []string) bool {
+	if len(path) < 3 || !fleetSecretSections[strings.ToLower(path[0])] {
+		return false
+	}
+	kind, _, _ := strings.Cut(strings.ToLower(path[1]), "/")
+	var keys []string
+	for _, p := range path[2:] {
+		if !fleetIndex(p) {
+			keys = append(keys, strings.ToLower(p))
+		}
+	}
+	rel := strings.Join(keys, ".")
+	for _, s := range fleetComponentSecrets[kind] {
+		if rel == s || strings.HasPrefix(rel, s+".") {
+			return true
+		}
+	}
+	return false
+}
+
 // fleetParentKey is the nearest key above path[i] that is not a list index.
 func fleetParentKey(path []string, i int) string {
 	for j := i - 1; j >= 0; j-- {
@@ -330,25 +383,22 @@ func fleetSecretValue(v string) bool {
 	return t != "" && !fleetReference.MatchString(t) && !IsSecretPlaceholder(v)
 }
 
-// parseFleetURL cuts a URL value at its userinfo, query and fragment; ok is false for a value that is not one URL.
+// parseFleetURL cuts a URL value, inside any surrounding whitespace, at its userinfo, query and fragment; ok is false for a value that is not one URL.
 func parseFleetURL(v string) (*credURL, bool) {
-	scheme := fleetURLScheme.FindString(v)
-	if scheme == "" || strings.ContainsAny(v, " \t\r\n") {
+	lead, core, trail := cutSpaceAround(v)
+	u := &credURL{lead: lead, trail: trail, scheme: fleetURLScheme.FindString(core)}
+	if u.scheme == "" || strings.ContainsAny(core, fleetWhitespace) {
 		return nil, false
 	}
-	u := &credURL{scheme: scheme}
-	s := v[len(scheme):]
-	if i := strings.IndexByte(s, '#'); i >= 0 {
+	s := core[len(u.scheme):]
+	if i := indexOutsideRefs(s, "#"); i >= 0 {
 		u.fragment, s = s[i:], s[:i]
 	}
-	if i := strings.IndexByte(s, '?'); i >= 0 {
+	if i := indexOutsideRefs(s, "?"); i >= 0 {
 		u.hasQuery, u.query, s = true, strings.Split(s[i+1:], "&"), s[:i]
 	}
-	authority := s
-	if i := strings.IndexByte(s, '/'); i >= 0 {
-		authority = s[:i]
-	}
-	if at := strings.LastIndexByte(authority, '@'); at >= 0 {
+	authority, _, _ := cutOutsideRefs(s, '/')
+	if at := lastIndexOutsideRefs(authority, '@'); at >= 0 {
 		u.hasUser, u.userinfo, s = true, s[:at], s[at+1:]
 	}
 	u.rest = s

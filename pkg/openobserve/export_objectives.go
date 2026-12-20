@@ -131,8 +131,8 @@ func sloCountFromServer(config map[string]interface{}) (*o2operator.SLOCountIndi
 	}
 }
 
-// SyntheticSpecFromServer maps a stored check to a Synthetic spec in folderName. Credentials are never exported: they
-// become Secret references named SecretPlaceholder (auth, cookies, variables) or SecretPlaceholder (config), with notes.
+// SyntheticSpecFromServer maps a stored check to a Synthetic spec in folderName; known credentials become Secret references named
+// SecretPlaceholder (auth, cookies, variables) or SecretPlaceholder (config, and the target URL's password and query credentials).
 func SyntheticSpecFromServer(s *Synthetic, folderName string) (o2operator.OpenObserveSyntheticSpec, []ExportNote, error) {
 	spec := o2operator.OpenObserveSyntheticSpec{
 		Name: s.Name, Description: s.Description, Tags: s.Tags, Type: s.Type, Target: s.Target, TzOffset: s.TzOffset,
@@ -158,6 +158,11 @@ func SyntheticSpecFromServer(s *Synthetic, folderName string) (o2operator.OpenOb
 		spec.AlertIfFails = &v
 	}
 	var notes []ExportNote
+	if target, redacted := redactSyntheticTarget(s.Target); redacted {
+		spec.Target = target
+		notes = append(notes, ExportNote{Path: []string{"target"}, Secret: true,
+			Comment: "URL credentials not exported: put the real ones here; an update keeps the server's while this placeholder is left"})
+	}
 	if len(s.Config) > 0 && string(s.Config) != "null" {
 		var config interface{}
 		if err := json.Unmarshal(s.Config, &config); err != nil {
