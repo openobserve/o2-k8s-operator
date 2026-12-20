@@ -88,15 +88,32 @@ set_kinds() {
   wait_webhook
 }
 
-# wait_webhook: polls every 2s until the API server reaches the operator's OrgSettings webhook.
+# wait_webhook: right after a restart the Service can still route to a pod that stopped listening, so ten probes in a row must reach it.
 wait_webhook() {
-  local out
-  for _ in $(seq 1 60); do
+  local out good=0
+  for _ in $(seq 1 120); do
     out=$(kubectl -n "$ns" apply --dry-run=server -f - 2>&1 <<<"$(settings_doc probe openobserve-account Enforce 15)") || true
-    [[ "$out" != *"failed calling webhook"* && "$out" != *"connection refused"* && "$out" != *"no endpoints"* ]] && return 0
+    if [[ "$out" != *"failed calling webhook"* && "$out" != *"connection refused"* && "$out" != *"no endpoints"* ]]; then
+      good=$((good + 1))
+      [[ $good -ge 10 ]] && return 0
+    else
+      good=0
+    fi
+    sleep 1
+  done
+  echo "  the OrgSettings webhook is not steadily reachable: ${out}"
+}
+
+# kubectl_webhook ARGS...: kubectl -n ns ARGS, retried while the webhook cannot be reached.
+kubectl_webhook() {
+  local out
+  for _ in $(seq 1 30); do
+    out=$(kubectl -n "$ns" "$@" 2>&1) && return 0
+    [[ "$out" == *"failed calling webhook"* ]] || break
     sleep 2
   done
-  echo "  the OrgSettings webhook is not reachable: ${out}"
+  echo "$out" >&2
+  return 1
 }
 
 settings_doc() {
@@ -169,7 +186,7 @@ echo "--- 2. enable the kinds; a Config without consent is still refused"
 set_kinds all
 refused "OrgSettings on a Config without consent" "$(settings_doc consent-probe openobserve-account Enforce 15)" "openobserve.ai/org-wide-kinds"
 for c in openobserve-account openobserve-enterprise; do
-  kubectl -n "$ns" annotate "config.openobserve.ai/${c}" openobserve.ai/org-wide-kinds=org --overwrite >/dev/null
+  kubectl_webhook annotate "config.openobserve.ai/${c}" openobserve.ai/org-wide-kinds=org --overwrite
 done
 kubectl create namespace "$other_ns" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl -n "$other_ns" apply -f - >/dev/null <<YAML
