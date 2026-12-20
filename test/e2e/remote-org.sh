@@ -19,12 +19,31 @@ for doc in "OrgSettings|scrapeInterval: 15" "FleetConfig|yaml: 'x'"; do
   if [[ "$out" == *"O2_ENABLE_ORG_KINDS"* ]]; then pass "org: ${k} refused by the webhook while off"; else failc "org: ${k} not refused for the setting: ${out:0:200}"; fi
 done
 
+# A rolled-out pod is not yet behind the webhook Service; probe with a server dry-run until the API server reaches it.
+org_wait_webhook() {
+  local i out
+  for i in $(seq 1 90); do
+    if out=$(kubectl -n "$ns" apply --dry-run=server -f - 2>&1 <<YAML
+apiVersion: openobserve.ai/v1alpha1
+kind: Function
+metadata: {name: ${K}-webhook-probe}
+spec: {configRef: {name: ${K}-config}, name: ${P}_webhook_probe, function: "."}
+YAML
+    ) || [[ "$out" != *"failed calling webhook"* ]]; then
+      return 0
+    fi
+    sleep 1
+  done
+  failc "org: the webhook was not reachable 90s after the restart"
+}
+
 log "org-wide kinds (b): Observe only, nothing written"
 before=$(org_hashes)
 helm upgrade "$release" "$chart" --namespace "$ns" --reuse-values \
   --set 'config.orgKinds={OrgSettings,AlertCalibrationConfig,FleetSettings,OncallRoutingConfig}' --set config.orgKindsObserveOnly=true \
   --wait --timeout 5m >/dev/null
 kubectl -n "$ns" rollout status "deploy/${release}" --timeout=180s >/dev/null
+org_wait_webhook
 kubectl -n "$ns" annotate "config.openobserve.ai/${K}-config" openobserve.ai/org-wide-kinds=org --overwrite >/dev/null
 call GET "/api/${org}/settings"
 scrape=$(jq -r '(.data.scrape_interval // 15) + 1' <<<"$BODY" 2>/dev/null || echo 16)
@@ -83,4 +102,5 @@ after=$(org_hashes)
 if [[ "$after" == "$before" ]]; then pass "org: the four GET body hashes match after deleting the fixtures"; else failc "org: a GET body hash changed after deleting the fixtures"; fi
 helm upgrade "$release" "$chart" --namespace "$ns" --reuse-values --set-json 'config.orgKinds=[]' --set config.orgKindsObserveOnly=false \
   --wait --timeout 5m >/dev/null || failc "org: restoring the Helm values"
+org_wait_webhook
 kubectl -n "$ns" annotate "config.openobserve.ai/${K}-config" openobserve.ai/org-wide-kinds- >/dev/null 2>&1 || true
