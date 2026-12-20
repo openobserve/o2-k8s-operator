@@ -184,3 +184,18 @@ immutable; deleting the resources removes them from the server.
 
 The `PrometheusRule` CRD (prometheus-operator v0.81.0) is installed into kind
 for the binding, which creates its alert disabled (`defaults.enabled: false`).
+
+## Organization and fleet kinds (`orgkinds.sh`, `remote-org.sh`)
+
+`run.sh` ends with `orgkinds.sh`, against the in-cluster OSS and Enterprise servers only: every org kind is refused
+on a default install; after `config.orgKinds={all}` (Helm) or the ConfigMap patch (manifests) and the consent
+annotation, it checks OrgSettings (one field written, a UI-set field kept, a second object refused, Observe mode
+leaving the body hash unchanged with `Drifted=True`, delete leaving the values), AlertCalibrationConfig and
+FleetSettings with `resetOnDelete` false and true, OncallRoutingConfig by `defaultTeamRef`, the fleet kinds
+(validation failure, versions 1 and 2, `ConfigInUse`, token in its Secret, revoked on delete), `EnterpriseRequired`
+on OSS, and `KindDisabled` after turning the setting off. `OPERATOR_IMAGE` tags the operator image, so parallel runs
+on one Docker daemon do not overwrite each other's build.
+
+On shared servers `remote-org.sh` writes nothing org-wide: it checks that the webhook refuses the kinds while the
+setting is off, then, with `config.orgKindsObserveOnly=true`, applies Observe fixtures and asserts the sha256 of the
+settings, alert calibration, fleet settings and routing GET bodies is unchanged before, during and after.

@@ -1,0 +1,40 @@
+---
+page_title: "FleetSettings"
+subcategory: "Resources"
+description: |-
+  An organization's fleet management settings; an opt-in org-wide kind, Enterprise v1.2.0.
+---
+
+# FleetSettings ({{ .Group }}/{{ .Version }})
+
+A `FleetSettings` manages the collector version fleets should run, the
+components collector configurations may not use, and the defaults every fleet
+inherits.
+
+- **Requires OpenObserve Enterprise v1.2.0 or later with fleet management on**
+  (`O2_FLEET_ENABLED`, the default). Open source gives `EnterpriseRequired`;
+  with fleet management off the server refuses writes and the reason is
+  `FeatureDisabled`.
+- **Off by default**, like every org-wide kind. See
+  [Organization and fleet kinds](../guides/org-kinds.md).
+- The server's PUT replaces every field, and so does the operator: an unset
+  field is the server's built-in default. One per organization;
+  `managementPolicy: Observe` only reads and reports drift.
+- `restrictedComponents` are matched by the server ignoring case and `_`, so
+  `otlp_http` and `otlphttp` are the same and the webhook refuses listing both.
+- **Delete leaves the settings as they are** unless `resetOnDelete: true`,
+  which writes the defaults.
+
+Short names: {{ range $i, $n := .ShortNames }}{{ if $i }}, {{ end }}`{{ $n }}`{{ end }}. Scope: {{ .Scope }}.
+
+## Example Usage
+
+{{ example "examples/fleetsettings/fleet-settings.yaml" }}
+
+## Spec
+
+{{ fields }}
+
+## Status
+
+{{ status }}

@@ -1,0 +1,32 @@
+# The owner of the credentials consents to org-wide kinds on this Config; without the annotation they are refused.
+apiVersion: openobserve.ai/v1alpha1
+kind: Config
+metadata:
+  name: openobserve-org-admin
+  namespace: o2operator
+  annotations:
+    openobserve.ai/org-wide-kinds: org
+spec:
+  endpoint: https://openobserve.example.com
+  organization: default
+  credentialsSecretRef:
+    name: openobserve-credentials
+    key: password
+---
+# Observe mode only reads the settings and reports in the Drifted condition which of these differ from the server;
+# switch managementPolicy to Enforce to write them. Only the fields set here are managed.
+apiVersion: openobserve.ai/v1alpha1
+kind: OrgSettings
+metadata:
+  name: default-org
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-org-admin
+  managementPolicy: Observe
+  scrapeInterval: 15
+  traceIdFieldName: trace_id
+  crossLinks:
+  - name: Trace
+    url: https://tracing.example.com/trace/{trace_id}
+    fields: [trace_id]

@@ -1,0 +1,39 @@
+# The owner of the credentials consents to org-wide kinds on this Config; without the annotation they are refused.
+apiVersion: openobserve.ai/v1alpha1
+kind: Config
+metadata:
+  name: openobserve-org-admin
+  namespace: o2operator
+  annotations:
+    openobserve.ai/org-wide-kinds: org
+spec:
+  endpoint: https://openobserve-enterprise.example.com
+  organization: default
+  credentialsSecretRef:
+    name: openobserve-credentials
+    key: password
+---
+# Enterprise v1.2.0. The yaml is validated by the server and published as version 1; every change is the next version.
+apiVersion: openobserve.ai/v1alpha1
+kind: FleetConfig
+metadata:
+  name: edge-otel
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-org-admin
+  description: Edge collectors
+  message: first version
+  yaml: |
+    receivers:
+      otlp:
+        protocols:
+          grpc: {}
+    exporters:
+      otlphttp:
+        endpoint: https://openobserve.example.com/api/default
+    service:
+      pipelines:
+        logs:
+          receivers: [otlp]
+          exporters: [otlphttp]

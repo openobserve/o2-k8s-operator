@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Organization and fleet kinds (opt-in)
+
+- **New kinds, off by default:** `OrgSettings`, `AlertCalibrationConfig`, `FleetSettings` and `OncallRoutingConfig`
+  (one per organization) and `FleetConfig`, `Fleet` and `FleetToken` (Enterprise v1.2.0 fleet management). A cluster
+  admin enables them with `O2_ENABLE_ORG_KINDS` (Helm `config.orgKinds`); a `Config` must consent with the annotation
+  `openobserve.ai/org-wide-kinds: org`. A disabled kind's webhook refuses it and existing objects report
+  `KindDisabled`; missing consent gives `OrgWideNotAllowed`.
+- **One per organization:** the webhook refuses a second singleton for the same endpoint and organization in any
+  namespace; the controller's check makes the older object win (`DuplicateSingleton`).
+- **Observe mode:** `spec.managementPolicy: Observe` (or `O2_ORG_KINDS_OBSERVE_ONLY=true`, Helm
+  `config.orgKindsObserveOnly`) reads through a client that refuses any method but GET and HEAD, fills
+  `status.observed` and reports a `Drifted` condition.
+- `OrgSettings` manages only the fields set; `AlertCalibrationConfig` and `FleetSettings` reset to the defaults on
+  delete only with `resetOnDelete: true`; `OncallRoutingConfig` clears the default team on delete.
+- `FleetConfig` validates each yaml change and publishes it as the next immutable version (`ValidationFailed`,
+  `ConfigInUse`); `Fleet` sets its overrides and, from `fleetConfigRef`, the version it runs; `FleetToken` writes its
+  token to an owned Secret, rotates by revoking and issuing anew, and revokes on delete.
+
 ## [2.0.0] - UNRELEASED
 
 The operator is open source under the Apache License 2.0 and now works with

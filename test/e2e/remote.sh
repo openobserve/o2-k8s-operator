@@ -1041,6 +1041,10 @@ if [[ "$synthetics" == on ]]; then
   fi
 fi
 
+log "org-wide kinds: refused while off, then Observe-only reads"
+# shellcheck source=remote-org.sh
+source "${root}/test/e2e/remote-org.sh"
+
 if [[ "$edition" != opensource ]]; then
   log "Enterprise kinds: anomaly alert, downtime, regex pattern and association, on-call team and rule, incident integration"
   # shellcheck source=remote-enterprise.sh

@@ -160,3 +160,11 @@ those files, other than the `Config`, against a live server).
 [examples/rejected](examples/rejected/) must be rejected by the webhook.
 [examples/prometheus-rules](examples/prometheus-rules/) needs the
 `PrometheusRule` CRD.
+
+## Organization and fleet kinds (opt-in)
+
+`OrgSettings`, `AlertCalibrationConfig`, `FleetSettings`, `OncallRoutingConfig` (one per organization, with
+`managementPolicy: Observe` to only read) and `FleetConfig`, `Fleet`, `FleetToken` are off unless the operator lists
+them in `O2_ENABLE_ORG_KINDS` and the `Config` carries `openobserve.ai/org-wide-kinds: org`. Prefer Observe first.
+See [references/org-settings-and-fleet.md](references/org-settings-and-fleet.md) and
+[examples/org-kinds](examples/org-kinds/).

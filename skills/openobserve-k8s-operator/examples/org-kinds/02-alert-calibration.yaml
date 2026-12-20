@@ -1,0 +1,30 @@
+# The owner of the credentials consents to org-wide kinds on this Config; without the annotation they are refused.
+apiVersion: openobserve.ai/v1alpha1
+kind: Config
+metadata:
+  name: openobserve-org-admin
+  namespace: o2operator
+  annotations:
+    openobserve.ai/org-wide-kinds: org
+spec:
+  endpoint: https://openobserve-enterprise.example.com
+  organization: default
+  credentialsSecretRef:
+    name: openobserve-credentials
+    key: password
+---
+# Enterprise v1.2.0. Observe mode only reads the config; Enforce writes every field (unset ones are the defaults).
+# resetOnDelete: false leaves the config as it is when the resource is deleted.
+apiVersion: openobserve.ai/v1alpha1
+kind: AlertCalibrationConfig
+metadata:
+  name: default-org
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-org-admin
+  managementPolicy: Observe
+  enabled: true
+  frequencyMinutes: 1440
+  windowMinutes: 43200
+  resetOnDelete: false

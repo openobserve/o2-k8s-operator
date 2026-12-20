@@ -1,0 +1,40 @@
+---
+page_title: "Fleet"
+subcategory: "Resources"
+description: |-
+  A fleet of OpenTelemetry collectors; opt-in, Enterprise v1.2.0.
+---
+
+# Fleet ({{ .Group }}/{{ .Version }})
+
+A `Fleet` manages a group of OpenTelemetry collectors OpenObserve runs over
+OpAMP: its name, its overrides of the organization's fleet defaults, and,
+optionally, the configuration version it runs.
+
+- **Requires OpenObserve Enterprise v1.2.0 or later with fleet management on.**
+- **Off by default**, like every org-wide kind. See [Organization and fleet kinds](../guides/org-kinds.md).
+- `settings` replace the fleet's overrides on every change; a field left out
+  inherits the organization default.
+- `fleetConfigRef` (a `FleetConfig` in the same namespace) or `configId` sets
+  the configuration the fleet runs, at `configVersion` or the latest version the
+  operator published; setting it starts a rollout. The Terraform provider leaves
+  this to the UI; the operator sets it only when the spec names a configuration.
+- `default` is the built-in fleet and cannot be managed. A name that exists
+  gives `FleetExists` until `spec.adopt: true`.
+- **Delete** removes the fleet. The server refuses while it holds collectors or
+  unrevoked enrollment tokens (`FleetInUse`, retried): delete its `FleetToken`s
+  first. Deleting a fleet also removes its revoked tokens.
+
+Short names: {{ range $i, $n := .ShortNames }}{{ if $i }}, {{ end }}`{{ $n }}`{{ end }}. Scope: {{ .Scope }}.
+
+## Example Usage
+
+{{ example "examples/fleet/fleet.yaml" }}
+
+## Spec
+
+{{ fields }}
+
+## Status
+
+{{ status }}

@@ -1,0 +1,40 @@
+---
+page_title: "AlertCalibrationConfig"
+subcategory: "Resources"
+description: |-
+  An organization's alert calibration config; an opt-in org-wide kind, Enterprise v1.2.0.
+---
+
+# AlertCalibrationConfig ({{ .Group }}/{{ .Version }})
+
+An `AlertCalibrationConfig` manages whether OpenObserve periodically reviews an
+organization's alerts for noise, silence and delivery failures, how often, and
+how much history each run reads.
+
+- **Requires OpenObserve Enterprise v1.2.0 or later.** An open source server
+  gives `Ready=False` with reason `EnterpriseRequired`; one running with
+  `O2_ALERT_CALIBRATION_ENABLED=false` gives `FeatureDisabled`.
+- **Off by default**, like every org-wide kind: `O2_ENABLE_ORG_KINDS` and the
+  `Config`'s consent annotation. See [Organization and fleet kinds](../guides/org-kinds.md).
+- Every field is written: an unset field is the server default (enabled, every
+  1440 minutes, over 43200 minutes). One per organization; `managementPolicy:
+  Observe` only reads and reports drift.
+- **Delete leaves the config as it is** unless `resetOnDelete: true`, which
+  writes the defaults. While the feature is switched off nothing can be reset
+  and the resource is released anyway.
+- A GET of an organization nobody configured makes the server store the
+  defaults; that is the only side effect of Observe mode on this kind.
+
+Short names: {{ range $i, $n := .ShortNames }}{{ if $i }}, {{ end }}`{{ $n }}`{{ end }}. Scope: {{ .Scope }}.
+
+## Example Usage
+
+{{ example "examples/alertcalibration/alert-calibration.yaml" }}
+
+## Spec
+
+{{ fields }}
+
+## Status
+
+{{ status }}

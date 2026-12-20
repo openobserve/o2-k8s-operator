@@ -412,6 +412,11 @@ func main() {
 		os.Exit(1)
 	}
 
+	if err = setupOrgKinds(mgr, enableWebhooks, resyncInterval); err != nil {
+		setupLog.Error(err, "unable to set up the org-wide kinds")
+		os.Exit(1)
+	}
+
 	// Register webhooks if enabled
 	if enableWebhooks {
 		setupLog.Info("setting up webhooks")

@@ -67,6 +67,12 @@ data:
   # spec.namespaceSelector (comma-separated, "*" for all). Empty: every binding reads only its own namespace.
   O2_PROMRULE_CROSS_NAMESPACE_BINDINGS: ""
 
+  # Org-wide kinds (OrgSettings, AlertCalibrationConfig, FleetSettings, OncallRoutingConfig, FleetConfig, Fleet, FleetToken)
+  # are off unless listed here: "all" or a comma list of kind names. Any other value stops the operator at startup.
+  O2_ENABLE_ORG_KINDS: ""
+  # "true" forces Observe mode on every org kind: the singletons only read, the fleet kinds write nothing.
+  O2_ORG_KINDS_OBSERVE_ONLY: "false"
+
   # How long a resolved organization identifier is reused before /api/organizations is listed again
   # (Default: 5m; 0 turns the cache off)
   # O2_ORG_CACHE_TTL: "5m"

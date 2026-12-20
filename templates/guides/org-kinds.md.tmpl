@@ -1,0 +1,111 @@
+---
+page_title: "Organization and fleet kinds"
+subcategory: "Guides"
+description: |-
+  The opt-in org-wide kinds: OrgSettings, AlertCalibrationConfig, FleetSettings, OncallRoutingConfig, FleetConfig, Fleet and FleetToken.
+---
+
+# Organization and fleet kinds
+
+Seven kinds change things that belong to a whole OpenObserve organization
+rather than to one team: the four singletons
+[`OrgSettings`](../resources/org_settings.md),
+[`AlertCalibrationConfig`](../resources/alert_calibration_config.md),
+[`FleetSettings`](../resources/fleet_settings.md) and
+[`OncallRoutingConfig`](../resources/oncall_routing_config.md), and the fleet
+kinds [`FleetConfig`](../resources/fleet_config.md),
+[`Fleet`](../resources/fleet.md) and [`FleetToken`](../resources/fleet_token.md).
+A namespace user who may create them can change every team's experience, so
+they are off unless two people agree: the cluster admin and the owner of the
+credentials.
+
+## Turning them on
+
+**The cluster admin** lists the kinds in `O2_ENABLE_ORG_KINDS`:
+
+```bash
+helm upgrade o2-k8s-operator openobserve/o2-k8s-operator --reuse-values \
+  --set 'config.orgKinds={OrgSettings,FleetConfig,Fleet,FleetToken}'   # or {all}
+```
+
+With manifests, set `O2_ENABLE_ORG_KINDS` in the ConfigMap
+`openobserve-operator-config` (`"all"` or a comma list) and restart the
+operator. A value it does not know stops the operator at startup.
+
+A kind that is off is refused by its webhook on create and on spec changes,
+naming the setting. Objects that exist while it is off report `Ready=False`
+with reason `KindDisabled`: nothing is read or written and the finalizer stays.
+Turn the kind on again to manage or delete them, or remove the finalizer by
+hand and OpenObserve keeps its state.
+
+**The owner of the credentials** consents on the `Config`:
+
+```yaml
+metadata:
+  annotations:
+    openobserve.ai/org-wide-kinds: org
+```
+
+Without it the webhook refuses the object, naming the `Config` and the
+annotation, and the controller reports `OrgWideNotAllowed` without contacting
+the server. The same annotation carries `identity` for the identity kinds.
+
+`FleetToken` also writes a Secret, which needs the separate Secret-write grant
+(`rbac.secretsWrite=true` or `manifests/06-secrets-write.yaml`); see
+[Security](security.md).
+
+## One per organization
+
+An organization has one set of settings, one alert calibration config, one set
+of fleet settings and one routing config. The operator keys each singleton by
+its `Config`'s endpoint (scheme and host lowercased, no trailing slash) and the
+organization. The webhook refuses a second object of the kind for the same key
+in any namespace, naming the one that holds it. The controller checks again
+after resolving the organization, which also covers installs without webhooks
+and two creates racing: the older object (creation time, then namespace/name)
+wins, and the other reports `DuplicateSingleton` and writes nothing.
+
+## Observe mode
+
+Every singleton has `spec.managementPolicy`: `Enforce` (the default) writes,
+`Observe` only reads. In Observe mode the operator uses a client whose
+transport refuses every method but GET and HEAD before anything is sent. It
+writes `status.observed` (the managed fields as the server has them) and a
+`Drifted` condition listing the fields that differ from the spec, and `Ready`
+has reason `Observed`. `O2_ORG_KINDS_OBSERVE_ONLY=true` (Helm
+`config.orgKindsObserveOnly`) forces Observe mode on every singleton whatever
+the spec says; the fleet kinds have no Observe mode, so under it they report
+`ObserveOnly` and write nothing.
+
+## What delete does
+
+| Kind | On delete |
+|---|---|
+| `OrgSettings` | Nothing: the server cannot reset settings, and several defaults come from its environment |
+| `AlertCalibrationConfig` | Nothing, unless `resetOnDelete: true`, which writes the defaults |
+| `FleetSettings` | Nothing, unless `resetOnDelete: true`, which writes the defaults |
+| `OncallRoutingConfig` | Clears the default team; delete it before the team, which the server keeps while it is the default |
+| `FleetConfig` | Deletes the configuration; while a fleet uses it the server refuses (`ConfigInUse`, retried) |
+| `Fleet` | Deletes the fleet; the server refuses while it has collectors or unrevoked tokens (`FleetInUse`, retried) |
+| `FleetToken` | Revokes the token |
+
+An object in Observe mode, or one that never wrote, changes nothing on delete.
+
+## Why fleet tokens are revoked, not deleted
+
+OpenObserve has no delete for an enrollment token, only revoke, which also
+disconnects the collectors that enrolled with it. A revoked token stays listed,
+with its name taken, until its fleet is deleted (for the built-in `default`
+fleet, never). So the operator revokes on delete, and a rotation (raise
+`rotateToken`) revokes the old token and issues a new one named
+`<name>-r<rotateToken>`. The token is shown only once, at creation: if its
+Secret is lost the resource reports `TokenLost` and the way out is a rotation.
+
+## Editions
+
+| Kind | Open source | Enterprise |
+|---|---|---|
+| `OrgSettings` | Yes (`claimParserFunction` needs Enterprise) | Yes |
+| `AlertCalibrationConfig` | `EnterpriseRequired` | v1.2.0; `FeatureDisabled` with `O2_ALERT_CALIBRATION_ENABLED=false` |
+| `FleetSettings`, `FleetConfig`, `Fleet`, `FleetToken` | `EnterpriseRequired` | v1.2.0; `FeatureDisabled` with `O2_FLEET_ENABLED=false` (reads still work, writes are refused) |
+| `OncallRoutingConfig` | `EnterpriseRequired` | v1.2.0 with on-call on |
