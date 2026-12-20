@@ -19,10 +19,10 @@ for doc in "OrgSettings|scrapeInterval: 15" "FleetConfig|yaml: 'x'"; do
   if [[ "$out" == *"O2_ENABLE_ORG_KINDS"* ]]; then pass "org: ${k} refused by the webhook while off"; else failc "org: ${k} not refused for the setting: ${out:0:200}"; fi
 done
 
-# A rolled-out pod is not yet behind the webhook Service; probe with a server dry-run until the API server reaches it.
+# The Service can still route to a pod that stopped listening right after a restart, so ten probes in a row must succeed.
 org_wait_webhook() {
-  local i out
-  for i in $(seq 1 90); do
+  local i out ok=0
+  for i in $(seq 1 120); do
     if out=$(kubectl -n "$ns" apply --dry-run=server -f - 2>&1 <<YAML
 apiVersion: openobserve.ai/v1alpha1
 kind: Function
@@ -30,11 +30,28 @@ metadata: {name: ${K}-webhook-probe}
 spec: {configRef: {name: ${K}-config}, name: ${P}_webhook_probe, function: "."}
 YAML
     ) || [[ "$out" != *"failed calling webhook"* ]]; then
-      return 0
+      ok=$((ok + 1))
+      [[ $ok -ge 10 ]] && return 0
+    else
+      ok=0
     fi
     sleep 1
   done
-  failc "org: the webhook was not reachable 90s after the restart"
+  failc "org: the webhook was not steadily reachable 120s after the restart"
+}
+
+# org_kubectl ARGS...: kubectl -n ns ARGS with stdin, retried while the webhook cannot be reached; prints the last output.
+org_kubectl() {
+  local in out rc i
+  in=$(cat)
+  for i in $(seq 1 30); do
+    out=$(kubectl -n "$ns" "$@" 2>&1 <<<"$in") && { printf '%s' "$out"; return 0; }
+    rc=$?
+    [[ "$out" == *"failed calling webhook"* ]] || break
+    sleep 2
+  done
+  printf '%s' "$out"
+  return "$rc"
 }
 
 log "org-wide kinds (b): Observe only, nothing written"
@@ -44,7 +61,7 @@ helm upgrade "$release" "$chart" --namespace "$ns" --reuse-values \
   --wait --timeout 5m >/dev/null
 kubectl -n "$ns" rollout status "deploy/${release}" --timeout=180s >/dev/null
 org_wait_webhook
-kubectl -n "$ns" annotate "config.openobserve.ai/${K}-config" openobserve.ai/org-wide-kinds=org --overwrite >/dev/null
+org_kubectl annotate "config.openobserve.ai/${K}-config" openobserve.ai/org-wide-kinds=org --overwrite </dev/null >/dev/null
 call GET "/api/${org}/settings"
 scrape=$(jq -r '(.data.scrape_interval // 15) + 1' <<<"$BODY" 2>/dev/null || echo 16)
 call GET "/api/v2/${org}/alert_calibration/config"
@@ -70,7 +87,7 @@ apiVersion: openobserve.ai/v1alpha1
 kind: OncallRoutingConfig
 metadata: {name: ${K}-routing}
 spec: {configRef: {name: ${K}-config}, managementPolicy: Observe, defaultTeamId: ${P}_no_such_team}"
-if out=$(kubectl -n "$ns" apply -f - 2>&1 <<<"$org_fixtures"); then
+if out=$(org_kubectl apply -f - <<<"$org_fixtures"); then
   for res in "orgsettings.openobserve.ai/${K}-orgsettings" "alertcalibrationconfigs.openobserve.ai/${K}-calibration" \
     "fleetsettings.openobserve.ai/${K}-fleetsettings" "oncallroutingconfigs.openobserve.ai/${K}-routing"; do
     reason=""
