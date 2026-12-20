@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	neturl "net/url"
+	"strconv"
 	"strings"
 
 	o2operator "github.com/openobserve/o2-k8s-operator/v2/api/v1"
@@ -149,7 +150,7 @@ func RedactDestinationSecrets(spec *o2operator.OpenObserveDestinationSpec, notes
 	}
 }
 
-// KeepDestinationSecrets fills each SecretPlaceholder of spec from server, the stored destination; it refuses when spec's endpoint is not the server's.
+// KeepDestinationSecrets fills each SecretPlaceholder of spec from server, the stored destination; it refuses when spec's endpoint is not the server's or its TLS is weaker.
 func KeepDestinationSecrets(spec *o2operator.OpenObserveDestinationSpec, server o2operator.OpenObserveDestinationSpec) error {
 	held := destinationPlaceholders(*spec)
 	if len(held) == 0 {
@@ -165,6 +166,12 @@ func KeepDestinationSecrets(spec *o2operator.OpenObserveDestinationSpec, server 
 	}
 	if !strings.EqualFold(spec.AWSRegion, server.AWSRegion) {
 		changed = append(changed, "spec.awsRegion")
+	}
+	if transportWeakened("skip_tls_verify", "", strconv.FormatBool(spec.SkipTLSVerify), true, strconv.FormatBool(server.SkipTLSVerify), true) {
+		changed = append(changed, "spec.skipTlsVerify")
+	}
+	for _, p := range transportQueryChanges(spec.URL, server.URL) {
+		changed = append(changed, "spec.url?"+p)
 	}
 	if len(changed) > 0 {
 		return endpointChangedError(held, changed)

@@ -28,6 +28,11 @@ data. The operator records which one in `status.destinationCategory`.
 uses it. A spec that still holds `REDACTED_BY_O2_EXPORT`, as `o2 export`
 writes header, metadata and URL credentials, is refused by the webhook and
 never written: the resource reports `UnresolvedCredentials` naming each field.
+`o2 apply` fills the placeholders from the server unless the URL's scheme,
+host, port or user name, or the SNS topic or region, changed, or TLS got
+weaker: `skipTlsVerify` turned on, or a URL `tls`, `ssl` or `sslmode`
+parameter lowered. Put the real credentials in the file to apply such a
+change.
 
 Short names: `o2dest`, `o2destination`. Scope: Namespaced.
 
