@@ -26,8 +26,16 @@ A `FleetConfig` manages a collector configuration and publishes its versions.
   resource reports `UnresolvedCredentials` naming each path. Put the real
   value or an `${env:...}` / `${file:...}` reference there; `o2 apply` instead
   fills the placeholders from the server, unless an endpoint of the YAML moved
-  to another scheme, host, port or user name. Every document of multi-document
-  YAML is checked. An `${env:...}` or `${file:...}` reference in an endpoint is
+  to another scheme, host, port or user name, or its TLS got weaker: a
+  disabling setting (`insecure`, `insecure_skip_verify` and the like) turned on
+  or added, an enabling one (`tls_enabled`, `verify` and the like) turned off
+  or removed, a non-empty `tls`/`ssl`/`tls_settings`/`tls_config` mapping
+  removed or emptied, `min_version` lowered, a URL's `sslmode`, `tls`, `ssl` or
+  `encrypt` parameter lowered, or any trust anchor or peer name (`ca_file`,
+  `ca_pem`, `ca`, `server_name_override` and the like) changed, added or
+  removed. The whole document is compared, since a shared authenticator's
+  token can go to any exporter; put the real credentials in the file to apply
+  such a change. Every document of multi-document YAML is checked. An `${env:...}` or `${file:...}` reference in an endpoint is
   compared exactly (another variable can resolve to another host); only literal
   scheme and host text ignores case.
 - **Export redaction is classification-based, so review exported YAML before

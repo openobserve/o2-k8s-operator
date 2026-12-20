@@ -462,7 +462,7 @@ func restoreFleetDoc(doc, have *yaml.Node, i, n int) error {
 	if have == nil {
 		return fmt.Errorf("the server has no value for %s at %s; put the real credential in the file", SecretPlaceholder, strings.Join(held, ", "))
 	}
-	if changed := fleetEndpointChanges(doc, have); len(changed) > 0 {
+	if changed := append(fleetEndpointChanges(doc, have), fleetTransportChanges(doc, have)...); len(changed) > 0 {
 		for k, p := range changed {
 			changed[k] = fleetDocPath(i, n, strings.Split(p, "\x00"))
 		}

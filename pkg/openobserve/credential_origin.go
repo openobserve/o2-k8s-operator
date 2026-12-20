@@ -44,19 +44,20 @@ func SameCredentialOrigin(file, server string) bool {
 	return fu.origin().sameAs(su.origin())
 }
 
-// endpointChangedError refuses to copy the server's credentials into fields whose endpoint moved; it names fields, never values.
+// endpointChangedError refuses to copy the server's credentials where the endpoint moved or TLS weakened; it names fields, never values.
 func endpointChangedError(held, changed []string) error {
 	sort.Strings(changed)
-	verb, point := "holds", "differs"
+	verb, point, weaken := "holds", "differs", "weakens"
 	if len(held) > 1 {
 		verb = "hold"
 	}
 	if len(changed) > 1 {
-		point = "differ"
+		point, weaken = "differ", "weaken"
 	}
-	return fmt.Errorf("%s %s %s, but %s %s from the server's endpoint (scheme, host, port or user name), so the server's "+
-		"credentials are not copied to it; put the real credentials in the file", strings.Join(held, ", "), verb, SecretPlaceholder,
-		strings.Join(changed, ", "), point)
+	return fmt.Errorf("%s %s %s, but %s %s from the server's endpoint (scheme, host, port or user name) or %s its TLS "+
+		"(verification or encryption turned off or lowered, or another CA or server name), so the server's credentials are not "+
+		"copied to it; put the real credentials in the file", strings.Join(held, ", "), verb, SecretPlaceholder,
+		strings.Join(changed, ", "), point, weaken)
 }
 
 // splitAuthority cuts host and port off a URL authority; the port is digits, references or both, and a colon inside a reference is no cut.

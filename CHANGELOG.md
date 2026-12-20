@@ -36,6 +36,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   browser step URL origin or cookie domain; the new `KeepDestinationSecrets` refuses a changed URL origin, SNS topic
   or region, fills only the withheld URL parts, and refuses a header or metadata value the server does not have.
   Errors name fields, never values.
+- **Withheld credentials are never restored over weaker TLS** (`pkg/openobserve`, used by `o2 apply`). Restoring
+  compared only the endpoint's origin, so a `FleetConfig` that kept its endpoint but set `tls.insecure: true` got the
+  server's credentials, which then travelled in clear text or to an unverified peer. `FleetConfigYAMLRestore` now
+  refuses, naming each path, when any document setting that disables security (`insecure`, `insecure_skip_verify`,
+  `skip_verify`, `disable_tls`, `ignore_cert*` and the like) turns on or is added, one that enables it (`tls_enabled`,
+  `use_tls`, `ssl`, `verify`, `verify_ssl` and the like) turns off or is removed, a non-empty `tls`/`ssl`/
+  `tls_settings`/`tls_config` mapping is removed, emptied or replaced by a scalar, `min_version` is lowered, a URL's
+  `sslmode`/`tls`/`ssl`/`encrypt` parameter is lowered, or a trust anchor or peer name (`ca_file`, `ca_pem`, `ca`,
+  `ca_cert*`, `server_name`, `server_name_override`, `insecure_server_name`) changes, is added or is removed; a value
+  given by reference counts as weaker. `KeepDestinationSecrets` refuses `skipTlsVerify` false to true and the same URL
+  parameters. Strengthening (`insecure` true to false, `sslmode` raised) still restores.
 - **Multi-document collector yaml is handled whole.** Redaction, restore and the webhook and controller placeholder
   checks read every document (`yaml.Decoder`), keep their order and separators, and name a later document's paths as
   `spec.yaml:<path> (document N)`; before, a credential in a later document was exported in clear and passed the
