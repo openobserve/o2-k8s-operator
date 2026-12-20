@@ -16,6 +16,7 @@ import (
 
 	o2operator "github.com/openobserve/o2-k8s-operator/v2/api/v1"
 	"github.com/openobserve/o2-k8s-operator/v2/internal/configref"
+	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
 )
 
 const orgWebhookConsentAnnotation = "openobserve.ai/org-wide-kinds"
@@ -403,7 +404,7 @@ func fleetConfigSpecErrors(fc *o2operator.OpenObserveFleetConfig) []string {
 	if strings.TrimSpace(fc.Spec.YAML) == "" {
 		errs = append(errs, "spec.yaml: must not be empty")
 	}
-	return errs
+	return append(errs, placeholderErrors(openobserve.FleetConfigPlaceholderPaths(fc.Spec))...)
 }
 
 // fleetSpecErrors mirrors terraform's openobserve_fleet validators.

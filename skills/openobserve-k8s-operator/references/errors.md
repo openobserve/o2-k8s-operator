@@ -26,6 +26,7 @@ condition (`kubectl describe`).
 | `OpenObserveConfig '...' is not ready` | The Config is not Ready | Fix the Config first |
 | `Failed to connect to OpenObserve` | Server unreachable at admission (alerts, templates, destinations) | Fix connectivity, re-apply |
 | `spec.name is the object's name in OpenObserve and cannot be changed` | Rename attempted | New resource, delete the old |
+| `UnresolvedCredentials` / `still holds REDACTED_BY_O2_EXPORT from o2 export` | A `FleetConfig`, `Destination` or `Synthetic` from `o2 export` still has a withheld credential; the operator never sends a placeholder | Put the real value (a Secret name for a Synthetic, an `${env:...}` reference in collector yaml) there, or apply the file with `o2 apply`, which keeps the server's values |
 | `failed calling webhook` ... `connection refused` | Operator not yet behind its Service (seconds after install) or not running | Wait / check pods |
 | `failed calling webhook` ... `x509` | `caBundle` does not match the serving cert | Helm: delete `<fullname>-webhook-cert`, `helm upgrade`; cert-manager: check the Certificate |
 
@@ -101,7 +102,7 @@ condition (`kubectl describe`).
 | `StreamNotFound` (association) | Create the stream with a `Stream` or ingest into it; retried every 30s |
 | `SecretError` (OncallTeam) | A person's `emailFrom` Secret or key is missing in the team's namespace |
 | `Refused` (on-call) | OpenObserve's message says why: a member who is not a user, a rotation a policy still names, a path another rule claims |
-| `SecretNotOwned` (IncidentIntegration) | `tokenSecretRef` names a Secret the operator did not create; name a new Secret |
+| `SecretNotOwned` (IncidentIntegration) | `tokenSecretRef` names a Secret the operator did not create, or it was replaced by one before the write; name a new Secret |
 | `SecretWriteForbidden` (IncidentIntegration) | Secret writes are off by default; set Helm `rbac.secretsWrite=true` or apply `manifests/06-secrets-write.yaml` (`deploy.sh --enable-secret-write`); nothing was created meanwhile |
 | `TokenUnavailable` | The Config's account may not rotate the integration's token, so the server withholds it |
 

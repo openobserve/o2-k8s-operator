@@ -91,6 +91,9 @@ func (v *DestinationValidator) Handle(ctx context.Context, req admission.Request
 			"deletionTimestamp", destination.DeletionTimestamp)
 		return admission.Allowed("")
 	}
+	if errs := placeholderErrors(openobserve.PlaceholderPaths(destination.Spec)); len(errs) > 0 {
+		return admission.Denied("Validation failed:\n" + strings.Join(errs, "\n"))
+	}
 
 	// Perform comprehensive validation
 	log.Info("Starting comprehensive destination validation",

@@ -433,3 +433,12 @@ func (v *ValidationUtils) ValidateContextAttributes(attributes map[string]string
 
 	return nil
 }
+
+// placeholderErrors refuses each field that still holds an export's placeholder, which the controller would refuse to sync.
+func placeholderErrors(paths []string) []string {
+	errs := make([]string, 0, len(paths))
+	for _, p := range paths {
+		errs = append(errs, fmt.Sprintf("%s: still holds %s from o2 export; put the real credential here, or name the Secret that holds it", p, openobserve.SecretPlaceholder))
+	}
+	return errs
+}

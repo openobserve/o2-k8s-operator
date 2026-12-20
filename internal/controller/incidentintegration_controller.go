@@ -215,7 +215,7 @@ func (r *IncidentIntegrationReconciler) secretCurrent(ctx context.Context, ii *o
 	if err := r.Get(ctx, types.NamespacedName{Namespace: ii.Namespace, Name: ref.Name}, sec); err != nil {
 		return false
 	}
-	return ii.Status.TokenSecret == ref.Name && sec.Annotations["openobserve.ai/integration-id"] == id &&
+	return ii.Status.TokenSecret == ref.Name && metav1.IsControlledBy(sec, ii) && sec.Annotations["openobserve.ai/integration-id"] == id &&
 		len(sec.Data[orDefault(ref.TokenKey, "token")]) > 0
 }
 
@@ -225,38 +225,12 @@ func (r *IncidentIntegrationReconciler) writeSecret(ctx context.Context, ii *o2o
 	if ref == nil {
 		return nil
 	}
-	sec := &corev1.Secret{}
-	key := types.NamespacedName{Namespace: ii.Namespace, Name: ref.Name}
-	err := r.Get(ctx, key, sec)
-	create := errors.IsNotFound(err)
-	if err != nil && !create {
-		return err
-	}
-	if create {
-		sec = &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: ref.Name, Namespace: ii.Namespace,
-			Labels: map[string]string{"app.kubernetes.io/managed-by": "o2-k8s-operator"}}, Type: corev1.SecretTypeOpaque}
-		if err := controllerutil.SetControllerReference(ii, sec, r.Scheme); err != nil {
-			return err
-		}
-	}
-	if sec.Annotations == nil {
-		sec.Annotations = map[string]string{}
-	}
-	sec.Annotations["openobserve.ai/integration-id"] = id
-	sec.Data = map[string][]byte{
+	data := map[string][]byte{
 		orDefault(ref.TokenKey, "token"): []byte(token),
 		orDefault(ref.URLKey, "url"):     []byte(openobserve.IncidentEventsPath(org, token)),
 	}
-	if create {
-		err = r.Create(ctx, sec)
-	} else {
-		err = r.Update(ctx, sec)
-	}
-	if err = secretWriteError(ref.Name, err); err != nil {
-		if _, ok := err.(*blocked); ok {
-			return err
-		}
-		return fmt.Errorf("failed to write the token to Secret %s: %w", ref.Name, err)
+	if err := writeOwnedSecret(ctx, r.Client, r.Scheme, ii, ref.Name, map[string]string{"openobserve.ai/integration-id": id}, data); err != nil {
+		return err
 	}
 	ii.Status.TokenSecret = ref.Name
 	return nil

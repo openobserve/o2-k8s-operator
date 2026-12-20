@@ -92,6 +92,9 @@ func TestSyntheticSpecFromServerNeverExportsCredentials(t *testing.T) {
 		spec.Variables[0].ValueFrom == nil || spec.WaitBeforeRetrySecs != nil || spec.AlertIfFails == nil || *spec.AlertIfFails != 3 {
 		t.Fatalf("unexpected spec %s", raw)
 	}
+	if got := strings.Join(PlaceholderPaths(spec), " "); got != "spec.auth.secretRef.name spec.config.headers[0].value spec.cookies[0].valueFrom.name spec.variables[0].valueFrom.name" {
+		t.Fatalf("placeholder paths = %s", got)
+	}
 	secret := 0
 	for _, n := range notes {
 		if n.Secret {

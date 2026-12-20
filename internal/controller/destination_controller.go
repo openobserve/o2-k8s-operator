@@ -129,6 +129,14 @@ func (r *DestinationReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		}
 	}
 
+	if b := unresolvedCredentials(openobserve.PlaceholderPaths(destination.Spec)); b != nil {
+		r.setCondition(destination, "Ready", metav1.ConditionFalse, b.reason, b.msg)
+		if err := r.Status().Update(ctx, destination); err != nil && !errors.IsConflict(err) {
+			return ctrl.Result{}, err
+		}
+		return ctrl.Result{}, nil
+	}
+
 	// Validate destination configuration
 	if err := r.validateDestination(destination); err != nil {
 		log.Error(err, "Destination validation failed")

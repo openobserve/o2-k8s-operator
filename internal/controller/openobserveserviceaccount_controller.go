@@ -189,7 +189,7 @@ func (r *ServiceAccountReconciler) storeToken(ctx context.Context, sa *o2operato
 		return nil
 	}
 	data := map[string][]byte{key: []byte(token), orDefault(ref.UsernameKey, "username"): []byte(email)}
-	if err := identityWriteSecret(ctx, r.Client, r.Scheme, sa, ref.Name, serviceAccountSecretAnn, email, data); err != nil {
+	if err := writeOwnedSecret(ctx, r.Client, r.Scheme, sa, ref.Name, map[string]string{serviceAccountSecretAnn: email}, data); err != nil {
 		return err
 	}
 	sa.Status.TokenSecret = ref.Name

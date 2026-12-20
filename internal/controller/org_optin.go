@@ -519,47 +519,13 @@ func orgTokenSecretCheck(ctx context.Context, c client.Client, owner metav1.Obje
 	return secretWriteError(name, c.Update(ctx, sec, client.DryRunAll))
 }
 
-// orgTokenSecretHolds reports whether the Secret holds a token for the token ID under the annotation.
-func orgTokenSecretHolds(ctx context.Context, c client.Reader, ns, name, key, annotation, id string) bool {
+// orgTokenSecretHolds reports whether the owned Secret holds a token for the token ID under the annotation.
+func orgTokenSecretHolds(ctx context.Context, c client.Reader, owner metav1.Object, name, key, annotation, id string) bool {
 	sec := &corev1.Secret{}
-	if err := c.Get(ctx, types.NamespacedName{Namespace: ns, Name: name}, sec); err != nil {
+	if err := c.Get(ctx, types.NamespacedName{Namespace: owner.GetNamespace(), Name: name}, sec); err != nil {
 		return false
 	}
-	return sec.Annotations[annotation] == id && len(sec.Data[key]) > 0
-}
-
-// orgWriteTokenSecret stores token under key in a Secret owned by owner, creating it when missing.
-func orgWriteTokenSecret(ctx context.Context, c client.Client, scheme *runtime.Scheme, owner client.Object, name, key, annotation, id, token string) error {
-	sec := &corev1.Secret{}
-	err := c.Get(ctx, types.NamespacedName{Namespace: owner.GetNamespace(), Name: name}, sec)
-	create := errors.IsNotFound(err)
-	if err != nil && !create {
-		return err
-	}
-	if create {
-		sec = &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: owner.GetNamespace(),
-			Labels: map[string]string{"app.kubernetes.io/managed-by": "o2-k8s-operator"}}, Type: corev1.SecretTypeOpaque}
-		if err := controllerutil.SetControllerReference(owner, sec, scheme); err != nil {
-			return err
-		}
-	}
-	if sec.Annotations == nil {
-		sec.Annotations = map[string]string{}
-	}
-	sec.Annotations[annotation] = id
-	sec.Data = map[string][]byte{key: []byte(token)}
-	if create {
-		err = c.Create(ctx, sec)
-	} else {
-		err = c.Update(ctx, sec)
-	}
-	if err = secretWriteError(name, err); err != nil {
-		if _, ok := err.(*blocked); ok {
-			return err
-		}
-		return fmt.Errorf("failed to write the token to Secret %s: %w", name, err)
-	}
-	return nil
+	return metav1.IsControlledBy(sec, owner) && sec.Annotations[annotation] == id && len(sec.Data[key]) > 0
 }
 
 func firstNonEmpty(vs ...string) string {

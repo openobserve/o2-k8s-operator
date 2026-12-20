@@ -32,6 +32,21 @@ func IsSecretPlaceholder(s string) bool {
 	return strings.Contains(s, SecretPlaceholder)
 }
 
+// PlaceholderPaths lists the fields of spec, as paths such as spec.headers.Authorization, whose strings still hold SecretPlaceholder.
+func PlaceholderPaths(spec interface{}) []string {
+	raw, err := json.Marshal(spec)
+	if err != nil {
+		return nil
+	}
+	var v interface{}
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return nil
+	}
+	var out []string
+	walkPlaceholders(v, "spec", &out)
+	return out
+}
+
 // jsonObject returns m[key] as an object, or nil.
 func jsonObject(m map[string]interface{}, key string) map[string]interface{} {
 	v, _ := m[key].(map[string]interface{})
@@ -115,6 +130,23 @@ func sortedKeys[V any](m map[string]V) []string {
 	}
 	sort.Strings(keys)
 	return keys
+}
+
+func walkPlaceholders(v interface{}, at string, out *[]string) {
+	switch x := v.(type) {
+	case string:
+		if IsSecretPlaceholder(x) {
+			*out = append(*out, at)
+		}
+	case map[string]interface{}:
+		for _, k := range sortedKeys(x) {
+			walkPlaceholders(x[k], at+"."+k, out)
+		}
+	case []interface{}:
+		for i, item := range x {
+			walkPlaceholders(item, fmt.Sprintf("%s[%d]", at, i), out)
+		}
+	}
 }
 
 // isDefaultFolder reports whether a folder name or ID is the organization's default folder.

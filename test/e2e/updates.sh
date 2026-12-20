@@ -62,4 +62,19 @@ for res in function/basic-transformation pipeline/sql-query-pipeline1; do
     echo "ok      ${res}: spec.name change refused"
   fi
 done
+dest=destination/webhook-alert-dest
+dest_before=$(api /api/default/alerts/destinations/webhook-alert-dest | jq -c '.headers')
+if out=$(kubectl -n "$ns" patch "$dest" --type=merge -p '{"spec":{"headers":{"Authorization":"REDACTED_BY_O2_EXPORT"}}}' 2>&1); then
+  echo "FAIL    ${dest}: a header holding the export placeholder was accepted"; rc=1
+elif [[ "$out" == *"spec.headers.Authorization: still holds REDACTED_BY_O2_EXPORT"* ]]; then
+  echo "ok      ${dest}: a header holding the export placeholder refused"
+else
+  echo "FAIL    ${dest}: placeholder refused for another reason: ${out}"; rc=1
+fi
+dest_after=$(api /api/default/alerts/destinations/webhook-alert-dest | jq -c '.headers')
+if [[ "$dest_before" == "$dest_after" ]]; then
+  echo "ok      ${dest}: server headers unchanged"
+else
+  echo "FAIL    ${dest}: server headers ${dest_before} -> ${dest_after}"; rc=1
+fi
 exit "$rc"

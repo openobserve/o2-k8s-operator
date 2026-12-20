@@ -210,6 +210,12 @@ func TestDestinationExportNamesAndRedactsSecrets(t *testing.T) {
 		!strings.Contains(spec.URL, "team=x") || !IsSecretPlaceholder(spec.Headers["Authorization"]) {
 		t.Fatalf("redaction changed too much or too little: %+v", spec)
 	}
+	if got := strings.Join(PlaceholderPaths(spec), " "); got != "spec.headers.Authorization spec.headers.Content-Type spec.metadata.routing_key spec.url" {
+		t.Fatalf("placeholder paths = %s", got)
+	}
+	if got := PlaceholderPaths(o2operator.OpenObserveDestinationSpec{URL: "https://example.com"}); len(got) != 0 {
+		t.Fatalf("a spec without placeholders has none: %v", got)
+	}
 }
 
 func TestDestinationExportKinds(t *testing.T) {

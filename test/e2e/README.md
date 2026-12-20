@@ -18,7 +18,9 @@
    `function-test-failure-example.yaml` must be rejected.
 6. Checks the operator logged no RBAC errors, `checks.sh` confirms every
    resource exists in OpenObserve (folders included), and `updates.sh` confirms
-   edits and folder changes keep IDs and that renames are refused.
+   edits and folder changes keep IDs, that renames are refused, and that a
+   Destination header holding `REDACTED_BY_O2_EXPORT` is refused and leaves the
+   server unchanged.
    `settings.sh` reads each optional alert setting, template kind and folder
    icon back from the server, checks a setting the server dropped is reported as
    `FieldsDropped` (with a Warning event) while the alert stays Ready, sets
@@ -193,7 +195,8 @@ on a default install; after `config.orgKinds={all}` (Helm) or the ConfigMap patc
 annotation, it checks OrgSettings (one field written, a UI-set field kept, a second object refused, Observe mode
 leaving the body hash unchanged with `Drifted=True`, delete leaving the values), AlertCalibrationConfig and
 FleetSettings with `resetOnDelete` false and true, OncallRoutingConfig by `defaultTeamRef`, the fleet kinds
-(validation failure, versions 1 and 2, `ConfigInUse`, token in its Secret, revoked on delete), `EnterpriseRequired`
+(validation failure, versions 1 and 2, an exported `FleetConfig` still holding `REDACTED_BY_O2_EXPORT` refused with
+nothing published, `ConfigInUse`, token in its Secret, revoked on delete), `EnterpriseRequired`
 on OSS, and `KindDisabled` after turning the setting off. `OPERATOR_IMAGE` tags the operator image, so parallel runs
 on one Docker daemon do not overwrite each other's build.
 

@@ -57,6 +57,13 @@ func (r *SyntheticReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 			return ctrl.Result{}, err
 		}
 	}
+	if b := unresolvedCredentials(openobserve.PlaceholderPaths(syn.Spec)); b != nil {
+		readyCondition(&syn.Status.Conditions, syn.Generation, metav1.ConditionFalse, b.reason, b.msg)
+		if err := r.Status().Update(ctx, syn); err != nil && !errors.IsConflict(err) {
+			return ctrl.Result{}, err
+		}
+		return ctrl.Result{}, nil
+	}
 
 	o2, org, reason, err := connectOrg(ctx, r.Client, syn.Spec.ConfigRef, syn.Namespace, syn.Spec.Org)
 	if err != nil {

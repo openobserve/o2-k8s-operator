@@ -43,6 +43,15 @@ func jsonRaw(v interface{}) (json.RawMessage, error) {
 	return raw, nil
 }
 
+// unresolvedCredentials refuses a spec that still holds an export's placeholder, so the operator never sends one as a credential.
+func unresolvedCredentials(paths []string) *blocked {
+	if len(paths) == 0 {
+		return nil
+	}
+	return &blocked{"UnresolvedCredentials", fmt.Sprintf("%s still holds %s from o2 export: put the real credential there, or name the Secret "+
+		"that holds it; nothing is sent to OpenObserve until then", strings.Join(paths, ", "), openobserve.SecretPlaceholder)}
+}
+
 // connectOrg resolves a Ready Config, its client and the organization identifier; reason names what failed.
 func connectOrg(ctx context.Context, c client.Client, ref o2operator.ConfigReference, ns, specOrg string) (*openobserve.Client, string, string, error) {
 	config, err := resolveReadyConfig(ctx, c, ref, ns)

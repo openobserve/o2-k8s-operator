@@ -22,7 +22,7 @@ and `FleetConfig`, `Fleet`, `FleetToken` (Enterprise v1.2.0 fleet management) ch
 | `AlertCalibrationConfig` | Every field (`enabled`, `frequencyMinutes` 60-43200, `windowMinutes` 1-129600) | Defaults only with `resetOnDelete: true` |
 | `FleetSettings` | Every field; unset is the built-in default; `restrictedComponents` ignore case and `_` | Defaults only with `resetOnDelete: true` |
 | `OncallRoutingConfig` | Exactly one of `defaultTeamRef` (an `OncallTeam` here), `defaultTeamId`, `defaultTeamName` | Clears the default team |
-| `FleetConfig` | Validates, then publishes each `yaml` change as the next immutable version | Deletes; `ConfigInUse` while a fleet runs it |
+| `FleetConfig` | Validates, then publishes each `yaml` change as the next immutable version; a `yaml` still holding `REDACTED_BY_O2_EXPORT` is refused (`UnresolvedCredentials`) | Deletes; `ConfigInUse` while a fleet runs it |
 | `Fleet` | Name, `settings` overrides, and the version of `fleetConfigRef`/`configId` it runs (starts a rollout) | Deletes; `FleetInUse` while it has collectors or live tokens |
 | `FleetToken` | Token into an owned Secret; `rotateToken` revokes and issues `<name>-r<N>` | Revokes (no delete API; revoked tokens stay listed) |
 

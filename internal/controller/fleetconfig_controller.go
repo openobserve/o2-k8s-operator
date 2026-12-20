@@ -49,6 +49,9 @@ func (r *FleetConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 			return ctrl.Result{}, err
 		}
 	}
+	if b := unresolvedCredentials(openobserve.FleetConfigPlaceholderPaths(fc.Spec)); b != nil {
+		return orgFail(ctx, r.Client, fc, b.reason, b)
+	}
 	config, reason, err := orgConfig(ctx, r.Client, fc.Spec.ConfigRef, fc.Namespace)
 	if err != nil {
 		return orgFail(ctx, r.Client, fc, reason, err)

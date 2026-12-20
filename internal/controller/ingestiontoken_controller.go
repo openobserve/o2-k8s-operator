@@ -132,7 +132,7 @@ func (r *IngestionTokenReconciler) write(ctx context.Context, it *o2operator.Ope
 	if token == "" {
 		return action, nil
 	}
-	if err := identityWriteSecret(ctx, r.Client, r.Scheme, it, ref.Name, ingestionTokenSecretAnn, s.Name, map[string][]byte{key: []byte(token)}); err != nil {
+	if err := writeOwnedSecret(ctx, r.Client, r.Scheme, it, ref.Name, map[string]string{ingestionTokenSecretAnn: s.Name}, map[string][]byte{key: []byte(token)}); err != nil {
 		return "", err
 	}
 	it.Status.TokenSecret = ref.Name

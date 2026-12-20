@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Exported credentials and token Secrets
+
+- **A spec that still holds `REDACTED_BY_O2_EXPORT` is never synced.** `o2 export` withholds credentials of
+  `FleetConfig` yaml, `Destination` headers, metadata and URLs, and `Synthetic` config and Secret names. `o2 apply`
+  fills them from the server, but the operator sent them as literal values: an exported `FleetConfig` (which has
+  `adopt: true`) could publish the placeholder over working credentials. The webhook now refuses such a spec, naming
+  each field, and the controller reports `Ready=False` reason `UnresolvedCredentials` without calling OpenObserve.
+- **Collector yaml redaction catches more credentials** (`pkg/openobserve`, used by `o2 export`): a literal next to an
+  `${env:...}` or `${file:...}` reference (only a value that is nothing but one reference, optionally after `Bearer`,
+  `Basic`, `Token` or `Splunk`, stays), every header value except plain ones such as `Content-Type`, `Accept`,
+  `User-Agent`, `organization` and `stream-name`, list items under a credential key, a header list's `value`, the
+  password or lone user name and credential query values of any URL, and an anchor (scalar, list or mapping) whose
+  alias sits at a credential path. `o2 apply` restores each of them from the server, URL parts included.
+- **A token Secret replaced between the ownership check and the write is refused** with `SecretNotOwned` for
+  `IngestionToken`, `OpenObserveServiceAccount`, `FleetToken` and `IncidentIntegration`; the operator re-reads and
+  checks ownership right before it writes, and the write carries that read's resourceVersion.
+
 ### Organization and fleet kinds (opt-in)
 
 - **New kinds, off by default:** `OrgSettings`, `AlertCalibrationConfig`, `FleetSettings` and `OncallRoutingConfig`

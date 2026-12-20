@@ -63,7 +63,7 @@ func (r *FleetTokenReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	key := orDefault(ft.Spec.TokenSecretRef.TokenKey, "token")
 	if ft.Status.TokenID != "" && ft.Status.ObservedGeneration == ft.Generation && ft.Spec.RotateToken <= ft.Status.TokenRotation &&
 		!resyncDue(ft.Status.LastSyncTime, r.ResyncInterval) &&
-		orgTokenSecretHolds(ctx, r.Client, ft.Namespace, ft.Spec.TokenSecretRef.Name, key, fleetTokenIDAnnotation, ft.Status.TokenID) {
+		orgTokenSecretHolds(ctx, r.Client, ft, ft.Spec.TokenSecretRef.Name, key, fleetTokenIDAnnotation, ft.Status.TokenID) {
 		return resyncResult(r.ResyncInterval), nil
 	}
 	o2, org, reason, err := orgConnect(ctx, r.Client, config, ft.Spec.Org, false)
@@ -112,7 +112,7 @@ func (r *FleetTokenReconciler) write(ctx context.Context, ft *o2operator.OpenObs
 	if tok == nil || tok.Revoked {
 		return "", &blocked{"TokenRevoked", fmt.Sprintf("enrollment token %s was revoked or removed outside Kubernetes; raise spec.rotateToken to issue a new one", ft.Status.TokenName)}
 	}
-	if !orgTokenSecretHolds(ctx, r.Client, ft.Namespace, ft.Spec.TokenSecretRef.Name, key, fleetTokenIDAnnotation, ft.Status.TokenID) {
+	if !orgTokenSecretHolds(ctx, r.Client, ft, ft.Spec.TokenSecretRef.Name, key, fleetTokenIDAnnotation, ft.Status.TokenID) {
 		return "", &blocked{"TokenLost", fmt.Sprintf("Secret %s no longer holds enrollment token %s and OpenObserve shows a token only once; raise spec.rotateToken to revoke it and issue a new one",
 			ft.Spec.TokenSecretRef.Name, ft.Status.TokenName)}
 	}
@@ -134,7 +134,8 @@ func (r *FleetTokenReconciler) issue(ctx context.Context, ft *o2operator.OpenObs
 	if tok.ExpiresAt != nil {
 		ft.Status.ExpiresAt = time.UnixMilli(*tok.ExpiresAt).UTC().Format(time.RFC3339)
 	}
-	if err := orgWriteTokenSecret(ctx, r.Client, r.Scheme, ft, ft.Spec.TokenSecretRef.Name, key, fleetTokenIDAnnotation, tok.ID, tok.Token); err != nil {
+	if err := writeOwnedSecret(ctx, r.Client, r.Scheme, ft, ft.Spec.TokenSecretRef.Name, map[string]string{fleetTokenIDAnnotation: tok.ID},
+		map[string][]byte{key: []byte(tok.Token)}); err != nil {
 		return err
 	}
 	ft.Status.TokenSecret = ft.Spec.TokenSecretRef.Name

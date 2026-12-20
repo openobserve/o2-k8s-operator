@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"gopkg.in/yaml.v3"
+
+	o2operator "github.com/openobserve/o2-k8s-operator/v2/api/v1"
 )
 
 // fleetSecretYAML is a collector config with credentials in every shape the redaction knows, built so no literal looks like a real one.
@@ -24,6 +26,7 @@ var fleetSecretYAML = strings.Join([]string{
 	"      Authorization: Basic " + strings.Repeat("YWJj", 4),
 	"      X-Scope-Org-Key: " + strings.Repeat("k", 12),
 	"      x-tenant: acme",
+	"      Content-Type: application/json",
 	"      X-Api-Token: ${env:API_TOKEN}",
 	"  datadog:",
 	"    api:",
@@ -47,13 +50,13 @@ func TestFleetConfigYAMLRedactAndRestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, secret := range []string{"t0kt0k", "pwpwpw", "YWJjYWJj", "kkkkkkkkkkkk", "ssssssssss", "iiiiiiii", strings.Repeat("d", 32)} {
+	for _, secret := range []string{"t0kt0k", "pwpwpw", "YWJjYWJj", "kkkkkkkkkkkk", "ssssssssss", "iiiiiiii", strings.Repeat("d", 32), "acme"} {
 		if strings.Contains(out, secret) {
 			t.Fatalf("redacted YAML still holds %s:\n%s", secret, out)
 		}
 	}
-	if n != 7 || !strings.Contains(out, "${file:/run/pw}") || !strings.Contains(out, "${env:API_TOKEN}") || !strings.Contains(out, "x-tenant: acme") ||
-		!strings.Contains(out, "username: collector") || strings.Count(out, fleetSecretComment) != 7 || !strings.Contains(out, `private_key: ""`) ||
+	if n != 8 || !strings.Contains(out, "${file:/run/pw}") || !strings.Contains(out, "${env:API_TOKEN}") || !strings.Contains(out, "Content-Type: application/json") ||
+		!strings.Contains(out, "username: collector") || strings.Count(out, fleetSecretComment) != 8 || !strings.Contains(out, `private_key: ""`) ||
 		!strings.Contains(out, "key: http.method") || !strings.Contains(out, "key_file: /etc/tls/key.pem") || !strings.Contains(out, "site: datadoghq.com") {
 		t.Fatalf("redacted %d values:\n%s", n, out)
 	}
@@ -79,6 +82,131 @@ func TestFleetConfigYAMLRedactAndRestore(t *testing.T) {
 	}
 	if _, _, err := FleetConfigYAMLRedact("a: [unclosed\n"); err == nil {
 		t.Fatal("YAML that does not parse cannot be redacted")
+	}
+}
+
+// fleetEscapeYAML holds the credential shapes key names alone miss: partial references, any header, URLs, lists and anchors.
+var fleetEscapeYAML = strings.Join([]string{
+	"extensions:",
+	"  basicauth/a:",
+	"    client_auth:",
+	"      password: lit" + strings.Repeat("P", 6) + "-${env:SUFFIX}",
+	"  basicauth/b:",
+	"    client_auth:",
+	"      password: ${env:PW:-" + strings.Repeat("F", 6) + "}",
+	"  basicauth/c:",
+	"    client_auth:",
+	"      password: ${env:PW}",
+	"  headers_setter:",
+	"    headers:",
+	"      - key: X-Scope-OrgID",
+	"        action: upsert",
+	"        value: " + strings.Repeat("L", 8),
+	"exporters:",
+	"  otlphttp:",
+	"    endpoint: https://user:" + strings.Repeat("U", 8) + "@example.com/v1?x=1&api_key=" + strings.Repeat("Q", 8) + "&team=t#frag",
+	"    headers:",
+	"      X-Auth: " + strings.Repeat("H", 8),
+	"      Authorization: Bearer ${env:TOKEN}",
+	"      organization: default",
+	"  otlp/a:",
+	"    endpoint: https://" + strings.Repeat("T", 8) + "@example.com",
+	"  otlp/b:",
+	"    endpoint: https://user:${env:PW}@example.com",
+	"  otlp/c:",
+	"    endpoint: https://example.com:4317",
+	"  custom:",
+	"    tokens:",
+	"      - " + strings.Repeat("A", 8),
+	"      - " + strings.Repeat("B", 8),
+	"    api_keys:",
+	"      - value: " + strings.Repeat("V", 8),
+	"common:",
+	"  shared: &pw " + strings.Repeat("S", 8),
+	"  other: plain",
+	"  list: &toks [" + strings.Repeat("C", 8) + ", " + strings.Repeat("D", 8) + "]",
+	"  auth: &auth {user: u, pass: " + strings.Repeat("E", 8) + "}",
+	"receivers:",
+	"  r:",
+	"    password: *pw",
+	"    bearer_tokens: *toks",
+	"    credentials:",
+	"      - *auth",
+	"",
+}, "\n")
+
+func TestFleetConfigYAMLRedactCatchesWhatKeyNamesMiss(t *testing.T) {
+	out, n, err := FleetConfigYAMLRedact(fleetEscapeYAML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"PPPPPP", "FFFFFF", "LLLLLLLL", "UUUUUUUU", "QQQQQQQQ", "HHHHHHHH", "TTTTTTTT", "AAAAAAAA", "BBBBBBBB", "VVVVVVVV", "SSSSSSSS", "CCCCCCCC", "DDDDDDDD", "EEEEEEEE"} {
+		if strings.Contains(out, secret) {
+			t.Fatalf("redacted YAML still holds %s:\n%s", secret, out)
+		}
+	}
+	for _, kept := range []string{"password: ${env:PW}\n", "Authorization: Bearer ${env:TOKEN}", "organization: default", "key: X-Scope-OrgID", "action: upsert",
+		"https://user:" + SecretPlaceholder + "@example.com/v1?x=1&api_key=" + SecretPlaceholder + "&team=t#frag", "https://" + SecretPlaceholder + "@example.com",
+		"https://user:${env:PW}@example.com", "endpoint: https://example.com:4317", "other: plain", "password: *pw", "bearer_tokens: *toks", "- *auth"} {
+		if !strings.Contains(out, kept) {
+			t.Fatalf("redacted YAML lost %q:\n%s", kept, out)
+		}
+	}
+	if n != 14 {
+		t.Fatalf("redacted %d values, want 14:\n%s", n, out)
+	}
+	back, err := FleetConfigYAMLRestore(out, fleetEscapeYAML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want, got interface{}
+	_ = yaml.Unmarshal([]byte(fleetEscapeYAML), &want)
+	_ = yaml.Unmarshal([]byte(back), &got)
+	if !equalYAML(want, got) || strings.Contains(back, fleetSecretComment) {
+		t.Fatalf("restore lost values:\n%s", back)
+	}
+	if _, _, err := FleetConfigYAMLRedact("tokens: &self [x, *self]\n"); err != nil && !strings.Contains(err.Error(), "parse") {
+		t.Fatalf("a self-referencing anchor: %v", err)
+	}
+	noPassword := strings.Replace(fleetEscapeYAML, "https://user:"+strings.Repeat("U", 8)+"@", "https://", 1)
+	if _, err := FleetConfigYAMLRestore(out, noPassword); err == nil || !strings.Contains(err.Error(), "exporters.otlphttp.endpoint") {
+		t.Fatalf("a URL password the server does not have must be refused: %v", err)
+	}
+}
+
+func TestFleetConfigSecretValueAndPlaceholderPaths(t *testing.T) {
+	cases := []struct {
+		path  []string
+		value string
+		want  bool
+	}{
+		{[]string{"a", "password"}, "x${env:Y}", true},
+		{[]string{"a", "password"}, " ${file:/run/pw} ", false},
+		{[]string{"a", "headers", "X-Anything"}, "v", true},
+		{[]string{"a", "headers", "Accept"}, "v", false},
+		{[]string{"a", "tokens", "3"}, "v", true},
+		{[]string{"a", "tokens", "3", "0"}, "v", true},
+		{[]string{"a", "headers", "0", "value"}, "v", true},
+		{[]string{"a", "headers", "0", "key"}, "Authorization", false},
+		{[]string{"a", "endpoint"}, "amqp://u:p@host/vhost", true},
+		{[]string{"a", "endpoint"}, "https://host/?sig=abc", true},
+		{[]string{"a", "endpoint"}, "https://host/?q=abc", false},
+		{[]string{"a", "endpoint"}, "not a url", false},
+	}
+	for _, c := range cases {
+		if got := FleetConfigSecretValue(c.path, c.value); got != c.want {
+			t.Errorf("FleetConfigSecretValue(%v, %q) = %v, want %v", c.path, c.value, got, c.want)
+		}
+	}
+	spec := o2operator.OpenObserveFleetConfigSpec{Description: SecretPlaceholder, YAML: "a:\n  - b: x\n    password: " + SecretPlaceholder + "\nurl: https://u:" + SecretPlaceholder + "@h\n"}
+	if got := strings.Join(FleetConfigPlaceholderPaths(spec), " "); got != "spec.description spec.yaml:a.0.password spec.yaml:url" {
+		t.Fatalf("paths = %s", got)
+	}
+	if got := FleetConfigPlaceholderPaths(o2operator.OpenObserveFleetConfigSpec{YAML: "a: [" + SecretPlaceholder}); len(got) != 1 || got[0] != "spec.yaml" {
+		t.Fatalf("unparsable yaml paths = %v", got)
+	}
+	if got := FleetConfigPlaceholderPaths(o2operator.OpenObserveFleetConfigSpec{YAML: "a: b\n"}); len(got) != 0 {
+		t.Fatalf("clean yaml paths = %v", got)
 	}
 }
 

@@ -290,6 +290,13 @@ wait_synced fleetconfigs.openobserve.ai/edge-config Created || bad "FleetConfig 
 kubectl -n "$ns" patch fleetconfigs.openobserve.ai/edge-config --type merge -p "$(jq -nc --arg y "$(sed 's/^    //' <<<"$good_yaml" | sed 's/debug: {}/debug: {verbosity: basic}/')" '{spec:{yaml:$y, message:"v2"}}')" >/dev/null
 wait_synced fleetconfigs.openobserve.ai/edge-config Published || bad "yaml change not Published"
 expect "a yaml change is version 2" "$(api "$ent_port" GET /api/default/fleet/configs/e2e-edge)" .latest_version 2
+refused "an exported FleetConfig still holding a placeholder" "$(kind_doc FleetConfig exported-config openobserve-enterprise "  configId: e2e-edge
+  adopt: true
+  yaml: |
+${good_yaml}
+    extensions:
+      bearertokenauth: {token: REDACTED_BY_O2_EXPORT}")" "spec.yaml:extensions.bearertokenauth.token: still holds REDACTED_BY_O2_EXPORT"
+expect "the refused export published nothing" "$(api "$ent_port" GET /api/default/fleet/configs/e2e-edge)" .latest_version 2
 
 kubectl apply -f - >/dev/null <<<"$(kind_doc Fleet edge-fleet openobserve-enterprise '  name: e2e-edge-fleet
   fleetConfigRef: edge-config

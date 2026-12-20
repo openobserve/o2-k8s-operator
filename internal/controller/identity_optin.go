@@ -173,13 +173,17 @@ func identitySecretCurrent(ctx context.Context, c client.Client, owner client.Ob
 	return metav1.IsControlledBy(sec, owner) && sec.Annotations[annotation] == value && len(sec.Data[key]) > 0
 }
 
-// identityWriteSecret stores data in the Secret, creating it owned by the object so it is deleted with it.
-func identityWriteSecret(ctx context.Context, c client.Client, scheme *runtime.Scheme, owner client.Object, name, annotation, value string, data map[string][]byte) error {
+// writeOwnedSecret stores data in the Secret, creating it owned by the object so it is deleted with it; it never writes a Secret it does not own.
+func writeOwnedSecret(ctx context.Context, c client.Client, scheme *runtime.Scheme, owner client.Object, name string, annotations map[string]string, data map[string][]byte) error {
 	sec := &corev1.Secret{}
 	err := c.Get(ctx, types.NamespacedName{Namespace: owner.GetNamespace(), Name: name}, sec)
 	create := errors.IsNotFound(err)
 	if err != nil && !create {
 		return err
+	}
+	// The Secret may have been replaced since the earlier check; the update below carries this read's resourceVersion.
+	if !create && !metav1.IsControlledBy(sec, owner) {
+		return &blocked{"SecretNotOwned", fmt.Sprintf("Secret %s is not owned by this resource; the operator writes tokens only to Secrets it owns", name)}
 	}
 	if create {
 		sec = &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: owner.GetNamespace(),
@@ -191,7 +195,9 @@ func identityWriteSecret(ctx context.Context, c client.Client, scheme *runtime.S
 	if sec.Annotations == nil {
 		sec.Annotations = map[string]string{}
 	}
-	sec.Annotations[annotation] = value
+	for k, v := range annotations {
+		sec.Annotations[k] = v
+	}
 	sec.Data = data
 	if create {
 		err = c.Create(ctx, sec)

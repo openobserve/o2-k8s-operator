@@ -13,6 +13,7 @@ import (
 
 	o2operator "github.com/openobserve/o2-k8s-operator/v2/api/v1"
 	"github.com/openobserve/o2-k8s-operator/v2/internal/configref"
+	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
 )
 
 // syntheticVariableName is the server's rule for variable names.
@@ -87,7 +88,8 @@ func syntheticSpecErrors(syn *o2operator.OpenObserveSynthetic) []string {
 		errs = append(errs, "spec.tzOffset: must be between -720 and 840 minutes")
 	}
 	errs = append(errs, syntheticScheduleErrors(s)...)
-	return append(errs, syntheticCredentialErrors(s)...)
+	errs = append(errs, syntheticCredentialErrors(s)...)
+	return append(errs, placeholderErrors(openobserve.PlaceholderPaths(s))...)
 }
 
 // syntheticScheduleErrors checks the schedule, locations and retry settings.
