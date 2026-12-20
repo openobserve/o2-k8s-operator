@@ -32,6 +32,42 @@ Kubernetes manifests for the operator. The numbered files are the sources;
 
 See [Installation](../docs/guides/installation.md).
 
+## Per-namespace Secret access
+
+`02-rbac.yaml` binds `openobserve-operator-secrets` (`get` on Secrets)
+cluster-wide. For production, replace that binding with a RoleBinding in each
+namespace that holds `Config`s, the manifest equivalent of the chart's
+`rbac.secretsClusterWide=false` and `rbac.secretNamespaces`:
+
+```bash
+kubectl delete clusterrolebinding openobserve-operator-secrets
+```
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: openobserve-operator-secrets
+  namespace: team-a            # repeat for every namespace that holds Configs
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: openobserve-operator-secrets
+subjects:
+- kind: ServiceAccount
+  name: openobserve-operator
+  namespace: o2operator        # the operator's namespace
+```
+
+Keep Secret writes off by not applying `06-secrets-write.yaml`. If
+IncidentIntegrations need `tokenSecretRef`, bind
+`openobserve-operator-secrets-write` the same way, with a RoleBinding in each of
+those namespaces. Re-applying `02-rbac.yaml`, `install.yaml` or running
+`deploy.sh` creates the ClusterRoleBinding again; delete it after each upgrade.
+A `Config` in a namespace without the RoleBinding goes `Ready=False` with a
+`forbidden` error. See
+[Security: Production hardening](../docs/guides/security.md#production-hardening).
+
 ## Webhook certificate
 
 The Deployment mounts the TLS Secret `openobserve-webhook-server-cert`. Every

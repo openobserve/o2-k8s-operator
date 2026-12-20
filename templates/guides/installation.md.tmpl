@@ -56,12 +56,35 @@ likely to set:
 | `image.repository`, `image.tag` | `ghcr.io/openobserve/o2-k8s-operator`, the chart's `appVersion` | Operator image; `image.digest` pins by digest |
 | `webhook.certManager.enabled` | `false` | Issue the webhook certificate with cert-manager |
 | `rbac.secretsClusterWide` | `true` | Read Secrets cluster-wide, or only in `rbac.secretNamespaces` |
+| `rbac.secretNamespaces` | `[]` | With `rbac.secretsClusterWide=false`: namespaces that hold `Config`s |
+| `rbac.secretsWrite` | `false` | Write Secrets; only IncidentIntegration token Secrets need it |
 | `crds.install`, `crds.keep` | `true`, `true` | Install and upgrade the CRDs; keep them on uninstall |
 | `replicaCount` | `2` | Replicas; leader election keeps one active |
 
 Resource names start with the release's full name: the release name when it
 contains `o2-k8s-operator`, otherwise `<release>-o2-k8s-operator`. With the
 commands on this page the Deployment is `o2-k8s-operator`.
+
+### Production hardening
+
+By default the operator may read Secrets in every namespace, and the install
+notes print a one-line hint saying so. For production, grant it only the
+namespaces that hold `Config`s and keep Secret writes off:
+
+```bash
+helm install o2-k8s-operator openobserve/o2-k8s-operator \
+  --namespace o2operator --create-namespace \
+  --set 'config.allowedEndpoints={https://openobserve.example.com}' \
+  --set rbac.secretsClusterWide=false --set 'rbac.secretNamespaces={team-a,team-b}' \
+  --set rbac.secretsWrite=false
+```
+
+The chart's `values-production.yaml` (in the package; `helm pull
+openobserve/o2-k8s-operator --untar`) holds these and the other hardened
+settings, ready to edit and pass with `-f`. For the manifest install, replace
+the ClusterRoleBinding `openobserve-operator-secrets` with a RoleBinding per
+namespace and do not apply `06-secrets-write.yaml`. Both are described in
+[Security: Production hardening](security.md#production-hardening).
 
 ### Webhook certificate
 
