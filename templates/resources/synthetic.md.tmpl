@@ -31,8 +31,26 @@ notifies alert destinations when it fails.
   writes it for Secret names, config credentials and the password or
   credential query values of a `target` URL) is refused by the webhook and
   never written: the resource reports `UnresolvedCredentials` naming each
-  field. `o2 apply` fills a withheld `target` part from the server only while
-  the target keeps its scheme, host, port and user name. The same holds for a
+  field. `o2 apply` copies withheld credentials back from the server only
+  while the check still reaches the same endpoints, and otherwise names the
+  field and asks for the real values: the target keeps its scheme, host, port
+  and user name, and a host given by a `{{"{{"}}variable}}` keeps its text and the
+  variable its value; `config.port`, `config.username`, the basic-auth user
+  name and cookie domains are unchanged; every browser step `url`, resolved as
+  a browser resolves it, stays on the stored target's or a stored step's
+  origin. Paths, `?query` and `#fragment` references are fine; a
+  network-path reference (`//host`), a backslash, a control character, a
+  scheme other than `http`/`https` (`javascript:`, `data:`, `file:`), a scheme
+  without `//`, a user name, or a percent-encoded or non-ASCII host not
+  written exactly as stored is refused. No step may be added or changed to run
+  another check (`subtest`) or an action or field the server does not replay,
+  and no TLS or redirect setting may be loosened (`follow_redirects`,
+  `tls.insecure_skip_verify`, `tls.expected_fingerprint`, `tls.server_name`,
+  `verify_chain`, `verify_hostname`, a cookie's `secure`); making them
+  stricter is fine. `locations` may lose or reorder entries but not gain one
+  the stored check lacks (compared as stored, so `us-east-1` is not
+  `aws-us-east-1`), since that probe would receive the credentials. The same
+  holds for a
   Secret value: the operator checks the request once every Secret is read
   and, if a value still holds the placeholder, reports `UnresolvedCredentials`
   naming the field, Secret and key (never the value), writes nothing, and
