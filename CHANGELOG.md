@@ -147,6 +147,38 @@ installed with a Helm chart, and lives in its own repository.
   on rename and folder moves, and report `Ready` and `Synced` conditions. Helm
   values and ConfigMap keys `COMPOSITEALERT_CONTROLLER_CONCURRENCY`,
   `SLO_CONTROLLER_CONCURRENCY` and `SYNTHETIC_CONTROLLER_CONCURRENCY`.
+- **Enterprise kinds**, at parity with the Terraform provider: **`AnomalyAlert`**
+  (`anomalyalerts.openobserve.ai`, anomaly detection on a stream with filters or
+  custom SQL; `scheduleInterval` is sent only when it changes, since the server
+  restarts detection on it), **`Downtime`** (`downtimes.openobserve.ai`,
+  one-time, daily or weekly maintenance windows whose targets name folders by
+  `folderNames` and alerts by `alertRefs`; deletion cancels an active or
+  scheduled window first, and an ended one is never created again),
+  **`RegexPattern`** and **`StreamPatternAssociation`**
+  (`regexpatterns.openobserve.ai`, `streampatternassociations.openobserve.ai`,
+  sensitive data redaction; a pattern in use waits for its associations,
+  reason `PatternInUse`), **`OncallTeam`** (`oncallteams.openobserve.ai`, a team
+  with its members, schedule, escalation policy and channel inline; people by
+  `email` or `emailFrom` a Secret key), **`OncallOwnershipRule`**
+  (`oncallownershiprules.openobserve.ai`, by `teamRef` or `teamId`) and
+  **`IncidentIntegration`** (`incidentintegrations.openobserve.ai`; the token
+  and the events path go to a Secret the operator creates and owns, never to
+  status, and `rotateToken` issues a new one). Each is adopted only with
+  `spec.adopt: true`, ports the Terraform provider's validators to its webhook,
+  and on a server without the feature reports `Ready=False` with reason
+  `EnterpriseRequired` (open source) or `FeatureDisabled` (switched off) instead
+  of failing. Writing Secrets is **off by default** (least privilege): the
+  ClusterRole `openobserve-operator-secrets-write` (create and update on
+  Secrets, used only for IncidentIntegration tokens) ships unbound, and is bound
+  only with the Helm value `rbac.secretsWrite=true` (cluster-wide, or per
+  `rbac.secretNamespaces`) or `manifests/06-secrets-write.yaml`
+  (`deploy.sh --enable-secret-write`). Without it an IncidentIntegration with
+  `tokenSecretRef` reports `SecretWriteForbidden` and creates nothing on the
+  server, so no token is issued that could not be stored, and a token is never
+  rotated while its Secret cannot be updated. Helm
+  values and ConfigMap keys `ANOMALYALERT_`, `DOWNTIME_`, `REGEXPATTERN_`,
+  `STREAMPATTERNASSOCIATION_`, `ONCALLTEAM_`, `ONCALLOWNERSHIPRULE_` and
+  `INCIDENTINTEGRATION_CONTROLLER_CONCURRENCY`.
 - **`Stream`** (`streams.openobserve.ai`): the settings of one stream
   (retention, maximum query range, flattening, partition keys, full-text,
   index, bloom-filter, distinct-value and user-defined-schema fields, and the

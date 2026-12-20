@@ -1,0 +1,20 @@
+# A one-time window from startsAt to endsAt that mutes the alerts of one folder and the anomaly alerts of another.
+apiVersion: openobserve.ai/v1alpha1
+kind: Downtime
+metadata:
+  name: release-window
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-enterprise
+  name: release-window
+  reason: Release 2030.1
+  showBanner: true
+  targets:
+  - module: alerts
+    folderNames: [maintenance-alerts]
+  - module: anomaly_detections
+    folderNames: [anomaly-alerts]
+  schedule:
+    startsAt: "2030-01-12T22:00:00Z"
+    endsAt: "2030-01-12T23:30:00Z"

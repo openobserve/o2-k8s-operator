@@ -163,6 +163,13 @@ func main() {
 	compositeAlertConcurrency := getEnvAsInt("COMPOSITEALERT_CONTROLLER_CONCURRENCY", 1)
 	sloConcurrency := getEnvAsInt("SLO_CONTROLLER_CONCURRENCY", 1)
 	syntheticConcurrency := getEnvAsInt("SYNTHETIC_CONTROLLER_CONCURRENCY", 1)
+	anomalyAlertConcurrency := getEnvAsInt("ANOMALYALERT_CONTROLLER_CONCURRENCY", 1)
+	downtimeConcurrency := getEnvAsInt("DOWNTIME_CONTROLLER_CONCURRENCY", 1)
+	regexPatternConcurrency := getEnvAsInt("REGEXPATTERN_CONTROLLER_CONCURRENCY", 1)
+	streamPatternAssociationConcurrency := getEnvAsInt("STREAMPATTERNASSOCIATION_CONTROLLER_CONCURRENCY", 1)
+	oncallTeamConcurrency := getEnvAsInt("ONCALLTEAM_CONTROLLER_CONCURRENCY", 1)
+	oncallOwnershipRuleConcurrency := getEnvAsInt("ONCALLOWNERSHIPRULE_CONTROLLER_CONCURRENCY", 1)
+	incidentIntegrationConcurrency := getEnvAsInt("INCIDENTINTEGRATION_CONTROLLER_CONCURRENCY", 1)
 
 	// Log concurrency settings
 	setupLog.Info("Controller concurrency settings",
@@ -179,6 +186,13 @@ func main() {
 		"compositeAlert", compositeAlertConcurrency,
 		"slo", sloConcurrency,
 		"synthetic", syntheticConcurrency,
+		"anomalyAlert", anomalyAlertConcurrency,
+		"downtime", downtimeConcurrency,
+		"regexPattern", regexPatternConcurrency,
+		"streamPatternAssociation", streamPatternAssociationConcurrency,
+		"oncallTeam", oncallTeamConcurrency,
+		"oncallOwnershipRule", oncallOwnershipRuleConcurrency,
+		"incidentIntegration", incidentIntegrationConcurrency,
 		"reconcileInterval", reconcileInterval.String(),
 		"resyncInterval", resyncInterval.String(),
 	)
@@ -322,6 +336,77 @@ func main() {
 		os.Exit(1)
 	}
 
+	if err = (&o2controller.AnomalyAlertReconciler{
+		Client:         mgr.GetClient(),
+		Scheme:         mgr.GetScheme(),
+		Concurrency:    anomalyAlertConcurrency,
+		ResyncInterval: resyncInterval,
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", "AnomalyAlert")
+		os.Exit(1)
+	}
+
+	if err = (&o2controller.DowntimeReconciler{
+		Client:         mgr.GetClient(),
+		Scheme:         mgr.GetScheme(),
+		Recorder:       mgr.GetEventRecorderFor("openobservedowntime-controller"), //nolint:staticcheck // controllers use the record.EventRecorder interface
+		Concurrency:    downtimeConcurrency,
+		ResyncInterval: resyncInterval,
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", "Downtime")
+		os.Exit(1)
+	}
+
+	if err = (&o2controller.RegexPatternReconciler{
+		Client:         mgr.GetClient(),
+		Scheme:         mgr.GetScheme(),
+		Concurrency:    regexPatternConcurrency,
+		ResyncInterval: resyncInterval,
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", "RegexPattern")
+		os.Exit(1)
+	}
+
+	if err = (&o2controller.StreamPatternAssociationReconciler{
+		Client:         mgr.GetClient(),
+		Scheme:         mgr.GetScheme(),
+		Concurrency:    streamPatternAssociationConcurrency,
+		ResyncInterval: resyncInterval,
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", "StreamPatternAssociation")
+		os.Exit(1)
+	}
+
+	if err = (&o2controller.OncallTeamReconciler{
+		Client:         mgr.GetClient(),
+		Scheme:         mgr.GetScheme(),
+		Concurrency:    oncallTeamConcurrency,
+		ResyncInterval: resyncInterval,
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", "OncallTeam")
+		os.Exit(1)
+	}
+
+	if err = (&o2controller.OncallOwnershipRuleReconciler{
+		Client:         mgr.GetClient(),
+		Scheme:         mgr.GetScheme(),
+		Concurrency:    oncallOwnershipRuleConcurrency,
+		ResyncInterval: resyncInterval,
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", "OncallOwnershipRule")
+		os.Exit(1)
+	}
+
+	if err = (&o2controller.IncidentIntegrationReconciler{
+		Client:         mgr.GetClient(),
+		Scheme:         mgr.GetScheme(),
+		Concurrency:    incidentIntegrationConcurrency,
+		ResyncInterval: resyncInterval,
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", "IncidentIntegration")
+		os.Exit(1)
+	}
+
 	if err = setupPrometheusRuleBinding(mgr, promRuleConcurrency, promRuleInterval); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "PrometheusRuleBinding")
 		os.Exit(1)
@@ -461,6 +546,26 @@ func main() {
 		}
 		mgr.GetWebhookServer().Register("/validate-openobserve-ai-v1alpha1-openobservesynthetic", &webhook.Admission{Handler: syntheticValidator})
 		setupLog.Info("webhook registered", "path", "/validate-openobserve-ai-v1alpha1-openobservesynthetic")
+
+		for _, wh := range []struct {
+			path      string
+			validator *o2webhook.SpecValidator
+		}{
+			{"/validate-openobserve-ai-v1alpha1-openobserveanomalyalert", o2webhook.NewAnomalyAlertValidator(mgr.GetClient())},
+			{"/validate-openobserve-ai-v1alpha1-openobservedowntime", o2webhook.NewDowntimeValidator(mgr.GetClient())},
+			{"/validate-openobserve-ai-v1alpha1-openobserveregexpattern", o2webhook.NewRegexPatternValidator(mgr.GetClient())},
+			{"/validate-openobserve-ai-v1alpha1-openobservestreampatternassociation", o2webhook.NewStreamPatternAssociationValidator(mgr.GetClient())},
+			{"/validate-openobserve-ai-v1alpha1-openobserveoncallteam", o2webhook.NewOncallTeamValidator(mgr.GetClient())},
+			{"/validate-openobserve-ai-v1alpha1-openobserveoncallownershiprule", o2webhook.NewOncallOwnershipRuleValidator(mgr.GetClient())},
+			{"/validate-openobserve-ai-v1alpha1-openobserveincidentintegration", o2webhook.NewIncidentIntegrationValidator(mgr.GetClient())},
+		} {
+			if err := wh.validator.InjectDecoder(decoder); err != nil {
+				setupLog.Error(err, "unable to inject decoder", "path", wh.path)
+				os.Exit(1)
+			}
+			mgr.GetWebhookServer().Register(wh.path, &webhook.Admission{Handler: wh.validator})
+			setupLog.Info("webhook registered", "path", wh.path)
+		}
 
 		// Setup Dashboard webhook
 		dashboardValidator := &o2webhook.DashboardValidator{

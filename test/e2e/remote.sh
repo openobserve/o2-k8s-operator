@@ -156,6 +156,18 @@ snapshot() {
   sget "/api/${org}/slos" && jq -r '.list[]? | "slos\t\(.name)"' <<<"$BODY" >> "$out"
   # Synthetics may be switched off (their routes then answer 404); the folders API serves the type either way.
   sget "/api/v2/${org}/folders/synthetics" && jq -r '.list[]? | "folders_synthetics\t\(.name)"' <<<"$BODY" >> "$out"
+  # Incident integrations are not listed: the list makes the server create the organization's default integration.
+  [[ "${feat_anomaly:-}" == on ]] && sget "/api/${org}/anomaly_detection" && jq -r '.[]? | "anomalies\t\(.name)"' <<<"$BODY" >> "$out"
+  if [[ "${feat_downtimes:-}" == on ]]; then
+    sget "/api/v2/${org}/downtimes" && jq -r '.items[]? | "downtimes\t\(.name)"' <<<"$BODY" >> "$out"
+    sget "/api/v2/${org}/folders/downtimes" && jq -r '.list[]? | "folders_downtimes\t\(.name)"' <<<"$BODY" >> "$out"
+  fi
+  [[ "${feat_patterns:-}" == on ]] && sget "/api/${org}/re_patterns" && jq -r '.patterns[]? | "regex_patterns\t\(.name)"' <<<"$BODY" >> "$out"
+  if [[ "${feat_oncall:-}" == on ]]; then
+    sget "/api/${org}/oncall/teams" && jq -r '.[]? | "oncall_teams\t\(.name)"' <<<"$BODY" >> "$out"
+    # A rule has no name; its sorted dimension values stand in for one, and this run's rule claims service=<P>_svc.
+    sget "/api/${org}/oncall/ownership" && jq -r '.[]? | "ownership_rules\t\(.dimensions | [.[]] | sort | join(","))"' <<<"$BODY" >> "$out"
+  fi
   synthetic_list "${work}/syn" || err=1
   awk -F'\t' '{ print "synthetics\t" $1 }' "${work}/syn" >> "$out"
   LC_ALL=C sort -o "$out" "$out"
@@ -206,6 +218,7 @@ render() {
   local s
   s="$(<"$1")"
   s="${s//__P__/$P}"; s="${s//__K__/$K}"; s="${s//__ORG__/$org}"; s="${s//__LOC__/${syn_location:-}}"
+  s="${s//__DT_START__/${dt_start:-}}"; s="${s//__DT_END__/${dt_end:-}}"
   printf '%s\n' "$s"
 }
 
@@ -245,6 +258,7 @@ dashboard_folder() {
 # sweep: deletes every object of this run still on the server, children before their folders.
 sweep() {
   local name id fid t
+  sweep_enterprise
   # Composites, then SLOs (which take their SLO alerts along), then alerts: the server refuses to delete an alert
   # a composite still uses or an SLO measures.
   get "/api/v2/${org}/alerts" && jq -r '.list[]? | "\(if .alert_type == "composite" then 0 else 1 end)\t\(.name)\t\(.alert_id)\t\(.folder_id)"' <<<"$BODY" | sort > "${work}/a"
@@ -292,7 +306,7 @@ sweep() {
   while read -r name; do
     is_ours "$name" && guarded_delete "$name" "/api/${org}/functions/${name}"
   done < "${work}/l"
-  for t in alerts dashboards synthetics; do
+  for t in alerts dashboards synthetics downtimes; do
     get "/api/v2/${org}/folders/${t}" && jq -r '.list[]? | "\(.name)\t\(.folderId)"' <<<"$BODY" > "${work}/l"
     while IFS=$'\t' read -r name id; do
       if is_ours "$name" && grep -qxF "$id" "${work}/keep-folders" 2>/dev/null; then
@@ -317,6 +331,55 @@ sweep() {
       fi
     done < "${work}/l"
   done
+  return 0
+}
+
+# sweep_enterprise: deletes this run's Enterprise objects, guarded by the prefix like every other delete.
+sweep_enterprise() {
+  local name id rest
+  if [[ "${feat_patterns:-}" == on ]]; then
+    # Associations live on this run's streams; removing them lets the run's patterns be deleted.
+    get "/api/${org}/streams/${P}_redact/schema?type=logs" >/dev/null 2>&1 &&
+      jq -c '[.pattern_associations[]?]' <<<"$BODY" > "${work}/assoc" 2>/dev/null &&
+      [[ "$(cat "${work}/assoc")" != "[]" && -s "${work}/assoc" ]] &&
+      guarded_put "${P}_redact" "/api/${org}/streams/${P}_redact/settings?type=logs" "{\"pattern_associations\":{\"add\":[],\"remove\":$(cat "${work}/assoc")}}"
+    get "/api/${org}/re_patterns" && jq -r '.patterns[]? | "\(.name)\t\(.id)"' <<<"$BODY" > "${work}/l"
+    while IFS=$'\t' read -r name id; do
+      is_ours "$name" && guarded_delete "$name" "/api/${org}/re_patterns/${id}"
+    done < "${work}/l"
+  fi
+  if [[ "${feat_oncall:-}" == on ]]; then
+    get "/api/${org}/oncall/ownership" && jq -r '.[]? | "\(.dimensions | [.[]] | sort | join(","))\t\(.id)"' <<<"$BODY" > "${work}/l"
+    while IFS=$'\t' read -r name id; do
+      is_ours "$name" && guarded_delete "$name" "/api/${org}/oncall/ownership/${id}"
+    done < "${work}/l"
+    get "/api/${org}/oncall/teams" && jq -r '.[]? | "\(.name)\t\(.id)"' <<<"$BODY" > "${work}/l"
+    while IFS=$'\t' read -r name id; do
+      is_ours "$name" && guarded_delete "$name" "/api/${org}/oncall/teams/${id}"
+    done < "${work}/l"
+  fi
+  if [[ "${feat_downtimes:-}" == on ]]; then
+    get "/api/v2/${org}/downtimes" && jq -r '.items[]? | "\(.name)\t\(.id)\t\(.status)"' <<<"$BODY" > "${work}/l"
+    while IFS=$'\t' read -r name id rest; do
+      is_ours "$name" || continue
+      [[ "$rest" == active || "$rest" == scheduled ]] && call POST "/api/v2/${org}/downtimes/${id}/cancel"
+      guarded_delete "$name" "/api/v2/${org}/downtimes/${id}"
+    done < "${work}/l"
+  fi
+  if [[ "${feat_anomaly:-}" == on ]]; then
+    get "/api/${org}/anomaly_detection" && jq -r '.[]? | "\(.name)\t\(.anomaly_id)"' <<<"$BODY" > "${work}/l"
+    while IFS=$'\t' read -r name id; do
+      is_ours "$name" && guarded_delete "$name" "/api/${org}/anomaly_detection/${id}"
+    done < "${work}/l"
+  fi
+  # Integrations are found by the IDs this run recorded, never by listing them.
+  if [[ -s "${work}/incidents" ]]; then
+    while IFS=$'\t' read -r name id; do
+      call GET "/api/v2/${org}/incidents/integrations/${id}/senders"
+      [[ "$CODE" == 404 ]] && continue
+      guarded_delete "$name" "/api/v2/${org}/incidents/integrations/${id}"
+    done < "${work}/incidents"
+  fi
   return 0
 }
 
@@ -349,8 +412,13 @@ teardown() {
   set +e
   trap - EXIT
   if ((cluster_up)); then
+    # Integrations are swept by ID, since listing them creates the organization's default integration.
+    for res in $(kget incidentintegrations.openobserve.ai -o name); do
+      iid=$(kget "$res" -o jsonpath='{.status.integrationId}')
+      [[ -n "$iid" ]] && printf '%s\t%s\n' "$(kget "$res" -o jsonpath='{.spec.name}')" "$iid" >> "${work}/incidents"
+    done
     log "teardown: delete the custom resources through the operator"
-    for kind in synthetics.openobserve.ai compositealerts.openobserve.ai savedviews.openobserve.ai streams.openobserve.ai prometheusrulebindings dashboards pipelines slos.openobserve.ai alerts functions destinations alerttemplates folders.openobserve.ai; do
+    for kind in streampatternassociations.openobserve.ai regexpatterns.openobserve.ai oncallownershiprules.openobserve.ai oncallteams.openobserve.ai downtimes.openobserve.ai anomalyalerts.openobserve.ai incidentintegrations.openobserve.ai synthetics.openobserve.ai compositealerts.openobserve.ai savedviews.openobserve.ai streams.openobserve.ai prometheusrulebindings dashboards pipelines slos.openobserve.ai alerts functions destinations alerttemplates folders.openobserve.ai; do
       kubectl -n "$ns" delete "$kind" --all --wait=true --timeout=180s >/dev/null 2>&1 || echo "delete ${kind} did not finish"
     done
   fi
@@ -417,6 +485,32 @@ trap teardown EXIT
 
 log "run prefix ${P}"
 
+log "Enterprise features (read-only probes)"
+call GET /config
+[[ "$CODE" == 2* ]] || call GET "/api/${org}/config"
+build_type="$(jq -r '.build_type // "unknown"' <<<"$BODY" 2>/dev/null || echo unknown)"
+# feature PATH: on, "open source", or the reason it is off; the incident check reads a missing ID's senders, not the list.
+feature() {
+  call GET "$1" >&2
+  local msg
+  msg="$(jq -r '.message? // empty' <<<"$BODY" 2>/dev/null || true)"
+  if [[ "$CODE" == 2* || ( "$CODE" == 404 && "$msg" == "Integration not found" ) ]]; then
+    echo on
+  elif [[ "$build_type" == opensource || "$msg" == "Not Supported" ]]; then
+    echo "open source"
+  else
+    echo "off (HTTP ${CODE} ${msg:-${BODY:0:80}})"
+  fi
+}
+feat_anomaly=$(feature "/api/${org}/anomaly_detection")
+feat_downtimes=$(feature "/api/v2/${org}/downtimes")
+feat_patterns=$(feature "/api/${org}/re_patterns")
+feat_oncall=$(feature "/api/${org}/oncall/teams")
+feat_incidents=$(feature "/api/v2/${org}/incidents/integrations/o2e2e-preflight-missing/senders")
+echo "build_type ${build_type}: anomaly alerts ${feat_anomaly}; downtimes ${feat_downtimes}; regex patterns ${feat_patterns}; on-call ${feat_oncall}; incident integrations ${feat_incidents}"
+dt_start="$(date -u -v+30d +%Y-%m-%dT00:00:00Z 2>/dev/null || date -u -d '+30 days' +%Y-%m-%dT00:00:00Z)"
+dt_end="$(date -u -v+30d +%Y-%m-%dT01:00:00Z 2>/dev/null || date -u -d '+30 days' +%Y-%m-%dT01:00:00Z)"
+
 log "preflight: snapshot and collision check"
 snapshot "${work}/pre.snap" || die "could not snapshot the server"
 echo "objects: $(counts "${work}/pre.snap")"
@@ -460,10 +554,12 @@ echo "slos: ${slos}"
 log "streams ${P}_*"
 ingest logs "${P}_logs"
 ingest logs "${P}_pipein"
+ingest logs "${P}_redact"
 ingest metrics "${P}_metric"
 ingest traces "${P}_traces"
 want="streams_logs	${P}_logs
 streams_logs	${P}_pipein
+streams_logs	${P}_redact
 streams_metrics	${P}_metric
 streams_traces	${P}_traces"
 for i in $(seq 1 40); do
@@ -497,7 +593,7 @@ kubectl wait --for condition=established --timeout=60s crd/prometheusrules.monit
 helm upgrade --install "$release" "$chart" --namespace "$ns" --create-namespace \
   --set image.repository=o2operator --set image.tag=e2e --set image.pullPolicy=IfNotPresent \
   --set "config.allowedEndpoints={${endpoint}}" --set config.allowInsecureEndpoints=false \
-  --set config.resyncIntervalSeconds=60 \
+  --set config.resyncIntervalSeconds=60 --set rbac.secretsWrite=true \
   --wait --timeout 5m >/dev/null
 kubectl -n "$ns" rollout status "deploy/${release}" --timeout=120s
 
@@ -528,6 +624,8 @@ else
   exit 1
 fi
 
+ent_kinds_list="anomalyalerts.openobserve.ai downtimes.openobserve.ai regexpatterns.openobserve.ai streampatternassociations.openobserve.ai oncallteams.openobserve.ai oncallownershiprules.openobserve.ai incidentintegrations.openobserve.ai"
+
 log "create every kind"
 # apply_doc YAML: one object, retried while the server rate-limits the webhook's lookups or the webhook is starting.
 apply_doc() {
@@ -552,6 +650,18 @@ apply_doc() {
   return 1
 }
 for f in "${root}"/test/e2e/remote/[0-9]*.yaml; do
+  ent_feat=""
+  case "$f" in
+    *97-anomaly.yaml) ent_feat="$feat_anomaly" ;;
+    *97-downtime.yaml) ent_feat="$feat_downtimes" ;;
+    *97-patterns.yaml) ent_feat="$feat_patterns" ;;
+    *97-oncall.yaml) ent_feat="$feat_oncall" ;;
+    *97-incident.yaml) ent_feat="$feat_incidents" ;;
+  esac
+  if [[ -n "$ent_feat" && "$ent_feat" != on && "$ent_feat" != "open source" ]]; then
+    results+=("SKIP  $(basename "$f" .yaml | sed 's/^97-//'): ${ent_feat}")
+    continue
+  fi
   if [[ "$f" == *synthetics.yaml && "$synthetics" != on ]]; then
     results+=("SKIP  synthetics: ${synthetics}")
     continue
@@ -579,8 +689,22 @@ for d in "${work}"/docs/*.yaml; do
   fi
   sleep 3
 done
-for kind in folders.openobserve.ai alerttemplates destinations functions alerts pipelines dashboards prometheusrulebindings streams.openobserve.ai savedviews.openobserve.ai compositealerts.openobserve.ai slos.openobserve.ai synthetics.openobserve.ai; do
+for kind in folders.openobserve.ai alerttemplates destinations functions alerts pipelines dashboards prometheusrulebindings streams.openobserve.ai savedviews.openobserve.ai compositealerts.openobserve.ai slos.openobserve.ai synthetics.openobserve.ai anomalyalerts.openobserve.ai downtimes.openobserve.ai regexpatterns.openobserve.ai streampatternassociations.openobserve.ai oncallteams.openobserve.ai oncallownershiprules.openobserve.ai incidentintegrations.openobserve.ai; do
   for res in $(kget "$kind" -o name); do
+    if [[ "$edition" == opensource && "$kind" == *.openobserve.ai && " ${ent_kinds_list} " == *" ${kind} "* ]]; then
+      reason=""
+      for _ in $(seq 1 45); do
+        reason=$(kget "$res" -o jsonpath='{.status.conditions[?(@.type=="Ready")].reason}')
+        [[ "$reason" == EnterpriseRequired ]] && break
+        sleep 2
+      done
+      if [[ "$reason" == EnterpriseRequired ]]; then
+        pass "open source: ${res} reports EnterpriseRequired ($(kget "$res" -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}' | cut -c1-80))"
+      else
+        failc "open source: ${res} reason '${reason}', want EnterpriseRequired: $(kget "$res" -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}')"
+      fi
+      continue
+    fi
     if kubectl -n "$ns" wait --for=condition=Ready "$res" --timeout=180s >/dev/null 2>&1; then
       pass "ready: ${res}"
     else
@@ -917,6 +1041,12 @@ if [[ "$synthetics" == on ]]; then
   fi
 fi
 
+if [[ "$edition" != opensource ]]; then
+  log "Enterprise kinds: anomaly alert, downtime, regex pattern and association, on-call team and rule, incident integration"
+  # shellcheck source=remote-enterprise.sh
+  source "${root}/test/e2e/remote-enterprise.sh"
+fi
+
 log "a value set in the UI survives an operator update when the spec leaves it unset"
 res="alert/${K}-alert-sql"
 aid=$(kget "$res" -o jsonpath='{.status.openobserveId}')
@@ -985,7 +1115,7 @@ if get "/api/${org}/alerts/templates/${P}_tpl" >/dev/null; then
 fi
 
 log "delete through the operator"
-for kind in synthetics.openobserve.ai compositealerts.openobserve.ai savedviews.openobserve.ai streams.openobserve.ai prometheusrulebindings dashboards pipelines slos.openobserve.ai alerts functions destinations alerttemplates folders.openobserve.ai; do
+for kind in streampatternassociations.openobserve.ai regexpatterns.openobserve.ai oncallownershiprules.openobserve.ai oncallteams.openobserve.ai downtimes.openobserve.ai anomalyalerts.openobserve.ai incidentintegrations.openobserve.ai synthetics.openobserve.ai compositealerts.openobserve.ai savedviews.openobserve.ai streams.openobserve.ai prometheusrulebindings dashboards pipelines slos.openobserve.ai alerts functions destinations alerttemplates folders.openobserve.ai; do
   if kubectl -n "$ns" delete "$kind" --all --wait=true --timeout=180s >/dev/null 2>"${work}/err"; then
     pass "delete: ${kind}"
   else
@@ -1003,10 +1133,21 @@ if [[ -n "$gone" ]]; then
 else
   diffc "delete: stream ${P}_managed still listed 60s after the operator deleted it (OpenObserve deletes streams asynchronously)"
 fi
+if [[ -s "${work}/incidents" ]]; then
+  iid=$(tail -1 "${work}/incidents" | cut -f2)
+  call GET "/api/v2/${org}/incidents/integrations/${iid}/senders"
+  if [[ "$CODE" == 404 ]]; then pass "delete: incident integration ${iid} deleted with its resource"; else failc "delete: incident integration ${iid} answered ${CODE}"; fi
+  if kubectl -n "$ns" get secret "${K}-incident-token" >/dev/null 2>&1; then
+    sleep 10
+    kubectl -n "$ns" get secret "${K}-incident-token" >/dev/null 2>&1 && failc "delete: the token Secret outlived its resource" || pass "delete: the token Secret went with its resource"
+  else
+    pass "delete: the token Secret went with its resource"
+  fi
+fi
 snapshot "${work}/mid.snap"
 if ours "${work}/mid.snap" | grep -v -E $'^(folders_[a-z]+|streams_[a-z]+)\t' | grep -q .; then
   ours "${work}/mid.snap" | grep -v -E $'^(folders_[a-z]+|streams_[a-z]+)\t' | sed 's/^/  left: /'
   failc "delete: objects the operator created are still on the server"
 else
-  pass "delete: no alert, composite, SLO, synthetic, dashboard, pipeline, function, template, destination or saved view of this run is left (folders and streams are removed by the sweep)"
+  pass "delete: no alert, composite, SLO, synthetic, dashboard, pipeline, function, template, destination, saved view, anomaly alert, downtime, regex pattern, on-call team or ownership rule of this run is left (folders and streams are removed by the sweep)"
 fi

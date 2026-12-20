@@ -36,10 +36,11 @@ openobserve-k8s-operator/
 │   ├── folders.md                    Folder: types, adopt, icons, non-empty deletion
 │   ├── streams-and-saved-views.md    Stream settings, adopt, deletionPolicy; SavedView data and adopt
 │   ├── composites-slos-synthetics.md CompositeAlert expressions, SLO indicators and sloRef, Synthetic credentials
+│   ├── enterprise.md                 AnomalyAlert, Downtime, RegexPattern + association, on-call team + ownership rule, IncidentIntegration
 │   ├── prometheus-rules.md           PrometheusRuleBinding
 │   └── errors.md                     webhook rejections and Ready=False reasons, with fixes
 └── examples/
-    ├── complete-stack/               Config -> folder -> template -> destinations -> function -> alerts -> pipelines -> dashboard -> stream -> saved view -> composite -> SLO -> synthetic
+    ├── complete-stack/               Config -> folder -> template -> destinations -> function -> alerts -> pipelines -> dashboard -> stream -> saved view -> composite -> SLO -> synthetic -> Enterprise kinds
     ├── rejected/                     a Function the webhook must reject
     └── prometheus-rules/             a PrometheusRule and its binding
 ```

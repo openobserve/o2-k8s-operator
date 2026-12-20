@@ -7,12 +7,14 @@
 #                      (default ../openobserve-helm-chart/charts/o2-k8s-operator)
 #   KIND_CLUSTER       kind cluster to use or create (default o2-operator-e2e)
 #   OPENOBSERVE_IMAGE  server image (default public.ecr.aws/zinclabs/openobserve:latest)
+#   ENTERPRISE_IMAGE   Enterprise server for the Enterprise kinds (default public.ecr.aws/zinclabs/openobserve-enterprise:latest)
 #   KEEP=1             leave everything running afterwards
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 cluster="${KIND_CLUSTER:-o2-operator-e2e}"
 server_image="${OPENOBSERVE_IMAGE:-public.ecr.aws/zinclabs/openobserve:latest}"
+enterprise_image="${ENTERPRISE_IMAGE:-public.ecr.aws/zinclabs/openobserve-enterprise:latest}"
 operator_image="o2operator:e2e"
 install_method="${INSTALL_METHOD:-helm}"
 ns=o2operator
@@ -27,6 +29,7 @@ oo_ns=openobserve
 oo_user="root@example.com"
 oo_pass="Complexpass#123"
 local_port="${LOCAL_PORT:-15080}"
+ent_port="${ENTERPRISE_PORT:-15081}"
 work="$(mktemp -d)"
 
 # A private kubeconfig that holds only the kind cluster, so nothing here can reach another cluster.
@@ -34,12 +37,14 @@ export KUBECONFIG="${work}/kubeconfig"
 
 failures=()
 pf_pid=""
+pf_ent_pid=""
 
 log() { printf '\n==> %s\n' "$*"; }
 fail() { echo "FAIL: $*" >&2; failures+=("$*"); }
 
 cleanup() {
   [[ -n "$pf_pid" ]] && kill "$pf_pid" 2>/dev/null || true
+  [[ -n "$pf_ent_pid" ]] && kill "$pf_ent_pid" 2>/dev/null || true
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -87,6 +92,26 @@ for _ in $(seq 1 60); do
 done
 api GET /config | head -c 300; echo
 
+log "OpenObserve Enterprise (${enterprise_image}) for the Enterprise kinds"
+sed -e "s|__IMAGE__|${enterprise_image}|" -e "s|__USER__|${oo_user}|" -e "s|__PASS__|${oo_pass}|" \
+  "${root}/test/e2e/openobserve-enterprise.yaml" | kubectl -n "$oo_ns" apply -f - >/dev/null
+kubectl -n "$oo_ns" rollout status deploy/openobserve-enterprise --timeout=300s
+kubectl -n "$oo_ns" port-forward svc/openobserve-enterprise "${ent_port}:5080" >/dev/null 2>&1 &
+pf_ent_pid=$!
+for _ in $(seq 1 60); do
+  curl -sf "http://127.0.0.1:${ent_port}/healthz" >/dev/null && break
+  sleep 1
+done
+ent_api() {
+  local method="$1" path="$2"; shift 2
+  curl -sS -u "${oo_user}:${oo_pass}" -X "$method" -H 'Content-Type: application/json' "http://127.0.0.1:${ent_port}${path}" "$@"
+}
+ent_api GET /config | jq -c '{build_type}'
+ent_api POST /api/default/default/_json -d '[{"level":"info","message":"e2e seed"}]' >/dev/null
+for user in user@example.com admin@example.com; do
+  ent_api POST /api/default/users -d "{\"email\":\"${user}\",\"password\":\"Complexpass#123\",\"role\":\"admin\",\"first_name\":\"e2e\",\"last_name\":\"e2e\"}" >/dev/null || true
+done
+
 log "seed streams and users the examples reference"
 now=$(($(date +%s) * 1000000))
 for stream in default testlogs testlogs2 testlogs3 app_logs; do
@@ -113,6 +138,7 @@ done
 
 log "deploy the operator (${install_method})"
 endpoint="http://openobserve.${oo_ns}.svc:5080"
+ent_endpoint="http://openobserve-enterprise.${oo_ns}.svc:5080"
 # The two methods name their objects differently, so a cluster left by the other one would run two operators.
 if [[ "$install_method" == helm ]] && kubectl -n "$ns" get deploy/openobserve-operator >/dev/null 2>&1; then
   echo "a deploy.sh install is already in ${ns}; use a fresh cluster for INSTALL_METHOD=helm" >&2; exit 1
@@ -123,7 +149,7 @@ fi
 if [[ "$install_method" == helm ]]; then
   helm upgrade --install "$release" "$chart" --namespace "$ns" --create-namespace \
     --set image.repository=o2operator --set image.tag=e2e --set image.pullPolicy=IfNotPresent \
-    --set "config.allowedEndpoints={${endpoint}}" --set config.allowInsecureEndpoints=true \
+    --set "config.allowedEndpoints={${endpoint},${ent_endpoint}}" --set config.allowInsecureEndpoints=true \
     --set config.resyncIntervalSeconds=60 \
     --wait --timeout 5m
   kubectl -n "$ns" rollout status "deploy/${deploy}" --timeout=120s
@@ -140,7 +166,7 @@ if [[ "$install_method" == helm ]]; then
   fi
 else
   "${root}/deploy.sh" --image o2operator --tag e2e --image-pull-policy IfNotPresent \
-    --allowed-endpoints "$endpoint" --allow-insecure-endpoints
+    --allowed-endpoints "${endpoint},${ent_endpoint}" --allow-insecure-endpoints
   # A short drift-correction interval, so settings.sh can watch a change made in OpenObserve being undone.
   kubectl -n "$ns" patch configmap openobserve-operator-config --type merge -p '{"data":{"RESYNC_INTERVAL_SECONDS":"60"}}' >/dev/null
   kubectl -n "$ns" rollout restart "deploy/${deploy}" >/dev/null
@@ -169,7 +195,9 @@ YAML
 done
 
 log "Config openobserve-account"
-kubectl -n "$ns" apply -f - >/dev/null <<YAML
+# Right after a rolling restart the webhook Service can still route to a terminating pod, so the apply is retried.
+for attempt in $(seq 1 30); do
+  if kubectl -n "$ns" apply -f - >/dev/null 2>"${work}/apply-err" <<YAML
 apiVersion: v1
 kind: Secret
 metadata:
@@ -190,7 +218,24 @@ spec:
     name: openobserve-credentials
     key: password
 YAML
+  then break; fi
+  grep -q 'failed calling webhook' "${work}/apply-err" && ((attempt < 30)) || { cat "${work}/apply-err" >&2; exit 1; }
+  sleep 2
+done
 kubectl -n "$ns" wait --for=condition=Ready config/openobserve-account --timeout=120s
+kubectl -n "$ns" apply -f - >/dev/null <<YAML
+apiVersion: openobserve.ai/v1alpha1
+kind: Config
+metadata:
+  name: openobserve-enterprise
+spec:
+  endpoint: ${ent_endpoint}
+  organization: default
+  credentialsSecretRef:
+    name: openobserve-credentials
+    key: password
+YAML
+kubectl -n "$ns" wait --for=condition=Ready config/openobserve-enterprise --timeout=120s
 
 # Examples written to show a rejection; the suite fails if one of these is accepted.
 expect_reject=" functions/function-test-failure-example.yaml "
@@ -267,10 +312,50 @@ log "optional settings, dropped fields, UI-set values, folders, streams, saved v
 log "composite alerts, SLOs, SLO alerts and synthetic checks"
 "${root}/test/e2e/objectives.sh" "$local_port" "$oo_user" "$oo_pass" "$ns" "$synthetics" || fail "objectives.sh"
 
+log "Secret writes are off by default: an IncidentIntegration then reports SecretWriteForbidden and creates nothing"
+kubectl -n "$ns" apply -f - >/dev/null <<'YAML' || fail "apply no-secret-write"
+apiVersion: openobserve.ai/v1alpha1
+kind: IncidentIntegration
+metadata:
+  name: no-secret-write
+spec:
+  configRef: {name: openobserve-enterprise}
+  name: no_secret_write
+  enabled: false
+  tokenSecretRef: {name: no-secret-write-token}
+YAML
+reason=""
+for _ in $(seq 1 45); do
+  reason=$(kubectl -n "$ns" get incidentintegration.openobserve.ai/no-secret-write -o jsonpath='{.status.conditions[?(@.type=="Ready")].reason}' 2>/dev/null || true)
+  [[ "$reason" == SecretWriteForbidden ]] && break
+  sleep 2
+done
+if [[ "$reason" == SecretWriteForbidden ]]; then
+  echo "ok      SecretWriteForbidden: $(kubectl -n "$ns" get incidentintegration.openobserve.ai/no-secret-write -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}')"
+else
+  fail "no-secret-write reason '${reason}', want SecretWriteForbidden"
+fi
+if [[ "$(ent_api GET /api/v2/default/incidents/integrations | jq '[.integrations[]? | select(.name == "no_secret_write")] | length')" == 0 ]]; then
+  echo "ok      no integration was created on the server"
+else
+  fail "an integration was created although its token could not be stored"
+fi
+kubectl -n "$ns" get secret no-secret-write-token >/dev/null 2>&1 && fail "the token Secret was created without the grant"
+kubectl -n "$ns" delete incidentintegration.openobserve.ai/no-secret-write --wait=true --timeout=60s >/dev/null || fail "delete no-secret-write"
+if [[ "$install_method" == helm ]]; then
+  helm upgrade "$release" "$chart" --namespace "$ns" --reuse-values --set rbac.secretsWrite=true --wait --timeout 3m >/dev/null || fail "helm upgrade --set rbac.secretsWrite=true"
+else
+  kubectl apply -f "${root}/manifests/06-secrets-write.yaml" >/dev/null || fail "apply 06-secrets-write.yaml"
+fi
+echo "Secret writes enabled for the IncidentIntegration examples"
+
+log "Enterprise kinds: anomaly alerts, downtimes, regex patterns, on-call, incident integrations"
+"${root}/test/e2e/enterprise.sh" "$ent_port" "$oo_user" "$oo_pass" "$ns" || fail "enterprise.sh"
+
 
 if [[ "${KEEP:-0}" != 1 ]]; then
   log "delete everything and check the server is clean"
-  for kind in synthetics.openobserve.ai compositealerts.openobserve.ai savedviews.openobserve.ai streams.openobserve.ai dashboards pipelines slos.openobserve.ai alerts functions destinations alerttemplates folders.openobserve.ai; do
+  for kind in streampatternassociations.openobserve.ai regexpatterns.openobserve.ai oncallownershiprules.openobserve.ai oncallteams.openobserve.ai downtimes.openobserve.ai anomalyalerts.openobserve.ai incidentintegrations.openobserve.ai synthetics.openobserve.ai compositealerts.openobserve.ai savedviews.openobserve.ai streams.openobserve.ai dashboards pipelines slos.openobserve.ai alerts functions destinations alerttemplates folders.openobserve.ai; do
     kubectl -n "$ns" delete "$kind" --all --wait=true --timeout=180s >/dev/null || fail "delete ${kind}"
   done
   "${root}/test/e2e/checks.sh" --deleted "$local_port" "$oo_user" "$oo_pass" "$ns" || fail "server not clean after delete"
@@ -280,10 +365,10 @@ if [[ "${KEEP:-0}" != 1 ]]; then
     kubectl -n "$ns" delete configs.openobserve.ai --all --wait=true --timeout=120s >/dev/null || fail "delete configs"
     helm uninstall "$release" --namespace "$ns" --wait --timeout 3m || fail "helm uninstall"
     kept=$(kubectl get crds -o name | grep -c '\.openobserve\.ai$' || true)
-    if [[ "$kept" == 14 ]]; then
-      echo "all 14 openobserve.ai CRDs kept (helm.sh/resource-policy: keep)"
+    if [[ "$kept" == 21 ]]; then
+      echo "all 21 openobserve.ai CRDs kept (helm.sh/resource-policy: keep)"
     else
-      fail "expected 14 openobserve.ai CRDs after helm uninstall, found ${kept}"
+      fail "expected 21 openobserve.ai CRDs after helm uninstall, found ${kept}"
     fi
     if left=$(kubectl get clusterroles,clusterrolebindings,validatingwebhookconfigurations -o name | grep "${release}") && [[ -n "$left" ]]; then
       fail "helm uninstall left cluster objects: ${left}"

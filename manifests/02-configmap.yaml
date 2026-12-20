@@ -19,6 +19,13 @@ data:
   COMPOSITEALERT_CONTROLLER_CONCURRENCY: "1"  # Default: 1, Recommended: 1-5
   SLO_CONTROLLER_CONCURRENCY: "1"          # Default: 1, Recommended: 1-5
   SYNTHETIC_CONTROLLER_CONCURRENCY: "1"    # Default: 1, Recommended: 1-5
+  ANOMALYALERT_CONTROLLER_CONCURRENCY: "1"  # Default: 1, Recommended: 1-5
+  DOWNTIME_CONTROLLER_CONCURRENCY: "1"      # Default: 1, Recommended: 1-5
+  REGEXPATTERN_CONTROLLER_CONCURRENCY: "1"  # Default: 1, Recommended: 1-5
+  STREAMPATTERNASSOCIATION_CONTROLLER_CONCURRENCY: "1" # Default: 1, Recommended: 1-5
+  ONCALLTEAM_CONTROLLER_CONCURRENCY: "1"    # Default: 1, Recommended: 1-5
+  ONCALLOWNERSHIPRULE_CONTROLLER_CONCURRENCY: "1" # Default: 1, Recommended: 1-5
+  INCIDENTINTEGRATION_CONTROLLER_CONCURRENCY: "1" # Default: 1, Recommended: 1-5
 
   # Drift correction: every synced object is written to OpenObserve again this often, undoing changes made
   # outside Kubernetes (Default: 600 = 10 minutes; 0 turns it off). Each write costs one or two API calls.

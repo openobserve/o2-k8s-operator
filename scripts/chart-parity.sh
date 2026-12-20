@@ -41,6 +41,16 @@ compare "main ClusterRole rules" "$(printf "$rules" ClusterRole openobserve-oper
   "$(printf "$rules" ClusterRole parity-o2-k8s-operator)"
 compare "secrets ClusterRole rules" "$(printf "$rules" ClusterRole openobserve-operator-secrets)" "${m}/02-rbac.yaml" \
   "$(printf "$rules" ClusterRole parity-o2-k8s-operator-secrets)"
+compare "secrets-write ClusterRole rules" "$(printf "$rules" ClusterRole openobserve-operator-secrets-write)" "${m}/02-rbac.yaml" \
+  "$(printf "$rules" ClusterRole parity-o2-k8s-operator-secrets-write)"
+# Secret writes are opt-in on both sides: nothing binds the role in a default render.
+bound='[select((.kind == "ClusterRoleBinding" or .kind == "RoleBinding") and (.roleRef.name | test("secrets-write$")))] | length'
+if [[ "$(yq ea "$bound" "${m}/02-rbac.yaml")" == 0 && "$(yq ea "$bound" "${work}/chart.yaml")" == 0 ]]; then
+  echo "  ok   secrets-write unbound by default"
+else
+  echo "  FAIL secrets-write is bound in a default render" >&2
+  failures=$((failures + 1))
+fi
 compare "leader-election Role rules" "$(printf "$rules" Role openobserve-operator-leader-election)" "${m}/02-rbac.yaml" \
   "$(printf "$rules" Role parity-o2-k8s-operator-leader-election)"
 

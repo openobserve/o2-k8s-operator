@@ -43,8 +43,26 @@
    synthetics example needs the location `aws-us-east-1`, which the suite
    registers on the local server as root; on a server without synthetics the
    synthetic checks are reported as SKIP.
+   `enterprise.sh` covers the Enterprise kinds against a second server in the
+   cluster, `openobserve-enterprise.yaml` (`ENTERPRISE_IMAGE`, with
+   `O2_INCIDENTS_ENABLED=true`) and its `openobserve-enterprise` Config: one
+   object of each kind against the open source Config must report
+   `EnterpriseRequired` and write nothing; the `AnomalyAlert`, `Downtime`,
+   `RegexPattern`/`StreamPatternAssociation`, `OncallTeam`/`OncallOwnershipRule`
+   and `IncidentIntegration` examples reach the server in the shape their spec
+   gives (disabled where they can be), updates keep IDs, a downtime's
+   `alertRefs` resolve to the alert's ID and the downtime is cancelled and
+   deleted with its resource, a pattern in use waits (`PatternInUse`), an
+   on-call member is read from a Secret, the incident token and events path go
+   to a Secret the resource owns (never its status) and `rotateToken` replaces
+   them (Secret writes are opt-in: before enabling them with
+   `rbac.secretsWrite=true` or `manifests/06-secrets-write.yaml`, an
+   IncidentIntegration must report `SecretWriteForbidden` and create nothing on
+   the server), a Secret the operator did not create is refused (`SecretNotOwned`),
+   every kind's `...Exists` refusal, and deleting every Enterprise resource
+   leaves the server clean.
 7. Deletes every resource and confirms OpenObserve is clean. In Helm mode it
-   then runs `helm uninstall` and checks the fourteen CRDs are kept
+   then runs `helm uninstall` and checks the twenty-one CRDs are kept
    (`helm.sh/resource-policy: keep`) and no cluster-scoped object of the
    release remains.
 
@@ -54,6 +72,8 @@
 | `CHART_DIR` | `../openobserve-helm-chart/charts/o2-k8s-operator` | Chart directory in a checkout of github.com/openobserve/openobserve-helm-chart |
 | `KIND_CLUSTER` | `o2-operator-e2e` | Cluster to use or create |
 | `OPENOBSERVE_IMAGE` | `public.ecr.aws/zinclabs/openobserve:latest` | Server image |
+| `ENTERPRISE_IMAGE` | `public.ecr.aws/zinclabs/openobserve-enterprise:latest` | Enterprise server image for the Enterprise kinds |
+| `ENTERPRISE_PORT` | `15081` | Local port for the Enterprise port-forward |
 | `LOCAL_PORT` | `15080` | Local port for the OpenObserve port-forward |
 | `KEEP` | `0` | `1` leaves the resources (and the Helm release) in place for inspection |
 
@@ -116,6 +136,21 @@ The target is usually shared, so the script enforces its own safety rules:
   of the stream it indexes), and `logs/slo_slices`, which the server creates
   with an organization's first SLO and which is deleted only when the
   preflight did not have it and no SLO is left.
+- The Enterprise kinds are probed read-only first (a list route; for incident
+  integrations the senders route of a missing ID, because listing them makes
+  the server create the organization's built-in `default` integration). A kind
+  whose feature is off is recorded as `SKIP` with the reason; on an open source
+  server every Enterprise fixture is applied and must report
+  `EnterpriseRequired`. Their fixtures (`remote/97-*.yaml`) touch only this
+  run's objects: a disabled anomaly alert on a run stream with one day of
+  training, a one-time downtime a month ahead with no banner or notifications
+  whose targets are one run alert (`alertRefs`) and the run's own folder, a
+  pattern applied at search time to a run stream, an on-call team whose only
+  member is the Config's own account (read from its Secret) with an ownership
+  rule on a service value only the run uses, and a disabled incident
+  integration whose token goes to a Secret the operator owns (the run installs
+  the chart with `rbac.secretsWrite=true`, which is off by default). Incident
+  integrations are swept by the IDs the run recorded, never by listing them.
 - Teardown always runs: it deletes the custom resources through the operator,
   then sweeps the server for objects whose name starts with the prefix (every
   delete is guarded by that check), takes a second snapshot and fails unless

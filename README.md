@@ -150,6 +150,13 @@ example against a live OpenObserve.
 | `CompositeAlert` | Alerts that fire on a boolean expression over other alerts' states | [composite_alert](docs/resources/composite_alert.md) |
 | `SLO` | Service level objectives: count, time-slice or alert-based indicators | [slo](docs/resources/slo.md) |
 | `Synthetic` | Synthetic checks (HTTP, TCP, TLS, SSH, browser) with credentials from Secrets | [synthetic](docs/resources/synthetic.md) |
+| `AnomalyAlert` | Enterprise: anomaly detection alerts trained on a stream's history | [anomaly_alert](docs/resources/anomaly_alert.md) |
+| `Downtime` | Enterprise: maintenance windows that mute alerts, anomaly detections and synthetics | [downtime](docs/resources/downtime.md) |
+| `RegexPattern` | Enterprise: regex patterns for sensitive data redaction | [regex_pattern](docs/resources/regex_pattern.md) |
+| `StreamPatternAssociation` | Enterprise: a regex pattern applied to one stream field | [stream_pattern_association](docs/resources/stream_pattern_association.md) |
+| `OncallTeam` | Enterprise: on-call teams with members, schedule, escalation policy and channel | [oncall_team](docs/resources/oncall_team.md) |
+| `OncallOwnershipRule` | Enterprise: routes pages by identity dimensions to an on-call team | [oncall_ownership_rule](docs/resources/oncall_ownership_rule.md) |
+| `IncidentIntegration` | Enterprise: inbound alert sources, token written to a Secret | [incident_integration](docs/resources/incident_integration.md) |
 
 An admission webhook validates each resource against the live server before it
 is stored. Each resource reports a `Ready` condition carrying the server's

@@ -171,6 +171,30 @@ ClusterRoleBinding again; delete it after each upgrade.
 A `Config` in a namespace without access goes `Ready=False` with a `forbidden`
 error.
 
+### Secret writes (off by default)
+
+The operator writes no Secrets unless you opt in. Only `IncidentIntegration`
+needs it, to store the token OpenObserve issues (and the events path that
+carries it) in the Secret `spec.tokenSecretRef` names, which it creates, owns
+and deletes with the resource; it never writes a Secret it did not create
+(`SecretNotOwned`). Writing Secrets is a broad permission, so it stays off for
+clusters that do not use incident integrations:
+
+- **Helm:** `--set rbac.secretsWrite=true` binds the ClusterRole
+  `<fullname>-secrets-write` (`create`, `update` on Secrets) cluster-wide, or,
+  with `rbac.secretsClusterWide=false`, a Role and RoleBinding in each
+  namespace of `rbac.secretNamespaces`.
+- **Manifests:** `02-rbac.yaml` defines `openobserve-operator-secrets-write`
+  unbound; `deploy.sh --enable-secret-write` applies
+  `manifests/06-secrets-write.yaml`, which binds it cluster-wide (it is not in
+  `install.yaml`). For one namespace, bind the ClusterRole with a RoleBinding
+  instead.
+
+Without the grant an `IncidentIntegration` with `tokenSecretRef` reports
+`Ready=False`, reason `SecretWriteForbidden`, and creates nothing in OpenObserve:
+the operator checks the write with a dry run first, so no token is issued that
+could not be stored, and it never rotates a token whose Secret it cannot update.
+
 ## Credentials
 
 Use a service account (`key: token`) with the narrowest role that covers the

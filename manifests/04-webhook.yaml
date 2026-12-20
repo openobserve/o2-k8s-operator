@@ -327,3 +327,171 @@ webhooks:
   sideEffects: None
   failurePolicy: Fail
   timeoutSeconds: 10
+
+- name: validate.anomalyalerts.openobserve.ai
+  clientConfig:
+    service:
+      name: openobserve-webhook-service
+      namespace: o2operator
+      path: /validate-openobserve-ai-v1alpha1-openobserveanomalyalert
+    caBundle: Cg==
+  rules:
+  - apiGroups:
+    - openobserve.ai
+    apiVersions:
+    - v1alpha1
+    resources:
+    - anomalyalerts
+    operations:
+    - CREATE
+    - UPDATE
+  admissionReviewVersions:
+  - v1
+  - v1beta1
+  sideEffects: None
+  failurePolicy: Fail
+  timeoutSeconds: 10
+
+- name: validate.downtimes.openobserve.ai
+  clientConfig:
+    service:
+      name: openobserve-webhook-service
+      namespace: o2operator
+      path: /validate-openobserve-ai-v1alpha1-openobservedowntime
+    caBundle: Cg==
+  rules:
+  - apiGroups:
+    - openobserve.ai
+    apiVersions:
+    - v1alpha1
+    resources:
+    - downtimes
+    operations:
+    - CREATE
+    - UPDATE
+  admissionReviewVersions:
+  - v1
+  - v1beta1
+  sideEffects: None
+  failurePolicy: Fail
+  timeoutSeconds: 10
+
+- name: validate.regexpatterns.openobserve.ai
+  clientConfig:
+    service:
+      name: openobserve-webhook-service
+      namespace: o2operator
+      path: /validate-openobserve-ai-v1alpha1-openobserveregexpattern
+    caBundle: Cg==
+  rules:
+  - apiGroups:
+    - openobserve.ai
+    apiVersions:
+    - v1alpha1
+    resources:
+    - regexpatterns
+    operations:
+    - CREATE
+    - UPDATE
+  admissionReviewVersions:
+  - v1
+  - v1beta1
+  sideEffects: None
+  failurePolicy: Fail
+  timeoutSeconds: 10
+
+- name: validate.streampatternassociations.openobserve.ai
+  clientConfig:
+    service:
+      name: openobserve-webhook-service
+      namespace: o2operator
+      path: /validate-openobserve-ai-v1alpha1-openobservestreampatternassociation
+    caBundle: Cg==
+  rules:
+  - apiGroups:
+    - openobserve.ai
+    apiVersions:
+    - v1alpha1
+    resources:
+    - streampatternassociations
+    operations:
+    - CREATE
+    - UPDATE
+  admissionReviewVersions:
+  - v1
+  - v1beta1
+  sideEffects: None
+  failurePolicy: Fail
+  timeoutSeconds: 10
+
+- name: validate.oncallteams.openobserve.ai
+  clientConfig:
+    service:
+      name: openobserve-webhook-service
+      namespace: o2operator
+      path: /validate-openobserve-ai-v1alpha1-openobserveoncallteam
+    caBundle: Cg==
+  rules:
+  - apiGroups:
+    - openobserve.ai
+    apiVersions:
+    - v1alpha1
+    resources:
+    - oncallteams
+    operations:
+    - CREATE
+    - UPDATE
+  admissionReviewVersions:
+  - v1
+  - v1beta1
+  sideEffects: None
+  failurePolicy: Fail
+  timeoutSeconds: 10
+
+- name: validate.oncallownershiprules.openobserve.ai
+  clientConfig:
+    service:
+      name: openobserve-webhook-service
+      namespace: o2operator
+      path: /validate-openobserve-ai-v1alpha1-openobserveoncallownershiprule
+    caBundle: Cg==
+  rules:
+  - apiGroups:
+    - openobserve.ai
+    apiVersions:
+    - v1alpha1
+    resources:
+    - oncallownershiprules
+    operations:
+    - CREATE
+    - UPDATE
+  admissionReviewVersions:
+  - v1
+  - v1beta1
+  sideEffects: None
+  failurePolicy: Fail
+  timeoutSeconds: 10
+
+- name: validate.incidentintegrations.openobserve.ai
+  clientConfig:
+    service:
+      name: openobserve-webhook-service
+      namespace: o2operator
+      path: /validate-openobserve-ai-v1alpha1-openobserveincidentintegration
+    caBundle: Cg==
+  rules:
+  - apiGroups:
+    - openobserve.ai
+    apiVersions:
+    - v1alpha1
+    resources:
+    - incidentintegrations
+    operations:
+    - CREATE
+    - UPDATE
+  admissionReviewVersions:
+  - v1
+  - v1beta1
+  sideEffects: None
+  failurePolicy: Fail
+  timeoutSeconds: 10

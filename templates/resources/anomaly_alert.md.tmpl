@@ -1,0 +1,52 @@
+---
+page_title: "AnomalyAlert"
+subcategory: "Resources"
+description: |-
+  An OpenObserve Enterprise anomaly detection alert.
+---
+
+# AnomalyAlert ({{ .Group }}/{{ .Version }})
+
+An `AnomalyAlert` manages one anomaly detection config: a detector trained on
+a stream's history that flags each bucket whose value leaves the band
+`expected ± k·σ`, and optionally notifies alert destinations.
+
+- **Requires OpenObserve Enterprise** (v1.1 or later). On an open source
+  server the resource reports `Ready=False` with reason `EnterpriseRequired`
+  and nothing is written; on an Enterprise server started with
+  `O2_ANOMALY_DETECTION_DISABLED=true` the reason is `FeatureDisabled`.
+- `spec.enabled: false` keeps the detector from training or running, which is
+  how the examples create it: training reads `trainingWindowDays` of history
+  (at least 21 days on the server) and costs compute.
+- The query is either `filters` (rows ANDed together, or none for every row)
+  or `customSql`, which buckets with `histogram(_timestamp, '<histogramInterval>')`
+  and returns one numeric column named by `detectionFunctionField`.
+- The webhook applies terraform's rules: `histogramInterval` must divide the
+  bucketing origin 2001-01-01T00:00:00Z (`5m`, `10m`, `1h`, `1d` do; `7m`
+  does not), `count` reads no field while every other function needs one,
+  `bandWidth` (1 to 10) and `alertBudgetPerDay` exclude each other,
+  `alertWindowRecoverPct` is at most `alertWindowFirePct`, tags are lowercase.
+- `spec.streamName`, `spec.streamType` and `spec.org` cannot be changed.
+  Changing the folder moves the alert and keeps its ID. `scheduleInterval` is
+  sent only when it changes, because the server restarts detection whenever
+  it receives it.
+- Names are not unique in OpenObserve, but the operator does not create a
+  second anomaly alert with an existing name: the resource reports
+  `AnomalyAlertExists` until `spec.adopt: true` is set.
+- The status shows the server's training state (`isTrained`,
+  `trainingStatus`, `lastError`) as of the last sync. Deleting the resource
+  deletes the anomaly alert.
+
+Short names: {{ range $i, $n := .ShortNames }}{{ if $i }}, {{ end }}`{{ $n }}`{{ end }}. Scope: {{ .Scope }}.
+
+## Example Usage
+
+{{ example "examples/anomalyalerts/request-volume.yaml" }}
+
+## Spec
+
+{{ fields }}
+
+## Status
+
+{{ status }}

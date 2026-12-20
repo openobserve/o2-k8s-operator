@@ -1,0 +1,28 @@
+# Learns the usual number of log rows per 5 minutes in the default stream and flags buckets outside the band.
+# Created disabled: a disabled detector is neither trained nor evaluated, so it costs nothing until enabled.
+apiVersion: openobserve.ai/v1alpha1
+kind: AnomalyAlert
+metadata:
+  name: request-volume
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-enterprise   # a Config pointing at an OpenObserve Enterprise server
+  name: request-volume
+  description: Unusual request volume in the default stream
+  folderName: anomaly-alerts
+  streamName: default
+  streamType: logs
+  detectionFunction: count
+  histogramInterval: 5m
+  scheduleInterval: 5m
+  detectionWindowSeconds: 900
+  trainingWindowDays: 1
+  retrainIntervalDays: 0
+  bandWidth: 3
+  alertDirection: above
+  alertWindowBuckets: 2
+  alertWindowFirePct: 50
+  alertEnabled: false
+  enabled: false
+  tags: [example, traffic]

@@ -100,6 +100,34 @@ func TestSecretsReadIsItsOwnClusterRole(t *testing.T) {
 	}
 }
 
+func TestSecretsWriteIsUnboundUnlessOptedIn(t *testing.T) {
+	rules := loadRules(t, "ClusterRole", "openobserve-operator-secrets-write")
+	if len(rules) != 1 || strings.Join(rules[0].Resources, ",") != "secrets" || strings.Join(rules[0].Verbs, ",") != "create,update" {
+		t.Fatalf("openobserve-operator-secrets-write must grant only create and update on secrets, got %+v", rules)
+	}
+	raw, err := os.ReadFile("../../manifests/02-rbac.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, doc := range strings.Split(string(raw), "\n---\n") {
+		var obj rbacDoc
+		if err := yaml.Unmarshal([]byte(doc), &obj); err != nil {
+			t.Fatal(err)
+		}
+		if strings.HasSuffix(obj.Kind, "Binding") && obj.RoleRef.Name == "openobserve-operator-secrets-write" {
+			t.Fatalf("02-rbac.yaml must not bind openobserve-operator-secrets-write; it is opt-in (06-secrets-write.yaml)")
+		}
+	}
+	raw, err = os.ReadFile("../../manifests/06-secrets-write.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var binding rbacDoc
+	if err := yaml.Unmarshal(raw, &binding); err != nil || binding.Kind != "ClusterRoleBinding" || binding.RoleRef.Name != "openobserve-operator-secrets-write" {
+		t.Fatalf("06-secrets-write.yaml must bind openobserve-operator-secrets-write, got %+v (%v)", binding, err)
+	}
+}
+
 func TestEveryKindIsGrantedWithStatusAndFinalizers(t *testing.T) {
 	files, err := filepath.Glob("../../manifests/01-*.crd.yaml")
 	if err != nil || len(files) == 0 {

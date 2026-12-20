@@ -11,14 +11,15 @@ Kubernetes manifests for the operator. The numbered files are the sources;
 | File | Contents |
 |------|----------|
 | `00-namespace.yaml` | Namespace `o2operator` |
-| `01-o2*.crd.yaml` | One CRD per kind: `Config`, `Alert`, `AlertTemplate`, `Destination`, `Function`, `Pipeline`, `Dashboard`, `PrometheusRuleBinding`, `Folder`, `Stream`, `SavedView`, `CompositeAlert`, `SLO`, `Synthetic` |
-| `02-rbac.yaml` | ServiceAccount, ClusterRole and ClusterRoleBinding `openobserve-operator` |
+| `01-o2*.crd.yaml` | One CRD per kind: `Config`, `Alert`, `AlertTemplate`, `Destination`, `Function`, `Pipeline`, `Dashboard`, `PrometheusRuleBinding`, `Folder`, `Stream`, `SavedView`, `CompositeAlert`, `SLO`, `Synthetic`, `AnomalyAlert`, `Downtime`, `RegexPattern`, `StreamPatternAssociation`, `OncallTeam`, `OncallOwnershipRule`, `IncidentIntegration` |
+| `02-rbac.yaml` | ServiceAccount, ClusterRole and ClusterRoleBinding `openobserve-operator`; the ClusterRole for reading Secrets, bound, and the one for writing the Secrets IncidentIntegration owns, unbound |
 | `02-configmap.yaml` | ConfigMap `openobserve-operator-config`: concurrency, rate limits, HTTP client, log level |
 | `03-deployment.yaml` | Deployment (2 replicas, leader election), PodDisruptionBudget, metrics Service and webhook Service |
 | `04-webhook.yaml` | `ValidatingWebhookConfiguration` `openobserve-validating-webhook` |
 | `05-cert-manager.yaml` | cert-manager `Issuer` and `Certificate` for the webhook serving certificate |
+| `06-secrets-write.yaml` | Optional, not in `install.yaml`: binds the Secret-write ClusterRole for IncidentIntegration tokens (`deploy.sh --enable-secret-write`); off by default |
 | `crds.yaml` | Generated: all CRDs |
-| `install.yaml` | Generated: everything above, in apply order, including `05-cert-manager.yaml` |
+| `install.yaml` | Generated: everything above but `06-secrets-write.yaml`, in apply order, including `05-cert-manager.yaml` |
 
 ## Installing
 

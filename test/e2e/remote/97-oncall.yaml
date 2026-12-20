@@ -1,0 +1,43 @@
+# Enterprise: an on-call team whose only member is the Config's own account (read from the Config's Secret), with a
+# rotation, an email-only ladder and no channel, and an ownership rule on a service value only this run uses, so no
+# real alert is ever routed to it.
+apiVersion: openobserve.ai/v1alpha1
+kind: OncallTeam
+metadata:
+  name: __K__-team
+spec:
+  configRef:
+    name: __K__-config
+  name: __P___team
+  timezone: UTC
+  description: o2e2e
+  members:
+  - emailFrom: {name: __K__-creds, key: username}
+  schedule:
+    rotations:
+    - id: primary
+      name: Primary
+      shiftRules:
+      - members:
+        - emailFrom: {name: __K__-creds, key: username}
+        shiftLength: 168h
+        anchor: "2030-01-07T09:00:00Z"
+  escalationPolicy:
+    rungs:
+    - priority: 1
+      channels: [email]
+      steps:
+      - rotationIds: [primary]
+  channel:
+    destinations: []
+---
+apiVersion: openobserve.ai/v1alpha1
+kind: OncallOwnershipRule
+metadata:
+  name: __K__-rule
+spec:
+  configRef:
+    name: __K__-config
+  teamRef: __K__-team
+  dimensions:
+    service: __P___svc

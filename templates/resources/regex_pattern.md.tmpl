@@ -1,0 +1,40 @@
+---
+page_title: "RegexPattern"
+subcategory: "Resources"
+description: |-
+  An OpenObserve Enterprise regex pattern for sensitive data redaction.
+---
+
+# RegexPattern ({{ .Group }}/{{ .Version }})
+
+A `RegexPattern` manages one regex pattern, the building block of sensitive
+data redaction. A pattern does nothing by itself: a
+[`StreamPatternAssociation`](stream_pattern_association.md) applies it to a
+stream field.
+
+- **Requires OpenObserve Enterprise.** On an open source server the resource
+  reports `Ready=False` with reason `EnterpriseRequired`.
+- `spec.pattern` is in the Hyperscan (Vectorscan) dialect, a subset of PCRE
+  without backreferences or lookaround, compiled with DOTALL and MULTILINE.
+  The server checks it, not the webhook, since Go's dialect differs.
+- The server changes only the expression in place: `spec.name` and
+  `spec.description` cannot be changed (create a new RegexPattern instead).
+  Names are unique in the organization; an existing one is reported as
+  `RegexPatternExists` until `spec.adopt: true`.
+- A pattern still applied to a stream field cannot be deleted: the resource
+  keeps its finalizer with reason `PatternInUse` until the associations are
+  gone, then deletes the pattern.
+
+Short names: {{ range $i, $n := .ShortNames }}{{ if $i }}, {{ end }}`{{ $n }}`{{ end }}. Scope: {{ .Scope }}.
+
+## Example Usage
+
+{{ example "examples/regexpatterns/redact-card-numbers.yaml" }}
+
+## Spec
+
+{{ fields }}
+
+## Status
+
+{{ status }}

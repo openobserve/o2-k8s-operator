@@ -539,6 +539,299 @@ spec:
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
+  name: anomalyalerts.openobserve.ai
+spec:
+  group: openobserve.ai
+  names:
+    kind: AnomalyAlert
+    listKind: AnomalyAlertList
+    plural: anomalyalerts
+    singular: anomalyalert
+    shortNames:
+      - o2anomaly
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required:
+                - configRef
+                - name
+                - streamName
+                - detectionFunction
+                - histogramInterval
+                - scheduleInterval
+                - detectionWindowSeconds
+                - enabled
+              properties:
+                configRef:
+                  type: object
+                  required:
+                    - name
+                  properties:
+                    name:
+                      type: string
+                      description: Name of the OpenObserveConfig resource
+                    namespace:
+                      type: string
+                      description: Namespace of the OpenObserveConfig resource (defaults to the anomaly alert's namespace; the Config must grant it)
+                  description: ConfigRef references the OpenObserveConfig containing connection details.
+                org:
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: spec.org cannot be changed; create a new AnomalyAlert instead
+                  type: string
+                  description: "The organization to create the anomaly alert in; defaults to the Config's organization."
+                name:
+                  type: string
+                  maxLength: 256
+                  minLength: 1
+                  description: "The anomaly alert's name."
+                folderId:
+                  type: string
+                  description: The alerts folder ID to keep the anomaly alert in.
+                folderName:
+                  type: string
+                  description: The alerts folder to keep the anomaly alert in, created when missing; it wins over folderId.
+                description:
+                  type: string
+                  description: Description says what the anomaly alert watches.
+                streamName:
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: spec.streamName cannot be changed; OpenObserve cannot move an anomaly alert to another stream
+                  type: string
+                  minLength: 1
+                  description: The stream the detector reads; it cannot change.
+                streamType:
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: spec.streamType cannot be changed; OpenObserve cannot move an anomaly alert to another stream
+                  type: string
+                  enum:
+                    - "logs"
+                    - "metrics"
+                    - "traces"
+                  default: "logs"
+                  description: Logs, metrics or traces; it cannot change.
+                filters:
+                  type: array
+                  items:
+                    type: object
+                    required:
+                      - field
+                      - operator
+                      - value
+                    properties:
+                      field:
+                        type: string
+                        minLength: 1
+                        description: The field to filter on.
+                      operator:
+                        type: string
+                        minLength: 1
+                        description: "Operator compares the field with the value, for example =, !=, >, <, contains or in."
+                      value:
+                        type: string
+                        description: Compared with the field; in and not_in take a comma-separated list.
+                  description: Row filters ANDed together; leave both filters and customSql out to read every row.
+                customSql:
+                  type: string
+                  description: "CustomSQL produces the series instead of filters, bucketing with histogram(_timestamp, '<histogramInterval>')."
+                detectionFunction:
+                  type: string
+                  enum:
+                    - "count"
+                    - "avg"
+                    - "sum"
+                    - "min"
+                    - "max"
+                    - "p50"
+                    - "p95"
+                    - "p99"
+                  description: The aggregate computed per bucket.
+                detectionFunctionField:
+                  type: string
+                  description: The field the aggregate reads; required for every function but count.
+                histogramInterval:
+                  type: string
+                  pattern: '^[0-9]+[smhd]$'
+                  description: The bucket width, such as 5m or 1h.
+                scheduleInterval:
+                  type: string
+                  pattern: '^[0-9]+[smhd]$'
+                  description: How often detection runs, a whole multiple of histogramInterval.
+                detectionWindowSeconds:
+                  type: integer
+                  format: int64
+                  minimum: 1
+                  description: The look-back of each run, at least scheduleInterval plus histogramInterval.
+                trainingWindowDays:
+                  type: integer
+                  format: int64
+                  minimum: 1
+                  default: 28
+                  description: The days of history training reads.
+                retrainIntervalDays:
+                  type: integer
+                  format: int64
+                  maximum: 36500
+                  minimum: 0
+                  default: 7
+                  description: The days between automatic retrains; 0 never retrains.
+                alertBudgetPerDay:
+                  type: number
+                  format: double
+                  description: The target number of delivered alerts a day; conflicts with bandWidth.
+                bandWidth:
+                  type: number
+                  format: double
+                  description: The band half-width in standard deviations, 1 to 10; conflicts with alertBudgetPerDay.
+                alertDirection:
+                  type: string
+                  enum:
+                    - "both"
+                    - "above"
+                    - "below"
+                  default: "both"
+                  description: "AlertDirection says which excursions are delivered: both, above or below."
+                alertWindowBuckets:
+                  type: integer
+                  format: int64
+                  minimum: 1
+                  default: 1
+                  description: The length of the alert window in buckets.
+                alertWindowFirePct:
+                  type: number
+                  format: double
+                  description: The percent of the window out of band that fires, above 0 and at most 100.
+                alertWindowRecoverPct:
+                  type: number
+                  format: double
+                  description: The out-of-band percent below which a fired alert recovers; at most alertWindowFirePct.
+                alertEnabled:
+                  type: boolean
+                  default: true
+                  description: AlertEnabled delivers detected anomalies to destinations; detection runs either way.
+                destinations:
+                  type: array
+                  items:
+                    type: string
+                  description: The alert destinations notified when the alert fires.
+                enabled:
+                  type: boolean
+                  default: true
+                  description: Enabled trains and runs the detector; a disabled one is neither trained nor evaluated.
+                owner:
+                  type: string
+                  description: "The email of the alert's owner; defaults to the Config's account."
+                priority:
+                  type: integer
+                  format: int64
+                  maximum: 5
+                  minimum: 1
+                  description: The triage priority, 1 (most urgent) to 5.
+                tags:
+                  type: array
+                  items:
+                    type: string
+                  description: "Lowercase selection tags such as prod or team:checkout."
+                adopt:
+                  type: boolean
+                  default: false
+                  description: Adopt takes over an existing anomaly alert with the same name instead of reporting AnomalyAlertExists.
+            status:
+              type: object
+              properties:
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    required:
+                      - type
+                      - status
+                      - lastTransitionTime
+                      - reason
+                      - message
+                    properties:
+                      type:
+                        type: string
+                      status:
+                        type: string
+                      observedGeneration:
+                        type: integer
+                        format: int64
+                      lastTransitionTime:
+                        type: string
+                        format: date-time
+                      reason:
+                        type: string
+                      message:
+                        type: string
+                  description: "Conditions represent the latest available observations of the anomaly alert's state."
+                anomalyId:
+                  type: string
+                  description: The ID OpenObserve assigned to the anomaly alert.
+                organization:
+                  type: string
+                  description: The organization identifier the anomaly alert lives in.
+                folderId:
+                  type: string
+                  description: The alerts folder the anomaly alert was last synced into.
+                scheduleInterval:
+                  type: string
+                  description: The schedule last sent; the server restarts detection whenever it is sent.
+                isTrained:
+                  type: boolean
+                  description: IsTrained reports whether the detector has a trained model.
+                trainingStatus:
+                  type: string
+                  description: "The server's status of the detector, such as waiting, training or ready."
+                lastError:
+                  type: string
+                  description: "The server's last training or detection error."
+                lastSyncTime:
+                  type: string
+                  format: date-time
+                  description: When the anomaly alert was last written to OpenObserve.
+                observedGeneration:
+                  type: integer
+                  format: int64
+                  description: The generation last synced.
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Anomaly
+          type: string
+          jsonPath: .spec.name
+        - name: Stream
+          type: string
+          jsonPath: .spec.streamName
+        - name: Enabled
+          type: boolean
+          jsonPath: .spec.enabled
+        - name: Trained
+          type: boolean
+          jsonPath: .status.isTrained
+        - name: ID
+          type: string
+          jsonPath: .status.anomalyId
+        - name: Ready
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Ready")].status
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
   name: compositealerts.openobserve.ai
 spec:
   group: openobserve.ai
@@ -1178,6 +1471,278 @@ spec:
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
+  name: downtimes.openobserve.ai
+spec:
+  group: openobserve.ai
+  names:
+    kind: Downtime
+    listKind: DowntimeList
+    plural: downtimes
+    singular: downtime
+    shortNames:
+      - o2downtime
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required:
+                - configRef
+                - name
+                - targets
+                - schedule
+              properties:
+                configRef:
+                  type: object
+                  required:
+                    - name
+                  properties:
+                    name:
+                      type: string
+                      description: Name of the OpenObserveConfig resource
+                    namespace:
+                      type: string
+                      description: Namespace of the OpenObserveConfig resource (defaults to the downtime's namespace; the Config must grant it)
+                  description: ConfigRef references the OpenObserveConfig containing connection details.
+                org:
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: spec.org cannot be changed; create a new Downtime instead
+                  type: string
+                  description: "The organization to create the downtime in; defaults to the Config's organization."
+                name:
+                  type: string
+                  maxLength: 256
+                  minLength: 1
+                  description: Shown in the downtime list and on the banner.
+                folderId:
+                  type: string
+                  description: The downtimes folder ID to keep the downtime in.
+                folderName:
+                  type: string
+                  description: The downtimes folder to keep the downtime in, created when missing; it wins over folderId.
+                reason:
+                  type: string
+                  maxLength: 1000
+                  description: Reason says why the downtime exists.
+                condition:
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+                  description: "Condition narrows every target but synthetics by dimension: a pair or a group of pairs."
+                targets:
+                  type: array
+                  items:
+                    type: object
+                    required:
+                      - module
+                    properties:
+                      module:
+                        type: string
+                        enum:
+                          - "alerts"
+                          - "anomaly_detections"
+                          - "synthetics"
+                          - "slos"
+                        description: Alerts, anomaly_detections, synthetics or slos.
+                      folderIds:
+                        type: array
+                        items:
+                          type: string
+                        maxItems: 50
+                        description: "The module's folders to cover; with folderNames unset and this empty every folder is covered."
+                      folderNames:
+                        type: array
+                        items:
+                          type: string
+                        maxItems: 50
+                        description: Folders of the module looked up by name; each must exist.
+                      ids:
+                        type: array
+                        items:
+                          type: string
+                        maxItems: 200
+                        description: "The items to cover: alert, anomaly detection, synthetic check or SLO IDs."
+                      alertRefs:
+                        type: array
+                        items:
+                          type: string
+                        maxItems: 200
+                        description: Alert resources in the same namespace to cover; alerts module only.
+                      tags:
+                        type: array
+                        items:
+                          type: string
+                        maxItems: 16
+                        description: Tags narrow alerts and synthetic checks to those carrying every tag, in lowercase.
+                      sloMode:
+                        type: string
+                        enum:
+                          - "exclude"
+                          - "count_as_good"
+                        description: "SloMode says how the window counts toward an SLO: exclude or count_as_good; slos module only."
+                      incidentMode:
+                        type: string
+                        enum:
+                          - "muted"
+                          - "none"
+                        description: "IncidentMode says what a muted firing does to incidents: muted or none; alerts module only."
+                  minItems: 1
+                  description: The modules the downtime covers, one per module.
+                schedule:
+                  type: object
+                  required:
+                    - startsAt
+                  properties:
+                    repeat:
+                      type: string
+                      enum:
+                        - "none"
+                        - "daily"
+                        - "weekly"
+                      default: "none"
+                      description: None (one-time), daily or weekly.
+                    startsAt:
+                      type: string
+                      format: date-time
+                      description: The start as an RFC 3339 time; for a recurring downtime the first day it applies from.
+                    endsAt:
+                      type: string
+                      format: date-time
+                      description: The end of a one-time window, or the last day a recurring downtime applies.
+                    timezone:
+                      type: string
+                      default: "UTC"
+                      description: "The IANA timezone of startTimeLocal and of a recurring downtime's days."
+                    startTimeLocal:
+                      type: string
+                      pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$'
+                      description: "When each recurring window starts, as HH:MM in timezone."
+                    durationSecs:
+                      type: integer
+                      format: int64
+                      maximum: 604800
+                      minimum: 60
+                      description: How long each recurring window lasts, 60 seconds to 7 days.
+                    weekdays:
+                      type: array
+                      items:
+                        type: integer
+                        format: int64
+                      description: The days a weekly window starts, 1 (Monday) to 7 (Sunday).
+                  description: When the downtime applies.
+                showBanner:
+                  type: boolean
+                  default: true
+                  description: ShowBanner shows a banner to everyone in the organization while a window is active.
+                notifications:
+                  type: object
+                  required:
+                    - destinations
+                    - events
+                  properties:
+                    destinations:
+                      type: array
+                      items:
+                        type: string
+                      maxItems: 10
+                      minItems: 1
+                      description: The alert destinations to notify.
+                    events:
+                      type: array
+                      items:
+                        type: string
+                      minItems: 1
+                      description: "The events to announce: started, ending_soon, ended, cancelled and extended."
+                    endingSoonLeadSecs:
+                      type: integer
+                      format: int64
+                      default: 600
+                      description: How long before the end ending_soon is sent.
+                  description: "Notifications announces the downtime's events to alert destinations."
+                adopt:
+                  type: boolean
+                  default: false
+                  description: Adopt takes over an existing downtime with the same name in the folder instead of reporting DowntimeExists.
+            status:
+              type: object
+              properties:
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    required:
+                      - type
+                      - status
+                      - lastTransitionTime
+                      - reason
+                      - message
+                    properties:
+                      type:
+                        type: string
+                      status:
+                        type: string
+                      observedGeneration:
+                        type: integer
+                        format: int64
+                      lastTransitionTime:
+                        type: string
+                        format: date-time
+                      reason:
+                        type: string
+                      message:
+                        type: string
+                  description: "Conditions represent the latest available observations of the downtime's state."
+                downtimeId:
+                  type: string
+                  description: The ID OpenObserve assigned to the downtime.
+                organization:
+                  type: string
+                  description: The organization identifier the downtime lives in.
+                folderId:
+                  type: string
+                  description: The downtimes folder the downtime was last synced into.
+                state:
+                  type: string
+                  description: "The server's state of the downtime: scheduled, active, ended, cancelled or ended_early."
+                lastSyncTime:
+                  type: string
+                  format: date-time
+                  description: When the downtime was last written to OpenObserve.
+                observedGeneration:
+                  type: integer
+                  format: int64
+                  description: The generation last synced.
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Downtime
+          type: string
+          jsonPath: .spec.name
+        - name: Repeat
+          type: string
+          jsonPath: .spec.schedule.repeat
+        - name: State
+          type: string
+          jsonPath: .status.state
+        - name: ID
+          type: string
+          jsonPath: .status.downtimeId
+        - name: Ready
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Ready")].status
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
   name: folders.openobserve.ai
 spec:
   group: openobserve.ai
@@ -1493,6 +2058,713 @@ spec:
           type: date
           jsonPath: .metadata.creationTimestamp
           priority: 0
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: incidentintegrations.openobserve.ai
+spec:
+  group: openobserve.ai
+  names:
+    kind: IncidentIntegration
+    listKind: IncidentIntegrationList
+    plural: incidentintegrations
+    singular: incidentintegration
+    shortNames:
+      - o2incidentint
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required:
+                - configRef
+                - name
+              properties:
+                configRef:
+                  type: object
+                  required:
+                    - name
+                  properties:
+                    name:
+                      type: string
+                      description: Name of the OpenObserveConfig resource
+                    namespace:
+                      type: string
+                      description: Namespace of the OpenObserveConfig resource (defaults to the integration's namespace; the Config must grant it)
+                  description: ConfigRef references the OpenObserveConfig containing connection details.
+                org:
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: spec.org cannot be changed; create a new IncidentIntegration instead
+                  type: string
+                  description: "The organization to create the integration in; defaults to the Config's organization."
+                name:
+                  type: string
+                  maxLength: 100
+                  minLength: 1
+                  description: "Unique in the organization and cannot be default, the built-in integration's name."
+                sourceType:
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: spec.sourceType cannot be changed; OpenObserve cannot change it, so create a new IncidentIntegration
+                  type: string
+                  enum:
+                    - "auto"
+                    - "grafana"
+                    - "alertmanager"
+                    - "generic"
+                  default: "auto"
+                  description: "What sends to the integration: auto, grafana, alertmanager or generic."
+                config:
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+                  description: Free-form settings of the integration as a JSON object.
+                destinations:
+                  type: array
+                  items:
+                    type: string
+                  description: "Alert destinations notified when this source's alerts open or join an incident."
+                enabled:
+                  type: boolean
+                  default: true
+                  description: Enabled accepts alerts.
+                rotateToken:
+                  type: integer
+                  format: int64
+                  minimum: 0
+                  description: RotateToken issues a new token whenever it is raised; the old token stops working at once.
+                tokenSecretRef:
+                  type: object
+                  required:
+                    - name
+                  properties:
+                    name:
+                      type: string
+                      minLength: 1
+                      description: A Secret in the same namespace that the operator creates and owns.
+                    tokenKey:
+                      type: string
+                      default: "token"
+                      description: The key that holds the token.
+                    urlKey:
+                      type: string
+                      default: "url"
+                      description: The key that holds the path senders post to, relative to the OpenObserve endpoint.
+                  description: The Secret the token and the URL senders post to are written to.
+                adopt:
+                  type: boolean
+                  default: false
+                  description: Adopt takes over an existing integration with the same name instead of reporting IncidentIntegrationExists.
+            status:
+              type: object
+              properties:
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    required:
+                      - type
+                      - status
+                      - lastTransitionTime
+                      - reason
+                      - message
+                    properties:
+                      type:
+                        type: string
+                      status:
+                        type: string
+                      observedGeneration:
+                        type: integer
+                        format: int64
+                      lastTransitionTime:
+                        type: string
+                        format: date-time
+                      reason:
+                        type: string
+                      message:
+                        type: string
+                  description: "Conditions represent the latest available observations of the integration's state."
+                integrationId:
+                  type: string
+                  description: The ID OpenObserve assigned to the integration.
+                organization:
+                  type: string
+                  description: The organization identifier the integration lives in.
+                tokenRotation:
+                  type: integer
+                  format: int64
+                  description: The rotateToken value last applied.
+                tokenSecret:
+                  type: string
+                  description: The Secret the current token was written to.
+                lastSyncTime:
+                  type: string
+                  format: date-time
+                  description: When the integration was last written to OpenObserve.
+                observedGeneration:
+                  type: integer
+                  format: int64
+                  description: The generation last synced.
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Integration
+          type: string
+          jsonPath: .spec.name
+        - name: Source
+          type: string
+          jsonPath: .spec.sourceType
+        - name: Enabled
+          type: boolean
+          jsonPath: .spec.enabled
+        - name: ID
+          type: string
+          jsonPath: .status.integrationId
+        - name: Ready
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Ready")].status
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: oncallownershiprules.openobserve.ai
+spec:
+  group: openobserve.ai
+  names:
+    kind: OncallOwnershipRule
+    listKind: OncallOwnershipRuleList
+    plural: oncallownershiprules
+    singular: oncallownershiprule
+    shortNames:
+      - o2ownership
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required:
+                - configRef
+                - dimensions
+              properties:
+                configRef:
+                  type: object
+                  required:
+                    - name
+                  properties:
+                    name:
+                      type: string
+                      description: Name of the OpenObserveConfig resource
+                    namespace:
+                      type: string
+                      description: Namespace of the OpenObserveConfig resource (defaults to the rule's namespace; the Config must grant it)
+                  description: ConfigRef references the OpenObserveConfig containing connection details.
+                org:
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: spec.org cannot be changed; create a new OncallOwnershipRule instead
+                  type: string
+                  description: "The organization of the team; defaults to the Config's organization."
+                teamRef:
+                  type: string
+                  description: The name of an OncallTeam resource in the same namespace.
+                teamId:
+                  type: string
+                  description: The OpenObserve ID of a team the operator does not manage.
+                dimensions:
+                  type: object
+                  additionalProperties:
+                    type: string
+                  minProperties: 1
+                  description: "Dimensions must all match, keyed by dimension name such as service; a value may end in * to claim a prefix."
+                adopt:
+                  type: boolean
+                  default: false
+                  description: Adopt takes over an existing rule with the same dimensions instead of reporting OwnershipRuleExists.
+            status:
+              type: object
+              properties:
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    required:
+                      - type
+                      - status
+                      - lastTransitionTime
+                      - reason
+                      - message
+                    properties:
+                      type:
+                        type: string
+                      status:
+                        type: string
+                      observedGeneration:
+                        type: integer
+                        format: int64
+                      lastTransitionTime:
+                        type: string
+                        format: date-time
+                      reason:
+                        type: string
+                      message:
+                        type: string
+                  description: "Conditions represent the latest available observations of the rule's state."
+                ruleId:
+                  type: string
+                  description: The ID OpenObserve assigned to the rule.
+                teamId:
+                  type: string
+                  description: The team the rule was last synced for.
+                organization:
+                  type: string
+                  description: The organization identifier the rule lives in.
+                lastSyncTime:
+                  type: string
+                  format: date-time
+                  description: When the rule was last written to OpenObserve.
+                observedGeneration:
+                  type: integer
+                  format: int64
+                  description: The generation last synced.
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Team
+          type: string
+          jsonPath: .status.teamId
+        - name: ID
+          type: string
+          jsonPath: .status.ruleId
+        - name: Ready
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Ready")].status
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: oncallteams.openobserve.ai
+spec:
+  group: openobserve.ai
+  names:
+    kind: OncallTeam
+    listKind: OncallTeamList
+    plural: oncallteams
+    singular: oncallteam
+    shortNames:
+      - o2oncallteam
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required:
+                - configRef
+                - name
+              properties:
+                configRef:
+                  type: object
+                  required:
+                    - name
+                  properties:
+                    name:
+                      type: string
+                      description: Name of the OpenObserveConfig resource
+                    namespace:
+                      type: string
+                      description: Namespace of the OpenObserveConfig resource (defaults to the team's namespace; the Config must grant it)
+                  description: ConfigRef references the OpenObserveConfig containing connection details.
+                org:
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: spec.org cannot be changed; create a new OncallTeam instead
+                  type: string
+                  description: "The organization to create the team in; defaults to the Config's organization."
+                name:
+                  type: string
+                  maxLength: 200
+                  minLength: 1
+                  description: "The team's name, unique in the organization."
+                timezone:
+                  type: string
+                  default: "UTC"
+                  description: "The IANA timezone the team's schedule and restrictions are read in."
+                description:
+                  type: string
+                  description: Free text about the team.
+                members:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      email:
+                        type: string
+                        description: "The user's email."
+                      emailFrom:
+                        type: object
+                        required:
+                          - name
+                          - key
+                        properties:
+                          name:
+                            type: string
+                            minLength: 1
+                            description: "The Secret's name."
+                          key:
+                            type: string
+                            minLength: 1
+                            description: The key in the Secret.
+                        description: EmailFrom reads the email from a Secret key in the same namespace.
+                  description: "The team's people, users of the organization; members not listed are removed."
+                schedule:
+                  type: object
+                  properties:
+                    timezone:
+                      type: string
+                      description: "The IANA timezone the shift rules are read in; unset follows the team's."
+                    rotations:
+                      type: array
+                      items:
+                        type: object
+                        required:
+                          - id
+                          - name
+                          - shiftRules
+                        properties:
+                          id:
+                            type: string
+                            minLength: 1
+                            description: A stable identifier escalation steps name the rotation by.
+                          name:
+                            type: string
+                            maxLength: 64
+                            minLength: 1
+                            description: Shown on pages and in the UI.
+                          shiftRules:
+                            type: array
+                            items:
+                              type: object
+                              required:
+                                - members
+                                - shiftLength
+                                - anchor
+                              properties:
+                                name:
+                                  type: string
+                                  default: "Base"
+                                  description: Shown on the calendar.
+                                members:
+                                  type: array
+                                  items:
+                                    type: object
+                                    properties:
+                                      email:
+                                        type: string
+                                        description: "The user's email."
+                                      emailFrom:
+                                        type: object
+                                        required:
+                                          - name
+                                          - key
+                                        properties:
+                                          name:
+                                            type: string
+                                            minLength: 1
+                                            description: "The Secret's name."
+                                          key:
+                                            type: string
+                                            minLength: 1
+                                            description: The key in the Secret.
+                                        description: EmailFrom reads the email from a Secret key in the same namespace.
+                                  minItems: 1
+                                  description: The people in handover order; each must be a member of the team.
+                                shiftLength:
+                                  type: string
+                                  description: How long one shift lasts, as a Go duration such as 168h or 12h30m.
+                                anchor:
+                                  type: string
+                                  format: date-time
+                                  description: "The RFC 3339 instant the first member's shift begins."
+                                priority:
+                                  type: integer
+                                  format: int64
+                                  description: Priority wins over lower ones when two rules apply at once.
+                                startsAt:
+                                  type: string
+                                  format: date-time
+                                  description: The instant before which the rule does not apply.
+                                endsAt:
+                                  type: string
+                                  format: date-time
+                                  description: The instant from which the rule no longer applies.
+                                restrictions:
+                                  type: array
+                                  items:
+                                    type: object
+                                    required:
+                                      - startTime
+                                      - endTime
+                                    properties:
+                                      days:
+                                        type: array
+                                        items:
+                                          type: string
+                                        description: "The days the window starts on: mon to sun; unset means every day."
+                                      startTime:
+                                        type: string
+                                        pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$'
+                                        description: "When the window starts, HH:MM from 00:00 to 23:59."
+                                      endTime:
+                                        type: string
+                                        pattern: '^(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$'
+                                        description: "When the window ends, HH:MM up to 24:00; earlier than startTime wraps midnight."
+                                  description: Windows of local time the rule applies in, combined with OR; none means always.
+                            minItems: 1
+                            description: ShiftRules say who is on the position and when; the highest priority that applies wins.
+                      description: The positions that each resolve to one person at any instant.
+                  description: "Schedule replaces the team's rotations when set; unset leaves the schedule to OpenObserve."
+                escalationPolicy:
+                  type: object
+                  properties:
+                    destinations:
+                      type: array
+                      items:
+                        type: string
+                      description: Alert destinations every page of the team is also posted to.
+                    l0:
+                      type: object
+                      properties:
+                        mode:
+                          type: object
+                          properties:
+                            p1:
+                              type: string
+                              enum:
+                                - "parallel"
+                                - "off"
+                              description: Parallel or off.
+                            p2:
+                              type: string
+                              enum:
+                                - "parallel"
+                                - "gate"
+                                - "off"
+                              description: Parallel, gate or off.
+                            p3:
+                              type: string
+                              enum:
+                                - "parallel"
+                                - "gate"
+                                - "off"
+                              description: Parallel, gate or off.
+                            p4:
+                              type: string
+                              enum:
+                                - "only"
+                                - "off"
+                              description: Only or off.
+                          description: "The agent's mode per priority."
+                        triageBudgetSeconds:
+                          type: integer
+                          format: int64
+                          maximum: 600
+                          minimum: 30
+                          description: How long the agent may triage before people are paged, 30 to 600.
+                        allowPromotion:
+                          type: boolean
+                          description: "AllowPromotion lets the agent raise a page's priority."
+                        maxPromotionSteps:
+                          type: integer
+                          format: int64
+                          maximum: 255
+                          minimum: 0
+                          description: How many levels one verdict may raise a page by.
+                        allowDowngrade:
+                          type: boolean
+                          description: "AllowDowngrade lets the agent lower a page's priority."
+                        allowSuppress:
+                          type: boolean
+                          description: AllowSuppress lets a high confidence verdict silence the page.
+                      description: "How the AI SRE agent relates to the team's paging; unset keeps the server's defaults."
+                    rungs:
+                      type: array
+                      items:
+                        type: object
+                        required:
+                          - priority
+                        properties:
+                          priority:
+                            type: integer
+                            format: int64
+                            maximum: 5
+                            minimum: 1
+                            description: 1 (most urgent) to 5.
+                          channels:
+                            type: array
+                            items:
+                              type: string
+                            description: "How people are paged: email, sms, voice, slack and webhook."
+                          steps:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                afterSeconds:
+                                  type: integer
+                                  format: int64
+                                  minimum: 0
+                                  description: When the step fires, counted from when the page opened.
+                                rotationIds:
+                                  type: array
+                                  items:
+                                    type: string
+                                  description: RotationIDs page whoever is on call in these rotations.
+                                everyoneInRotationIds:
+                                  type: array
+                                  items:
+                                    type: string
+                                  description: EveryoneInRotationIDs page everyone on these rotations.
+                                users:
+                                  type: array
+                                  items:
+                                    type: object
+                                    properties:
+                                      email:
+                                        type: string
+                                        description: "The user's email."
+                                      emailFrom:
+                                        type: object
+                                        required:
+                                          - name
+                                          - key
+                                        properties:
+                                          name:
+                                            type: string
+                                            minLength: 1
+                                            description: "The Secret's name."
+                                          key:
+                                            type: string
+                                            minLength: 1
+                                            description: The key in the Secret.
+                                        description: EmailFrom reads the email from a Secret key in the same namespace.
+                                  description: Users page these team members.
+                                wholeTeam:
+                                  type: boolean
+                                  description: WholeTeam pages every member of the team.
+                            description: Steps fire in order of afterSeconds, each paging its targets at once.
+                      maxItems: 5
+                      description: The ladders per priority, at most one per priority 1 to 5.
+                  description: "EscalationPolicy replaces the team's escalation policy when set; unset leaves the server's."
+                channel:
+                  type: object
+                  properties:
+                    destinations:
+                      type: array
+                      items:
+                        type: string
+                      description: Alert destination names; empty means the team deliberately has no channel.
+                    slackSameRoomDestination:
+                      type: string
+                      description: "One of destinations: the webhook that posts to the team's Slack room."
+                  description: "Channel gives the team a channel of its own when set; unset leaves the server's."
+                adopt:
+                  type: boolean
+                  default: false
+                  description: Adopt takes over an existing team with the same name instead of reporting OncallTeamExists.
+            status:
+              type: object
+              properties:
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    required:
+                      - type
+                      - status
+                      - lastTransitionTime
+                      - reason
+                      - message
+                    properties:
+                      type:
+                        type: string
+                      status:
+                        type: string
+                      observedGeneration:
+                        type: integer
+                        format: int64
+                      lastTransitionTime:
+                        type: string
+                        format: date-time
+                      reason:
+                        type: string
+                      message:
+                        type: string
+                  description: "Conditions represent the latest available observations of the team's state."
+                teamId:
+                  type: string
+                  description: The ID OpenObserve assigned to the team.
+                organization:
+                  type: string
+                  description: The organization identifier the team lives in.
+                members:
+                  type: integer
+                  description: The number of members the team had after the last sync.
+                rotations:
+                  type: integer
+                  description: "The number of rotations the team's schedule had after the last sync."
+                lastSyncTime:
+                  type: string
+                  format: date-time
+                  description: When the team was last written to OpenObserve.
+                observedGeneration:
+                  type: integer
+                  format: int64
+                  description: The generation last synced.
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Team
+          type: string
+          jsonPath: .spec.name
+        - name: Members
+          type: integer
+          jsonPath: .status.members
+        - name: Rotations
+          type: integer
+          jsonPath: .status.rotations
+        - name: ID
+          type: string
+          jsonPath: .status.teamId
+        - name: Ready
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Ready")].status
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
 ---
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
@@ -2035,6 +3307,132 @@ spec:
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
+  name: regexpatterns.openobserve.ai
+spec:
+  group: openobserve.ai
+  names:
+    kind: RegexPattern
+    listKind: RegexPatternList
+    plural: regexpatterns
+    singular: regexpattern
+    shortNames:
+      - o2regex
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required:
+                - configRef
+                - name
+                - pattern
+              properties:
+                configRef:
+                  type: object
+                  required:
+                    - name
+                  properties:
+                    name:
+                      type: string
+                      description: Name of the OpenObserveConfig resource
+                    namespace:
+                      type: string
+                      description: Namespace of the OpenObserveConfig resource (defaults to the pattern's namespace; the Config must grant it)
+                  description: ConfigRef references the OpenObserveConfig containing connection details.
+                org:
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: spec.org cannot be changed; create a new RegexPattern instead
+                  type: string
+                  description: "The organization to create the pattern in; defaults to the Config's organization."
+                name:
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: spec.name cannot be changed; OpenObserve cannot rename a pattern, so create a new RegexPattern
+                  type: string
+                  maxLength: 256
+                  minLength: 1
+                  pattern: '^[^:]+$'
+                  description: "The pattern's name, unique in the organization, without ':'; the server cannot rename a pattern."
+                description:
+                  type: string
+                  description: Free-form text; the server cannot change it after the create.
+                pattern:
+                  type: string
+                  minLength: 1
+                  description: "The regular expression in the Hyperscan (Vectorscan) dialect: no backreferences or lookaround."
+                adopt:
+                  type: boolean
+                  default: false
+                  description: Adopt takes over an existing pattern with the same name instead of reporting RegexPatternExists.
+            status:
+              type: object
+              properties:
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    required:
+                      - type
+                      - status
+                      - lastTransitionTime
+                      - reason
+                      - message
+                    properties:
+                      type:
+                        type: string
+                      status:
+                        type: string
+                      observedGeneration:
+                        type: integer
+                        format: int64
+                      lastTransitionTime:
+                        type: string
+                        format: date-time
+                      reason:
+                        type: string
+                      message:
+                        type: string
+                  description: "Conditions represent the latest available observations of the pattern's state."
+                patternId:
+                  type: string
+                  description: The ID OpenObserve assigned to the pattern.
+                organization:
+                  type: string
+                  description: The organization identifier the pattern lives in.
+                lastSyncTime:
+                  type: string
+                  format: date-time
+                  description: When the pattern was last written to OpenObserve.
+                observedGeneration:
+                  type: integer
+                  format: int64
+                  description: The generation last synced.
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Pattern
+          type: string
+          jsonPath: .spec.name
+        - name: ID
+          type: string
+          jsonPath: .status.patternId
+        - name: Ready
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Ready")].status
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
   name: savedviews.openobserve.ai
 spec:
   group: openobserve.ai
@@ -2505,6 +3903,174 @@ spec:
         - name: ID
           type: string
           jsonPath: .status.sloId
+        - name: Ready
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Ready")].status
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: streampatternassociations.openobserve.ai
+spec:
+  group: openobserve.ai
+  names:
+    kind: StreamPatternAssociation
+    listKind: StreamPatternAssociationList
+    plural: streampatternassociations
+    singular: streampatternassociation
+    shortNames:
+      - o2patternassoc
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required:
+                - configRef
+                - streamName
+                - field
+                - policy
+              properties:
+                configRef:
+                  type: object
+                  required:
+                    - name
+                  properties:
+                    name:
+                      type: string
+                      description: Name of the OpenObserveConfig resource
+                    namespace:
+                      type: string
+                      description: Namespace of the OpenObserveConfig resource (defaults to the association's namespace; the Config must grant it)
+                  description: ConfigRef references the OpenObserveConfig containing connection details.
+                org:
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: spec.org cannot be changed; create a new StreamPatternAssociation instead
+                  type: string
+                  description: "The organization of the stream; defaults to the Config's organization."
+                streamName:
+                  type: string
+                  minLength: 1
+                  description: The stream whose field the pattern applies to; the stream must exist.
+                streamType:
+                  type: string
+                  enum:
+                    - "logs"
+                    - "metrics"
+                    - "traces"
+                  default: "logs"
+                  description: Logs, metrics or traces.
+                field:
+                  type: string
+                  maxLength: 1024
+                  minLength: 1
+                  description: The stream field the pattern scans.
+                patternRef:
+                  type: string
+                  description: The name of a RegexPattern resource in the same namespace.
+                patternId:
+                  type: string
+                  description: The OpenObserve ID of a pattern the operator does not manage.
+                policy:
+                  type: string
+                  enum:
+                    - "Redact"
+                    - "Hash"
+                    - "DropField"
+                    - "Detect"
+                  description: "What happens to matching text: Redact, Hash, DropField or Detect."
+                applyAt:
+                  type: string
+                  enum:
+                    - "AtIngestion"
+                    - "AtSearch"
+                    - "Both"
+                  default: "AtIngestion"
+                  description: "When the policy applies: AtIngestion, AtSearch or Both."
+                adopt:
+                  type: boolean
+                  default: false
+                  description: Adopt takes over the same association made outside Kubernetes instead of reporting AssociationExists.
+            status:
+              type: object
+              properties:
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    required:
+                      - type
+                      - status
+                      - lastTransitionTime
+                      - reason
+                      - message
+                    properties:
+                      type:
+                        type: string
+                      status:
+                        type: string
+                      observedGeneration:
+                        type: integer
+                        format: int64
+                      lastTransitionTime:
+                        type: string
+                        format: date-time
+                      reason:
+                        type: string
+                      message:
+                        type: string
+                  description: "Conditions represent the latest available observations of the association's state."
+                organization:
+                  type: string
+                  description: The organization identifier the stream lives in.
+                streamName:
+                  type: string
+                  description: The stream the association was last written to.
+                streamType:
+                  type: string
+                  description: The type of that stream.
+                field:
+                  type: string
+                  description: The field the association was last written for.
+                patternId:
+                  type: string
+                  description: The pattern the association last applied.
+                patternName:
+                  type: string
+                  description: "The applied pattern's name, as the server reports it."
+                lastSyncTime:
+                  type: string
+                  format: date-time
+                  description: When the association was last written to OpenObserve.
+                observedGeneration:
+                  type: integer
+                  format: int64
+                  description: The generation last synced.
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Stream
+          type: string
+          jsonPath: .spec.streamName
+        - name: Field
+          type: string
+          jsonPath: .spec.field
+        - name: Policy
+          type: string
+          jsonPath: .spec.policy
+        - name: Pattern
+          type: string
+          jsonPath: .status.patternName
         - name: Ready
           type: string
           jsonPath: .status.conditions[?(@.type=="Ready")].status

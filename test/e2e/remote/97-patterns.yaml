@@ -1,0 +1,25 @@
+# Enterprise: a regex pattern applied at search time (stored data unchanged) to the run's own __P___redact stream.
+apiVersion: openobserve.ai/v1alpha1
+kind: RegexPattern
+metadata:
+  name: __K__-pattern
+spec:
+  configRef:
+    name: __K__-config
+  name: __P___pattern
+  description: o2e2e
+  pattern: 'o2e2e[0-9]+'
+---
+apiVersion: openobserve.ai/v1alpha1
+kind: StreamPatternAssociation
+metadata:
+  name: __K__-association
+spec:
+  configRef:
+    name: __K__-config
+  streamName: __P___redact
+  streamType: logs
+  field: message
+  patternRef: __K__-pattern
+  policy: Redact
+  applyAt: AtSearch

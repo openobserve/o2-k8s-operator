@@ -93,6 +93,17 @@ condition (`kubectl describe`).
 | `SyntheticsDisabled` | Enable `ZO_SYNTHETICS_ENABLED` on the server and register a location |
 | `locations: unknown location` (server) | Use a location ID from `GET /api/{org}/synthetics/locations` |
 | `a secure variable takes its value from a Secret` | Use `valueFrom` for secure variables |
+| `EnterpriseRequired` | The Config points at an open source server (or a release older than the feature); use OpenObserve Enterprise or Cloud |
+| `FeatureDisabled` | Enterprise with the feature off: `O2_ANOMALY_DETECTION_DISABLED`, `O2_DOWNTIMES_ENABLED=false`, `O2_ONCALL_ENABLED=false` or `O2_INCIDENTS_ENABLED` not true |
+| `AnomalyAlertExists` / `DowntimeExists` / `RegexPatternExists` / `AssociationExists` / `OncallTeamExists` / `OwnershipRuleExists` / `IncidentIntegrationExists` | Adopt it with `spec.adopt: true`, or pick another name |
+| `DowntimeStarted` | A started downtime lets only its end change; delete and recreate the resource to change more |
+| `PatternInUse` on a RegexPattern being deleted | A stream field still uses it; delete its StreamPatternAssociations first (retried every 30s) |
+| `StreamNotFound` (association) | Create the stream with a `Stream` or ingest into it; retried every 30s |
+| `SecretError` (OncallTeam) | A person's `emailFrom` Secret or key is missing in the team's namespace |
+| `Refused` (on-call) | OpenObserve's message says why: a member who is not a user, a rotation a policy still names, a path another rule claims |
+| `SecretNotOwned` (IncidentIntegration) | `tokenSecretRef` names a Secret the operator did not create; name a new Secret |
+| `SecretWriteForbidden` (IncidentIntegration) | Secret writes are off by default; set Helm `rbac.secretsWrite=true` or apply `manifests/06-secrets-write.yaml` (`deploy.sh --enable-secret-write`); nothing was created meanwhile |
+| `TokenUnavailable` | The Config's account may not rotate the integration's token, so the server withholds it |
 
 ## Templates and destinations
 

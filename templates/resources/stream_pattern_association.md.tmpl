@@ -1,0 +1,41 @@
+---
+page_title: "StreamPatternAssociation"
+subcategory: "Resources"
+description: |-
+  Applies an OpenObserve Enterprise regex pattern to one stream field.
+---
+
+# StreamPatternAssociation ({{ .Group }}/{{ .Version }})
+
+A `StreamPatternAssociation` applies one regex pattern to one field of a
+stream, so matching text is redacted, hashed, dropped or only counted, at
+ingestion, at search, or both.
+
+- **Requires OpenObserve Enterprise.** On an open source server the resource
+  reports `Ready=False` with reason `EnterpriseRequired`.
+- `spec.patternRef` names a [`RegexPattern`](regex_pattern.md) resource in the
+  same namespace (the association waits until it is synced); `spec.patternId`
+  names a pattern the operator does not manage. Set exactly one.
+- The stream must exist: create it with a [`Stream`](stream.md) or ingest into
+  it first. Until then the resource reports `StreamNotFound` and retries.
+- Each resource owns one (stream, field, pattern) association and leaves every
+  other association of the stream alone. Changing `policy` or `applyAt` edits
+  it in place; changing the stream, field or pattern moves it. An association
+  made outside Kubernetes is reported as `AssociationExists` until
+  `spec.adopt: true`.
+- `Detect` needs `ZO_SDR_DETECT_POLICY_ENABLED=true` on the server.
+  Deleting the resource removes the association.
+
+Short names: {{ range $i, $n := .ShortNames }}{{ if $i }}, {{ end }}`{{ $n }}`{{ end }}. Scope: {{ .Scope }}.
+
+## Example Usage
+
+{{ example "examples/regexpatterns/redact-card-numbers.yaml" }}
+
+## Spec
+
+{{ fields }}
+
+## Status
+
+{{ status }}

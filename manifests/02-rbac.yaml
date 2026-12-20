@@ -16,7 +16,7 @@ metadata:
   labels:
     app: openobserve-operator
 rules:
-# Every controller watches its kind (For in SetupWithManager); composites, SLOs and alerts also watch the alerts and SLOs they reference; webhooks list alerts, pipelines and destinations; Update adds and removes finalizers
+# Every controller watches its kind (For in SetupWithManager); composites, SLOs, alerts and downtimes also watch the alerts and SLOs they reference, associations their RegexPatterns, ownership rules their OncallTeams; webhooks list alerts, pipelines and destinations; Update adds and removes finalizers
 - apiGroups:
   - openobserve.ai
   resources:
@@ -34,6 +34,13 @@ rules:
   - compositealerts
   - slos
   - synthetics
+  - anomalyalerts
+  - downtimes
+  - regexpatterns
+  - streampatternassociations
+  - oncallteams
+  - oncallownershiprules
+  - incidentintegrations
   verbs:
   - get
   - list
@@ -57,6 +64,13 @@ rules:
   - compositealerts/status
   - slos/status
   - synthetics/status
+  - anomalyalerts/status
+  - downtimes/status
+  - regexpatterns/status
+  - streampatternassociations/status
+  - oncallteams/status
+  - oncallownershiprules/status
+  - incidentintegrations/status
   verbs:
   - update
 # Finalizer changes where the OwnerReferencesPermissionEnforcement admission plugin is on
@@ -77,6 +91,13 @@ rules:
   - compositealerts/finalizers
   - slos/finalizers
   - synthetics/finalizers
+  - anomalyalerts/finalizers
+  - downtimes/finalizers
+  - regexpatterns/finalizers
+  - streampatternassociations/finalizers
+  - oncallteams/finalizers
+  - oncallownershiprules/finalizers
+  - incidentintegrations/finalizers
   verbs:
   - update
 # cmd/operator clusterID reads kube-system's UID when CLUSTER_NAME is unset
@@ -162,6 +183,24 @@ subjects:
 - kind: ServiceAccount
   name: openobserve-operator
   namespace: o2operator
+
+---
+# Unbound by default (least privilege): IncidentIntegration writes its token to a Secret it creates and owns only when
+# 06-secrets-write.yaml binds this role (deploy.sh --enable-secret-write); otherwise it reports SecretWriteForbidden.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: openobserve-operator-secrets-write
+  labels:
+    app: openobserve-operator
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - create
+  - update
 
 ---
 # Role for leader election: controller-runtime's default "leases" lock (get, create, update) in the operator namespace

@@ -1,0 +1,53 @@
+---
+page_title: "Downtime"
+subcategory: "Resources"
+description: |-
+  An OpenObserve Enterprise maintenance window.
+---
+
+# Downtime ({{ .Group }}/{{ .Version }})
+
+A `Downtime` manages one maintenance window during which the alerts, anomaly
+detections and synthetic checks it targets are muted and the SLOs it targets
+are corrected.
+
+- **Requires OpenObserve Enterprise v1.2.0-rc1 or later.** On an open source
+  server the resource reports `Ready=False` with reason `EnterpriseRequired`.
+- A downtime is one-time (`schedule.repeat: none`, from `startsAt` to
+  `endsAt`, 1 minute to 7 days) or recurring (`daily` or `weekly`, a window of
+  `durationSecs` starting at `startTimeLocal` in `timezone`).
+- Each target picks one module and narrows it by `folderIds`, `folderNames`
+  (folders looked up by name, which must exist), `ids`, `alertRefs` (Alert
+  resources in the same namespace, alerts module only) or `tags`. A target
+  with none of them covers every item of the module, so keep targets narrow.
+  `condition` narrows every module but synthetics by dimension.
+- The webhook applies terraform's and the server's rules: one target per
+  module, tags only for alerts and synthetics, `sloMode` only for SLOs,
+  `incidentMode` only for alerts, the schedule rules above and an
+  `endingSoonLeadSecs` that fits the window.
+- Updates send the server's current version and keep the quick-mute fields
+  the UI sets; changing the folder moves the downtime. A downtime that has
+  started lets only its end change: the resource then reports
+  `DowntimeStarted`. An ended or cancelled downtime is history and is not
+  written again (reason `Finished`), nor created again after the server's
+  retention removes it.
+- Deleting the resource cancels the downtime when it is active or scheduled,
+  which the server requires, then deletes it. A downtime that already
+  corrected SLO slices is kept by the server until its retention; the
+  operator moves it to the default folder and records a `DowntimeKept` event.
+- Names are not unique in OpenObserve; a downtime with the same name in the
+  same folder is reported as `DowntimeExists` until `spec.adopt: true`.
+
+Short names: {{ range $i, $n := .ShortNames }}{{ if $i }}, {{ end }}`{{ $n }}`{{ end }}. Scope: {{ .Scope }}.
+
+## Example Usage
+
+{{ example "examples/downtimes/weekly-maintenance.yaml" }}
+
+## Spec
+
+{{ fields }}
+
+## Status
+
+{{ status }}

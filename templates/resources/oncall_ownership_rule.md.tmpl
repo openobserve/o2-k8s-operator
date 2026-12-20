@@ -1,0 +1,40 @@
+---
+page_title: "OncallOwnershipRule"
+subcategory: "Resources"
+description: |-
+  An OpenObserve Enterprise on-call ownership rule.
+---
+
+# OncallOwnershipRule ({{ .Group }}/{{ .Version }})
+
+An `OncallOwnershipRule` is a team's claim on a path of identity dimensions,
+such as `service: checkout`. An alert that does not name its own on-call team
+pages the team whose rule matches its dimensions most specifically.
+
+- **Requires OpenObserve Enterprise v1.2.0 or later with on-call enabled.**
+  On an open source server the resource reports `Ready=False` with reason
+  `EnterpriseRequired`.
+- `spec.teamRef` names an [`OncallTeam`](oncall_team.md) resource in the same
+  namespace (the rule waits until it is synced); `spec.teamId` names a team
+  the operator does not manage. Set exactly one; changing it repoints the rule.
+- Dimension names are the organization's correlation field groups (`service`
+  is always accepted). Values are lowercase; a value may end in `*` to claim a
+  prefix (`db-*`), and a bare `*` is refused.
+- Only one rule in the organization may claim a path: one that exists is
+  reported as `OwnershipRuleExists` until `spec.adopt: true`, and a path the
+  server refuses is reported with reason `Refused`. Deleting the team deletes
+  its rules; deleting the resource deletes the rule.
+
+Short names: {{ range $i, $n := .ShortNames }}{{ if $i }}, {{ end }}`{{ $n }}`{{ end }}. Scope: {{ .Scope }}.
+
+## Example Usage
+
+{{ example "examples/oncallteams/platform-team.yaml" }}
+
+## Spec
+
+{{ fields }}
+
+## Status
+
+{{ status }}

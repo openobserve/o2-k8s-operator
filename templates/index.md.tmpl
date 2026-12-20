@@ -87,6 +87,17 @@ All kinds are in the `openobserve.ai/v1alpha1` API group and are namespaced.
 | [`CompositeAlert`](resources/composite_alert.md) | `o2composite` | Alerts that fire on a boolean expression over other alerts' states |
 | [`SLO`](resources/slo.md) | `o2slo` | Service level objectives; SLO alerts name them by `sloRef` |
 | [`Synthetic`](resources/synthetic.md) | `o2synthetic` | Synthetic checks with credentials from Secrets |
+| [`AnomalyAlert`](resources/anomaly_alert.md) | `o2anomaly` | Enterprise: anomaly detection alerts trained on a stream's history |
+| [`Downtime`](resources/downtime.md) | `o2downtime` | Enterprise: maintenance windows that mute alerts, anomaly detections and synthetics |
+| [`RegexPattern`](resources/regex_pattern.md) | `o2regex` | Enterprise: regex patterns for sensitive data redaction |
+| [`StreamPatternAssociation`](resources/stream_pattern_association.md) | `o2patternassoc` | Enterprise: a regex pattern applied to one stream field |
+| [`OncallTeam`](resources/oncall_team.md) | `o2oncallteam` | Enterprise: on-call teams with members, schedule, escalation policy and channel |
+| [`OncallOwnershipRule`](resources/oncall_ownership_rule.md) | `o2ownership` | Enterprise: routes pages by identity dimensions to a team |
+| [`IncidentIntegration`](resources/incident_integration.md) | `o2incidentint` | Enterprise: inbound alert sources, token written to a Secret |
+
+The Enterprise kinds need an OpenObserve Enterprise server (or Cloud); against an open source server they report
+`Ready=False` with reason `EnterpriseRequired` and write nothing, and with the feature switched off on an
+Enterprise server the reason is `FeatureDisabled`.
 
 Every resource other than `Config` names its `Config` in `spec.configRef`
 (`name`, plus `namespace` when the `Config` is in another namespace and grants
@@ -136,7 +147,9 @@ Still accepted; the webhook returns a warning when they are used.
 
 The operator registers a validating webhook for `Config`, `Alert`,
 `AlertTemplate`, `Destination`, `Function`, `Pipeline`, `Dashboard`, `Folder`,
-`Stream`, `SavedView`, `CompositeAlert`, `SLO` and `Synthetic` (`failurePolicy: Fail`, 10 second timeout). `PrometheusRuleBinding` has none.
+`Stream`, `SavedView`, `CompositeAlert`, `SLO`, `Synthetic` and the Enterprise kinds (`AnomalyAlert`, `Downtime`,
+`RegexPattern`, `StreamPatternAssociation`, `OncallTeam`, `OncallOwnershipRule`, `IncidentIntegration`)
+(`failurePolicy: Fail`, 10 second timeout). `PrometheusRuleBinding` has none.
 
 - **Apply order matters.** Resources are checked against OpenObserve when they
   are created or updated, so apply the `Config` and its Secret first, then alert

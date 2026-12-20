@@ -1,0 +1,22 @@
+# Enterprise: a one-time downtime a month ahead (never active during the run), without a banner or notifications,
+# whose targets are only this run's objects: one alert by alertRefs and the anomaly alerts of the run's own folder.
+apiVersion: openobserve.ai/v1alpha1
+kind: Downtime
+metadata:
+  name: __K__-downtime
+spec:
+  configRef:
+    name: __K__-config
+  name: __P___downtime
+  folderName: __P___dt
+  reason: o2e2e
+  showBanner: false
+  targets:
+  - module: alerts
+    alertRefs: [__K__-alert-custom]
+    incidentMode: none
+  - module: anomaly_detections
+    folderNames: [__P___ent]
+  schedule:
+    startsAt: "__DT_START__"
+    endsAt: "__DT_END__"

@@ -74,6 +74,13 @@ All kinds: `apiVersion: openobserve.ai/v1alpha1`, namespaced.
 | `CompositeAlert` | `o2composite` | Alert firing on a boolean expression over other alerts' states | [composites-slos-synthetics](references/composites-slos-synthetics.md) |
 | `SLO` | `o2slo` | Service level objective; SLO alerts name it by `sloRef` | [composites-slos-synthetics](references/composites-slos-synthetics.md) |
 | `Synthetic` | `o2synthetic` | Synthetic check; credentials only from Secrets | [composites-slos-synthetics](references/composites-slos-synthetics.md) |
+| `AnomalyAlert` | `o2anomaly` | Enterprise: anomaly detection alert; create disabled | [enterprise](references/enterprise.md) |
+| `Downtime` | `o2downtime` | Enterprise: maintenance window; keep targets narrow | [enterprise](references/enterprise.md) |
+| `RegexPattern` | `o2regex` | Enterprise: redaction pattern | [enterprise](references/enterprise.md) |
+| `StreamPatternAssociation` | `o2patternassoc` | Enterprise: pattern applied to one stream field | [enterprise](references/enterprise.md) |
+| `OncallTeam` | `o2oncallteam` | Enterprise: team with members, schedule, policy and channel | [enterprise](references/enterprise.md) |
+| `OncallOwnershipRule` | `o2ownership` | Enterprise: routes pages by dimensions to a team | [enterprise](references/enterprise.md) |
+| `IncidentIntegration` | `o2incidentint` | Enterprise: inbound alert source; token to an owned Secret | [enterprise](references/enterprise.md) |
 
 Every kind except `Config` has `spec.configRef.name` (and `namespace` for a
 `Config` elsewhere that lists this namespace in `spec.allowedNamespaces`).
@@ -107,6 +114,11 @@ Every kind except `Config` has `spec.configRef.name` (and `namespace` for a
   reports `FolderExists`, `StreamExists`, `SavedViewExists`,
   `CompositeAlertExists`, `SLOExists` or `SyntheticExists` until
   `spec.adopt: true`.
+- **Enterprise kinds report what the server lacks.** On an open source server
+  an `AnomalyAlert`, `Downtime`, `RegexPattern`, `StreamPatternAssociation`,
+  `OncallTeam`, `OncallOwnershipRule` or `IncidentIntegration` reports
+  `Ready=False`, reason `EnterpriseRequired`, and writes nothing; a feature
+  switched off on Enterprise reports `FeatureDisabled`.
 - **References by resource name wait.** A composite's `children[].alertRef`, an
   SLO's `sli.alert.alertRef` and an SLO alert's `sloCondition.sloRef` name a
   resource in the same namespace; the referrer stays `Ready=False`

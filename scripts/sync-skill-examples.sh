@@ -28,12 +28,17 @@ files=(
   "compositealerts/errors-and-latency.yaml       complete-stack/10-composite-alert.yaml"
   "slos/checkout-availability.yaml               complete-stack/11-slo-and-slo-alert.yaml"
   "synthetics/http-check.yaml                    complete-stack/12-synthetic.yaml"
+  "anomalyalerts/request-volume.yaml             enterprise/01-anomaly-alert.yaml"
+  "downtimes/weekly-maintenance.yaml             enterprise/02-downtime.yaml"
+  "regexpatterns/redact-card-numbers.yaml        enterprise/03-regex-pattern-and-association.yaml"
+  "oncallteams/platform-team.yaml                enterprise/04-oncall-team-and-ownership-rule.yaml"
+  "incidentintegrations/grafana.yaml             enterprise/05-incident-integration.yaml"
   "functions/function-test-failure-example.yaml  rejected/function-test-failure.yaml"
   "prometheusrules/prometheusrule-example.yaml   prometheus-rules/prometheusrule.yaml"
   "prometheusrules/prometheusrule-binding.yaml   prometheus-rules/binding.yaml"
 )
 
-rm -rf "${dst:?}/complete-stack" "${dst}/rejected" "${dst}/prometheus-rules"
+rm -rf "${dst:?}/complete-stack" "${dst}/rejected" "${dst}/prometheus-rules" "${dst}/enterprise"
 for entry in "${files[@]}"; do
   read -r src out <<<"$entry"
   mkdir -p "$(dirname "${dst}/${out}")"

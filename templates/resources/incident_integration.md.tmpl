@@ -1,0 +1,55 @@
+---
+page_title: "IncidentIntegration"
+subcategory: "Resources"
+description: |-
+  An OpenObserve Enterprise inbound alert source for incidents.
+---
+
+# IncidentIntegration ({{ .Group }}/{{ .Version }})
+
+An `IncidentIntegration` manages one inbound alert source: a token-bearing
+URL that Grafana, Alertmanager or any other sender posts alerts to, which then
+open or join incidents.
+
+- **Requires OpenObserve Enterprise v1.2.0 or later with
+  `O2_INCIDENTS_ENABLED=true`.** On an open source server the resource reports
+  `Ready=False` with reason `EnterpriseRequired`; with incidents switched off
+  the reason is `FeatureDisabled`.
+- The server generates the token. With `spec.tokenSecretRef` the operator
+  writes it (key `token`) and the path senders post to, relative to the
+  OpenObserve endpoint (key `url`), into a Secret it creates in the same
+  namespace and owns: it never writes to a Secret it did not create (reason
+  `SecretNotOwned`), and the Secret is deleted with the resource. The token
+  never appears in the resource's status, events or logs.
+- Writing Secrets is **off by default**: enable it with the Helm value
+  `rbac.secretsWrite=true` or `manifests/06-secrets-write.yaml`
+  (`deploy.sh --enable-secret-write`); see [Security](../guides/security.md).
+  Without it the resource reports `Ready=False` with reason
+  `SecretWriteForbidden` and creates nothing in OpenObserve (checked with a
+  dry-run write first), and a token is never rotated while its Secret cannot
+  be updated.
+- Raise `spec.rotateToken` to issue a new token; the old one stops working at
+  once and the Secret is updated.
+- `name`, `destinations` and `enabled` change in place; `sourceType` and
+  `config` cannot change (create a new resource). `default` is the built-in
+  integration every organization has and cannot be managed.
+- The operator checks the integration through its senders route. Reading the
+  integration list, which it needs only to adopt one or to recover a token
+  whose Secret was deleted, makes the server create the organization's
+  built-in `default` integration when it has none.
+- A name that exists is reported as `IncidentIntegrationExists` until
+  `spec.adopt: true`. Deleting the resource deletes the integration.
+
+Short names: {{ range $i, $n := .ShortNames }}{{ if $i }}, {{ end }}`{{ $n }}`{{ end }}. Scope: {{ .Scope }}.
+
+## Example Usage
+
+{{ example "examples/incidentintegrations/grafana.yaml" }}
+
+## Spec
+
+{{ fields }}
+
+## Status
+
+{{ status }}

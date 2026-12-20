@@ -48,6 +48,7 @@ WEBHOOK_SECRET_NAME="openobserve-webhook-server-cert"
 IMAGE_REPO=""
 IMAGE_TAG="latest"
 DRY_RUN=""
+ENABLE_SECRET_WRITE="false"
 PULL_POLICY=""
 ALLOWED_ENDPOINTS=""
 ALLOWED_ENDPOINTS_SET=""
@@ -91,6 +92,10 @@ while [[ $# -gt 0 ]]; do
             ALLOW_INSECURE="true"
             shift
             ;;
+        --enable-secret-write)
+            ENABLE_SECRET_WRITE="true"
+            shift
+            ;;
         --uninstall)
             UNINSTALL="true"
             shift
@@ -115,6 +120,9 @@ while [[ $# -gt 0 ]]; do
             echo "  --allow-insecure-endpoints"
             echo "                  Allow http:// endpoints and tlsVerify: false (O2_ALLOW_INSECURE_ENDPOINTS=true)."
             echo "                  Omitted on a re-deploy, the value already in the cluster is kept."
+            echo "  --enable-secret-write"
+            echo "                  Bind create/update on Secrets (manifests/06-secrets-write.yaml), which"
+            echo "                  IncidentIntegration needs to store its token. Off by default."
             echo "  --dry-run       Preview changes without applying them"
             echo "  --uninstall     Uninstall the operator"
             echo "  -h, --help      Show this help message"
@@ -346,6 +354,13 @@ uninstall_operator() {
     echo -e "${YELLOW}Checking for stuck resources and removing finalizers...${NC}"
 
     # Process each resource type
+    remove_finalizers_if_stuck "StreamPatternAssociation" "streampatternassociations.openobserve.ai" "streampatternassociations.openobserve.ai"
+    remove_finalizers_if_stuck "RegexPattern" "regexpatterns.openobserve.ai" "regexpatterns.openobserve.ai"
+    remove_finalizers_if_stuck "OncallOwnershipRule" "oncallownershiprules.openobserve.ai" "oncallownershiprules.openobserve.ai"
+    remove_finalizers_if_stuck "OncallTeam" "oncallteams.openobserve.ai" "oncallteams.openobserve.ai"
+    remove_finalizers_if_stuck "Downtime" "downtimes.openobserve.ai" "downtimes.openobserve.ai"
+    remove_finalizers_if_stuck "AnomalyAlert" "anomalyalerts.openobserve.ai" "anomalyalerts.openobserve.ai"
+    remove_finalizers_if_stuck "IncidentIntegration" "incidentintegrations.openobserve.ai" "incidentintegrations.openobserve.ai"
     remove_finalizers_if_stuck "CompositeAlert" "compositealerts.openobserve.ai" "compositealerts.openobserve.ai"
     remove_finalizers_if_stuck "SLO" "slos.openobserve.ai" "slos.openobserve.ai"
     remove_finalizers_if_stuck "Synthetic" "synthetics.openobserve.ai" "synthetics.openobserve.ai"
@@ -367,10 +382,18 @@ uninstall_operator() {
     kubectl delete -f ${MANIFESTS}/04-webhook.yaml --ignore-not-found=true 2>/dev/null || true
     kubectl delete -f ${MANIFESTS}/03-deployment.yaml --ignore-not-found=true 2>/dev/null || true
     kubectl delete -f ${MANIFESTS}/02-configmap.yaml --ignore-not-found=true 2>/dev/null || true
+    kubectl delete -f ${MANIFESTS}/06-secrets-write.yaml --ignore-not-found=true 2>/dev/null || true
     kubectl delete -f ${MANIFESTS}/02-rbac.yaml --ignore-not-found=true 2>/dev/null || true
 
     # Try to delete all custom resources (with timeout to prevent hanging)
     echo -e "${YELLOW}Deleting custom resources...${NC}"
+    kubectl delete streampatternassociations.openobserve.ai --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
+    kubectl delete regexpatterns.openobserve.ai --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
+    kubectl delete oncallownershiprules.openobserve.ai --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
+    kubectl delete oncallteams.openobserve.ai --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
+    kubectl delete downtimes.openobserve.ai --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
+    kubectl delete anomalyalerts.openobserve.ai --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
+    kubectl delete incidentintegrations.openobserve.ai --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
     kubectl delete compositealerts.openobserve.ai --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
     kubectl delete synthetics.openobserve.ai --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
     kubectl delete slos.openobserve.ai --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
@@ -388,7 +411,7 @@ uninstall_operator() {
 
     # Final check - if any resources still exist with finalizers, force remove them
     echo -e "${YELLOW}Final cleanup check...${NC}"
-    for resource_type in compositealerts.openobserve.ai synthetics.openobserve.ai slos.openobserve.ai alerts pipelines functions destinations alerttemplates dashboards prometheusrulebindings folders.openobserve.ai streams.openobserve.ai savedviews.openobserve.ai configs; do
+    for resource_type in streampatternassociations.openobserve.ai regexpatterns.openobserve.ai oncallownershiprules.openobserve.ai oncallteams.openobserve.ai downtimes.openobserve.ai anomalyalerts.openobserve.ai incidentintegrations.openobserve.ai compositealerts.openobserve.ai synthetics.openobserve.ai slos.openobserve.ai alerts pipelines functions destinations alerttemplates dashboards prometheusrulebindings folders.openobserve.ai streams.openobserve.ai savedviews.openobserve.ai configs; do
         remaining=$(kubectl get $resource_type --all-namespaces --no-headers 2>/dev/null | wc -l)
         if [ "$remaining" -gt 0 ]; then
             echo -e "${YELLOW}  Force removing remaining $resource_type resources...${NC}"
@@ -418,6 +441,13 @@ uninstall_operator() {
     kubectl delete -f ${MANIFESTS}/01-o2compositealerts.crd.yaml --ignore-not-found=true 2>/dev/null || true
     kubectl delete -f ${MANIFESTS}/01-o2slos.crd.yaml --ignore-not-found=true 2>/dev/null || true
     kubectl delete -f ${MANIFESTS}/01-o2synthetics.crd.yaml --ignore-not-found=true 2>/dev/null || true
+    kubectl delete -f ${MANIFESTS}/01-o2streampatternassociations.crd.yaml --ignore-not-found=true 2>/dev/null || true
+    kubectl delete -f ${MANIFESTS}/01-o2regexpatterns.crd.yaml --ignore-not-found=true 2>/dev/null || true
+    kubectl delete -f ${MANIFESTS}/01-o2oncallownershiprules.crd.yaml --ignore-not-found=true 2>/dev/null || true
+    kubectl delete -f ${MANIFESTS}/01-o2oncallteams.crd.yaml --ignore-not-found=true 2>/dev/null || true
+    kubectl delete -f ${MANIFESTS}/01-o2downtimes.crd.yaml --ignore-not-found=true 2>/dev/null || true
+    kubectl delete -f ${MANIFESTS}/01-o2anomalyalerts.crd.yaml --ignore-not-found=true 2>/dev/null || true
+    kubectl delete -f ${MANIFESTS}/01-o2incidentintegrations.crd.yaml --ignore-not-found=true 2>/dev/null || true
 
     # Delete namespace (this will delete everything in it)
     echo -e "${YELLOW}Deleting namespace ${NAMESPACE}...${NC}"
@@ -490,6 +520,13 @@ deploy_operator() {
     kubectl apply ${DRY_RUN} -f ${MANIFESTS}/01-o2compositealerts.crd.yaml
     kubectl apply ${DRY_RUN} -f ${MANIFESTS}/01-o2slos.crd.yaml
     kubectl apply ${DRY_RUN} -f ${MANIFESTS}/01-o2synthetics.crd.yaml
+    kubectl apply ${DRY_RUN} -f ${MANIFESTS}/01-o2streampatternassociations.crd.yaml
+    kubectl apply ${DRY_RUN} -f ${MANIFESTS}/01-o2regexpatterns.crd.yaml
+    kubectl apply ${DRY_RUN} -f ${MANIFESTS}/01-o2oncallownershiprules.crd.yaml
+    kubectl apply ${DRY_RUN} -f ${MANIFESTS}/01-o2oncallteams.crd.yaml
+    kubectl apply ${DRY_RUN} -f ${MANIFESTS}/01-o2downtimes.crd.yaml
+    kubectl apply ${DRY_RUN} -f ${MANIFESTS}/01-o2anomalyalerts.crd.yaml
+    kubectl apply ${DRY_RUN} -f ${MANIFESTS}/01-o2incidentintegrations.crd.yaml
     echo -e "${GREEN}✓ CRDs installed${NC}"
 
     # Wait for CRDs to be established
@@ -509,7 +546,14 @@ deploy_operator() {
             crd/savedviews.openobserve.ai \
             crd/compositealerts.openobserve.ai \
             crd/slos.openobserve.ai \
-            crd/synthetics.openobserve.ai
+            crd/synthetics.openobserve.ai \
+            crd/streampatternassociations.openobserve.ai \
+            crd/regexpatterns.openobserve.ai \
+            crd/oncallownershiprules.openobserve.ai \
+            crd/oncallteams.openobserve.ai \
+            crd/downtimes.openobserve.ai \
+            crd/anomalyalerts.openobserve.ai \
+            crd/incidentintegrations.openobserve.ai
         echo -e "${GREEN}✓ CRDs are ready${NC}"
     else
         echo -e "${YELLOW}Skipping CRD wait (dry-run mode)${NC}"
@@ -518,6 +562,10 @@ deploy_operator() {
     # Apply RBAC
     echo -e "${YELLOW}Setting up RBAC...${NC}"
     kubectl apply ${DRY_RUN} -f ${MANIFESTS}/02-rbac.yaml
+    if [ "$ENABLE_SECRET_WRITE" = "true" ]; then
+        kubectl apply ${DRY_RUN} -f ${MANIFESTS}/06-secrets-write.yaml
+        echo -e "${YELLOW}Secret writes bound (06-secrets-write.yaml): IncidentIntegration may store tokens in Secrets it owns${NC}"
+    fi
     echo -e "${GREEN}✓ RBAC configured${NC}"
 
     # Apply ConfigMap
