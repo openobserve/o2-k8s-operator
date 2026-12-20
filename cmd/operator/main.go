@@ -160,6 +160,9 @@ func main() {
 	folderConcurrency := getEnvAsInt("FOLDER_CONTROLLER_CONCURRENCY", 1)
 	streamConcurrency := getEnvAsInt("STREAM_CONTROLLER_CONCURRENCY", 1)
 	savedViewConcurrency := getEnvAsInt("SAVEDVIEW_CONTROLLER_CONCURRENCY", 1)
+	compositeAlertConcurrency := getEnvAsInt("COMPOSITEALERT_CONTROLLER_CONCURRENCY", 1)
+	sloConcurrency := getEnvAsInt("SLO_CONTROLLER_CONCURRENCY", 1)
+	syntheticConcurrency := getEnvAsInt("SYNTHETIC_CONTROLLER_CONCURRENCY", 1)
 
 	// Log concurrency settings
 	setupLog.Info("Controller concurrency settings",
@@ -173,6 +176,9 @@ func main() {
 		"folder", folderConcurrency,
 		"stream", streamConcurrency,
 		"savedView", savedViewConcurrency,
+		"compositeAlert", compositeAlertConcurrency,
+		"slo", sloConcurrency,
+		"synthetic", syntheticConcurrency,
 		"reconcileInterval", reconcileInterval.String(),
 		"resyncInterval", resyncInterval.String(),
 	)
@@ -283,6 +289,36 @@ func main() {
 		ResyncInterval: resyncInterval,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "SavedView")
+		os.Exit(1)
+	}
+
+	if err = (&o2controller.CompositeAlertReconciler{
+		Client:         mgr.GetClient(),
+		Scheme:         mgr.GetScheme(),
+		Concurrency:    compositeAlertConcurrency,
+		ResyncInterval: resyncInterval,
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", "CompositeAlert")
+		os.Exit(1)
+	}
+
+	if err = (&o2controller.SLOReconciler{
+		Client:         mgr.GetClient(),
+		Scheme:         mgr.GetScheme(),
+		Concurrency:    sloConcurrency,
+		ResyncInterval: resyncInterval,
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", "SLO")
+		os.Exit(1)
+	}
+
+	if err = (&o2controller.SyntheticReconciler{
+		Client:         mgr.GetClient(),
+		Scheme:         mgr.GetScheme(),
+		Concurrency:    syntheticConcurrency,
+		ResyncInterval: resyncInterval,
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", "Synthetic")
 		os.Exit(1)
 	}
 
@@ -401,6 +437,30 @@ func main() {
 		}
 		mgr.GetWebhookServer().Register("/validate-openobserve-ai-v1alpha1-openobservesavedview", &webhook.Admission{Handler: savedViewValidator})
 		setupLog.Info("webhook registered", "path", "/validate-openobserve-ai-v1alpha1-openobservesavedview")
+
+		compositeAlertValidator := &o2webhook.CompositeAlertValidator{Client: mgr.GetClient()}
+		if err := compositeAlertValidator.InjectDecoder(decoder); err != nil {
+			setupLog.Error(err, "unable to inject decoder into composite alert validator")
+			os.Exit(1)
+		}
+		mgr.GetWebhookServer().Register("/validate-openobserve-ai-v1alpha1-openobservecompositealert", &webhook.Admission{Handler: compositeAlertValidator})
+		setupLog.Info("webhook registered", "path", "/validate-openobserve-ai-v1alpha1-openobservecompositealert")
+
+		sloValidator := &o2webhook.SLOValidator{Client: mgr.GetClient()}
+		if err := sloValidator.InjectDecoder(decoder); err != nil {
+			setupLog.Error(err, "unable to inject decoder into SLO validator")
+			os.Exit(1)
+		}
+		mgr.GetWebhookServer().Register("/validate-openobserve-ai-v1alpha1-openobserveslo", &webhook.Admission{Handler: sloValidator})
+		setupLog.Info("webhook registered", "path", "/validate-openobserve-ai-v1alpha1-openobserveslo")
+
+		syntheticValidator := &o2webhook.SyntheticValidator{Client: mgr.GetClient()}
+		if err := syntheticValidator.InjectDecoder(decoder); err != nil {
+			setupLog.Error(err, "unable to inject decoder into synthetic validator")
+			os.Exit(1)
+		}
+		mgr.GetWebhookServer().Register("/validate-openobserve-ai-v1alpha1-openobservesynthetic", &webhook.Admission{Handler: syntheticValidator})
+		setupLog.Info("webhook registered", "path", "/validate-openobserve-ai-v1alpha1-openobservesynthetic")
 
 		// Setup Dashboard webhook
 		dashboardValidator := &o2webhook.DashboardValidator{

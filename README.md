@@ -147,6 +147,9 @@ example against a live OpenObserve.
 | `Folder` | Folders of dashboards, alerts, reports, synthetics or downtimes | [folder](docs/resources/folder.md) |
 | `Stream` | Stream settings: retention, query range, partitioning and indexing | [stream](docs/resources/stream.md) |
 | `SavedView` | Saved views of the logs, traces or metrics explorer | [saved_view](docs/resources/saved_view.md) |
+| `CompositeAlert` | Alerts that fire on a boolean expression over other alerts' states | [composite_alert](docs/resources/composite_alert.md) |
+| `SLO` | Service level objectives: count, time-slice or alert-based indicators | [slo](docs/resources/slo.md) |
+| `Synthetic` | Synthetic checks (HTTP, TCP, TLS, SSH, browser) with credentials from Secrets | [synthetic](docs/resources/synthetic.md) |
 
 An admission webhook validates each resource against the live server before it
 is stored. Each resource reports a `Ready` condition carrying the server's

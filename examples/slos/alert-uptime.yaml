@@ -1,0 +1,37 @@
+# An alert-based SLO: slices where the source alert was firing count as bad. The source must be scheduled,
+# ungrouped, evaluate at least once per slice and not silence, so it is in this file with those settings.
+apiVersion: openobserve.ai/v1alpha1
+kind: Alert
+metadata:
+  name: checkout-heartbeat
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-account
+  name: checkout_heartbeat
+  enabled: false
+  streamName: default
+  streamType: logs
+  isRealTime: false
+  queryCondition:
+    type: sql
+    sql: SELECT count(*) AS errors FROM "default" WHERE level = 'error'
+  triggerCondition: {frequency: 1, frequencyType: minutes, period: 1, operator: ">=", threshold: 1, silence: 0}
+  destinations: [webhook-alert-dest]
+---
+apiVersion: openobserve.ai/v1alpha1
+kind: SLO
+metadata:
+  name: checkout-heartbeat-uptime
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-account
+  name: checkout-heartbeat-uptime
+  enabled: false
+  target: 99
+  windowSecs: 604800
+  sliceIntervalSecs: 60
+  sli:
+    alert:
+      alertRef: checkout-heartbeat   # an Alert resource in this namespace; or alertId: <OpenObserve alert ID>

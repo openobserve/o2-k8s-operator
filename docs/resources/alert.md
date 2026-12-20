@@ -487,14 +487,15 @@ spec:
 | `spec.queryCondition.promqlRuleMode` | boolean |  |  |  | Evaluate promql like a Prometheus alerting rule, so every returned series fires and the comparison belongs in the expression. Needs streamType metrics and a >= 1 (or > 0) trigger; not with promqlCondition, promqlWarningValue, aggregation, multiTimeRange or triggerCondition.warningThreshold. With a pendingPeriodSec set promqlMultiAlert to true. Unset keeps the server's value. |
 | `spec.queryCondition.promqlWarningValue` | number |  |  |  | Warning-level value for the PromQL comparison, sharing the operator of promqlCondition. promql only; not with promqlRuleMode. Unset keeps the server's value. |
 | `spec.queryCondition.searchEventType` | string |  |  |  |  |
-| `spec.queryCondition.sloCondition` | object |  |  |  | What to watch on an SLO; required when type is slo, which reads the SLO's precomputed status instead of running a query and has no triggerCondition operator or threshold. |
+| `spec.queryCondition.sloCondition` | object |  |  |  | What to watch on an SLO; required when type is slo, which reads the SLO's precomputed status instead of running a query and has no triggerCondition operator or threshold. Constraints: set exactly one of sloCondition.sloId and sloCondition.sloRef. |
 | `spec.queryCondition.sloCondition.critical` | number | yes |  |  | Critical threshold; must be greater than zero. |
 | `spec.queryCondition.sloCondition.kind` | string | yes |  | `error_budget`, `burn_rate` | error_budget (percentage of the budget consumed over the window) or burn_rate (multiples of the budget-neutral rate, in two windows). |
 | `spec.queryCondition.sloCondition.longWindowSecs` | integer (int64) |  |  |  | burn_rate only. The long evaluation window, 1h to 48h. |
 | `spec.queryCondition.sloCondition.multiAlert` | boolean |  |  |  | Evaluate and notify per SLO group; needs a grouped SLO. |
 | `spec.queryCondition.sloCondition.operator` | string | yes |  | `>`, `>=` | Comparison against the thresholds. |
 | `spec.queryCondition.sloCondition.shortWindowSecs` | integer (int64) |  |  |  | burn_rate only, required with longWindowSecs; at least twice the SLO's slice interval. |
-| `spec.queryCondition.sloCondition.sloId` | string | yes |  |  | ID of the objective to watch. Constraints: min length 1. |
+| `spec.queryCondition.sloCondition.sloId` | string |  |  |  | OpenObserve ID of the objective to watch; set it or sloRef. Constraints: min length 1. |
+| `spec.queryCondition.sloCondition.sloRef` | string |  |  |  | Name of an SLO resource in the alert's namespace whose objective to watch; set it or sloId. The alert waits (Ready=False, reason SloNotReady) until the SLO is synced, and is written again when the SLO's ID changes. Constraints: min length 1. |
 | `spec.queryCondition.sloCondition.warning` | number |  |  |  | Warning threshold sharing operator with critical. |
 | `spec.queryCondition.sql` | string |  |  |  |  |
 | `spec.queryCondition.type` | string | yes |  | `custom`, `sql`, `promql`, `slo` |  |
@@ -543,6 +544,7 @@ spec:
 | `status.observedGeneration` | integer (int64) |  |  |  |  |
 | `status.openobserveId` | string |  |  |  |  |
 | `status.organization` | string |  |  |  | Organization where the alert was created. |
+| `status.sloId` | string |  |  |  | Objective queryCondition.sloCondition.sloRef resolved to at the last sync. |
 
 ## Behaviour
 

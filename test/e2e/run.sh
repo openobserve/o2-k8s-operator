@@ -94,6 +94,19 @@ for stream in default testlogs testlogs2 testlogs3 app_logs; do
 done
 api POST /api/default/ingest/metrics/_json -d "[{\"__name__\":\"cpu_usage_seconds_total\",\"__type__\":\"counter\",\"_timestamp\":${now},\"value\":1,\"host\":\"e2e\"}]" >/dev/null
 api POST /api/default/v1/traces -d "{\"resourceSpans\":[{\"resource\":{\"attributes\":[{\"key\":\"service.name\",\"value\":{\"stringValue\":\"e2e\"}}]},\"scopeSpans\":[{\"spans\":[{\"traceId\":\"5b8efff798038103d269b633813fc60c\",\"spanId\":\"eee19b7ec3c1b174\",\"name\":\"seed\",\"kind\":1,\"startTimeUnixNano\":\"$((now * 1000))\",\"endTimeUnixNano\":\"$((now * 1000 + 1000000))\"}]}]}]}" >/dev/null
+# Synthetics need the routes (ZO_SYNTHETICS_ENABLED) and a registered location; the examples probe from aws-us-east-1,
+# which a self-hosted server only has when someone registers it, so the root user registers it here (checks are disabled).
+code=$(curl -sS -o "${work}/locations" -w '%{http_code}' -u "${oo_user}:${oo_pass}" "http://127.0.0.1:${local_port}/api/default/synthetics/locations" || true)
+if [[ "$code" != 200 ]]; then
+  synthetics="synthetics are switched off on this server (GET /api/default/synthetics/locations answered ${code})"
+elif jq -e '[.locations[]? | select(.id == "aws-us-east-1")] | length > 0' "${work}/locations" >/dev/null; then
+  synthetics=on
+elif api POST /api/default/synthetics/locations -d '{"kind":"public","id":"aws-us-east-1","region":"us-east-1","label":"e2e (no probe runs)"}' | jq -e '.location.id' >/dev/null; then
+  synthetics=on
+else
+  synthetics="no location could be registered on this server"
+fi
+echo "synthetics: ${synthetics} ($(jq '.locations | length' "${work}/locations" 2>/dev/null || echo 0) location(s) before the run)"
 for user in user@example.com admin@example.com alerts@example.com; do
   api POST /api/default/users -d "{\"email\":\"${user}\",\"password\":\"Complexpass#123\",\"role\":\"admin\",\"first_name\":\"e2e\",\"last_name\":\"e2e\"}" >/dev/null || true
 done
@@ -222,6 +235,13 @@ apply_dir pipelines pipelines
 apply_dir dashboards dashboards
 apply_dir streams.openobserve.ai streams
 apply_dir savedviews.openobserve.ai savedviews
+apply_dir compositealerts.openobserve.ai compositealerts
+apply_dir slos.openobserve.ai slos
+if [[ "$synthetics" == on ]]; then
+  apply_dir synthetics.openobserve.ai synthetics
+else
+  echo "SKIP synthetics: ${synthetics}"
+fi
 
 log "operator permissions"
 if forbidden=$(kubectl -n "$ns" logs "deploy/${deploy}" --all-containers --tail=-1 2>/dev/null | grep -i 'forbidden' | head -5) && [[ -n "$forbidden" ]]; then
@@ -232,6 +252,11 @@ fi
 
 log "server state"
 "${root}/test/e2e/checks.sh" "$local_port" "$oo_user" "$oo_pass" "$ns" || fail "checks.sh"
+# Alerts referenced by an SLO's indicator or used by a composite must be Ready like the rest.
+for name in $(kubectl -n "$ns" get alerts -o name); do
+  kubectl -n "$ns" wait --for=condition=Ready "$name" --timeout=90s >/dev/null 2>&1 ||
+    fail "${name} not Ready: $(kubectl -n "$ns" get "$name" -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}')"
+done
 
 log "updates keep identity"
 "${root}/test/e2e/updates.sh" "$local_port" "$oo_user" "$oo_pass" "$ns" || fail "updates.sh"
@@ -239,10 +264,13 @@ log "updates keep identity"
 log "optional settings, dropped fields, UI-set values, folders, streams, saved views and drift correction"
 "${root}/test/e2e/settings.sh" "$local_port" "$oo_user" "$oo_pass" "$ns" || fail "settings.sh"
 
+log "composite alerts, SLOs, SLO alerts and synthetic checks"
+"${root}/test/e2e/objectives.sh" "$local_port" "$oo_user" "$oo_pass" "$ns" "$synthetics" || fail "objectives.sh"
+
 
 if [[ "${KEEP:-0}" != 1 ]]; then
   log "delete everything and check the server is clean"
-  for kind in savedviews.openobserve.ai streams.openobserve.ai dashboards pipelines alerts functions destinations alerttemplates folders.openobserve.ai; do
+  for kind in synthetics.openobserve.ai compositealerts.openobserve.ai savedviews.openobserve.ai streams.openobserve.ai dashboards pipelines slos.openobserve.ai alerts functions destinations alerttemplates folders.openobserve.ai; do
     kubectl -n "$ns" delete "$kind" --all --wait=true --timeout=180s >/dev/null || fail "delete ${kind}"
   done
   "${root}/test/e2e/checks.sh" --deleted "$local_port" "$oo_user" "$oo_pass" "$ns" || fail "server not clean after delete"
@@ -252,10 +280,10 @@ if [[ "${KEEP:-0}" != 1 ]]; then
     kubectl -n "$ns" delete configs.openobserve.ai --all --wait=true --timeout=120s >/dev/null || fail "delete configs"
     helm uninstall "$release" --namespace "$ns" --wait --timeout 3m || fail "helm uninstall"
     kept=$(kubectl get crds -o name | grep -c '\.openobserve\.ai$' || true)
-    if [[ "$kept" == 11 ]]; then
-      echo "all 11 openobserve.ai CRDs kept (helm.sh/resource-policy: keep)"
+    if [[ "$kept" == 14 ]]; then
+      echo "all 14 openobserve.ai CRDs kept (helm.sh/resource-policy: keep)"
     else
-      fail "expected 11 openobserve.ai CRDs after helm uninstall, found ${kept}"
+      fail "expected 14 openobserve.ai CRDs after helm uninstall, found ${kept}"
     fi
     if left=$(kubectl get clusterroles,clusterrolebindings,validatingwebhookconfigurations -o name | grep "${release}") && [[ -n "$left" ]]; then
       fail "helm uninstall left cluster objects: ${left}"

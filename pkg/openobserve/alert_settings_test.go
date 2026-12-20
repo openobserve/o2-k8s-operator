@@ -129,6 +129,10 @@ func TestAlertQueryOptionalSettings(t *testing.T) {
 	if got := sub(sub(m, "query_condition"), "slo_condition"); !reflect.DeepEqual(got, want) {
 		t.Fatalf("slo_condition = %v, want %v", got, want)
 	}
+	// The server refuses an SLO alert whose trigger operator and threshold differ from its defaults.
+	if tc := sub(m, "trigger_condition"); tc["operator"] != "=" || tc["threshold"] != 0.0 {
+		t.Fatalf("slo trigger_condition = %v, want operator = and threshold 0", tc)
+	}
 }
 
 // storedAlert is an alert as the server returns it after settings were made in the UI.

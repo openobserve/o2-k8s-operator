@@ -33,6 +33,9 @@ The examples below use the Helm names. Use full resource names such as
 | `Pipeline` | `pipelines.openobserve.ai` | `o2pipeline` |
 | `Dashboard` | `dashboards.openobserve.ai` | `o2dash`, `o2dashboard` |
 | `PrometheusRuleBinding` | `prometheusrulebindings.openobserve.ai` | `prb` |
+| `CompositeAlert` | `compositealerts.openobserve.ai` | `o2composite` |
+| `SLO` | `slos.openobserve.ai` | `o2slo` |
+| `Synthetic` | `synthetics.openobserve.ai` | `o2synthetic` |
 
 ## Checking status
 
@@ -60,6 +63,9 @@ kubectl get alerts.openobserve.ai -A -o json | \
 | `PrometheusRuleBinding` | `managedAlerts`, `failedRules`, `failures` |
 | `Stream` | `effectiveName`, `adopted`, `organization`; `Ready` reason `StreamExists` until `spec.adopt: true` |
 | `SavedView` | `viewId`, `organization`; `Ready` reason `SavedViewExists` until `spec.adopt: true` |
+| `CompositeAlert` | `alertId`, `expression` (over IDs), `children`; condition `Validated`; `Ready` reasons `ChildNotReady`, `ValidationFailed`, `CompositeAlertExists` |
+| `SLO` | `sloId`, `sliType`, `definitionGeneration`; `Ready` reasons `AlertNotReady`, `SLOExists` |
+| `Synthetic` | `syntheticId`, `folderId`; `Ready` reasons `SecretError`, `SyntheticsDisabled`, `SyntheticExists` |
 
 If `metadata.generation` is ahead of `status.observedGeneration`, the latest
 spec has not been synced yet; the `Ready` message says why.
@@ -167,6 +173,7 @@ OpenObserve. Some deletions are blocked on purpose:
 | `Function` | OpenObserve reports pipelines using it |
 | `Folder` | the folder still holds dashboards, alerts or other objects (`Ready=False`, reason `FolderNotEmpty`, retried every minute) |
 | `Stream` with `deletionPolicy: Delete` | OpenObserve refuses the delete (`Ready=False`, reason `DeleteFailed`, retried every minute) |
+| `Alert` | a composite uses it as a child, or an SLO measures it (`Ready=False`, reason `AlertInUse`, retried every minute) |
 
 Delete the dependants first. If a resource stays in `Terminating`:
 

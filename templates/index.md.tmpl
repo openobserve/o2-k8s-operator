@@ -84,6 +84,9 @@ All kinds are in the `openobserve.ai/v1alpha1` API group and are namespaced.
 | [`Folder`](resources/folder.md) | `o2folder` | Folders of dashboards, alerts, reports, synthetics or downtimes |
 | [`Stream`](resources/stream.md) | `o2stream` | Stream settings: retention, query range, partitioning and indexing |
 | [`SavedView`](resources/saved_view.md) | `o2savedview` | Saved views of the logs, traces or metrics explorer |
+| [`CompositeAlert`](resources/composite_alert.md) | `o2composite` | Alerts that fire on a boolean expression over other alerts' states |
+| [`SLO`](resources/slo.md) | `o2slo` | Service level objectives; SLO alerts name them by `sloRef` |
+| [`Synthetic`](resources/synthetic.md) | `o2synthetic` | Synthetic checks with credentials from Secrets |
 
 Every resource other than `Config` names its `Config` in `spec.configRef`
 (`name`, plus `namespace` when the `Config` is in another namespace and grants
@@ -133,7 +136,7 @@ Still accepted; the webhook returns a warning when they are used.
 
 The operator registers a validating webhook for `Config`, `Alert`,
 `AlertTemplate`, `Destination`, `Function`, `Pipeline`, `Dashboard`, `Folder`,
-`Stream` and `SavedView` (`failurePolicy: Fail`, 10 second timeout). `PrometheusRuleBinding` has none.
+`Stream`, `SavedView`, `CompositeAlert`, `SLO` and `Synthetic` (`failurePolicy: Fail`, 10 second timeout). `PrometheusRuleBinding` has none.
 
 - **Apply order matters.** Resources are checked against OpenObserve when they
   are created or updated, so apply the `Config` and its Secret first, then alert

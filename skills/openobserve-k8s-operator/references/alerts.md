@@ -118,10 +118,12 @@ threshold are omitted). Refused alongside `promqlCondition`,
 
 ### SLO alerts
 
-`queryCondition.type: slo` + `sloCondition {sloId, kind: error_budget|burn_rate,
+`queryCondition.type: slo` + `sloCondition {sloRef | sloId, kind: error_budget|burn_rate,
 operator: ">"|">=", critical > 0, warning?, longWindowSecs?, shortWindowSecs?,
 multiAlert?}`. No `triggerCondition.operator`/`threshold`. `burn_rate` needs
-both windows; `error_budget` takes neither. The SLO must already exist.
+both windows; `error_budget` takes neither. `sloRef` names an `SLO` resource in
+the namespace (the alert waits with `SloNotReady` until it is synced); `sloId`
+an SLO that already exists in OpenObserve.
 
 ## Behaviour to rely on
 

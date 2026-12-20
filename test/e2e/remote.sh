@@ -46,6 +46,8 @@ work="$(mktemp -d)"
 export KUBECONFIG="${work}/kubeconfig"
 
 results=()
+# oss_refused lists the resources an open-source server refuses as an Enterprise feature.
+oss_refused=""
 failures=0
 throttled=0
 cluster_up=0
@@ -147,17 +149,37 @@ snapshot() {
   sget "/api/${org}/alerts/destinations" && jq -r '.[]? | "destinations_alert\t\(.name)"' <<<"$BODY" >> "$out"
   sget "/api/${org}/alerts/destinations?module=pipeline" && jq -r '.[]? | "destinations_pipeline\t\(.name)"' <<<"$BODY" >> "$out"
   sget "/api/${org}/pipelines" && jq -r '.list[]? | "pipelines\t\(.name)"' <<<"$BODY" >> "$out"
-  for t in logs metrics traces; do
+  for t in logs metrics traces metadata; do
     sget "/api/${org}/streams?type=${t}" && jq -r --arg t "$t" '.list[]? | "streams_\($t)\t\(.name)"' <<<"$BODY" >> "$out"
   done
   sget "/api/${org}/savedviews" && jq -r '.views[]? | "savedviews\t\(.view_name)"' <<<"$BODY" >> "$out"
+  sget "/api/${org}/slos" && jq -r '.list[]? | "slos\t\(.name)"' <<<"$BODY" >> "$out"
+  # Synthetics may be switched off (their routes then answer 404); the folders API serves the type either way.
+  sget "/api/v2/${org}/folders/synthetics" && jq -r '.list[]? | "folders_synthetics\t\(.name)"' <<<"$BODY" >> "$out"
+  synthetic_list "${work}/syn" || err=1
+  awk -F'\t' '{ print "synthetics\t" $1 }' "${work}/syn" >> "$out"
   LC_ALL=C sort -o "$out" "$out"
   return "$err"
 }
 
+# synthetic_list FILE: every synthetic check as "name<TAB>id<TAB>folder" lines, page by page; nothing when synthetics are off.
+synthetic_list() {
+  local page=0
+  : > "$1"
+  while :; do
+    call GET "/api/${org}/synthetics?page=${page}&page_size=500"
+    [[ "$CODE" == 404 && "$BODY" != *'"code"'* ]] && return 0
+    [[ "$CODE" == 2* ]] || { echo "GET synthetics page ${page} answered ${CODE}: ${BODY:0:300}" >&2; return 1; }
+    jq -r '.checks[]? | "\(.name)\t\(.id)\t\(.folder_id)"' <<<"$BODY" >> "$1"
+    [[ "$(jq '.checks | length' <<<"$BODY")" -lt 500 ]] && return 0
+    page=$((page + 1))
+  done
+}
+
 # not_ours FILE: the snapshot lines of objects this run did not create.
-not_ours() { awk -F'\t' -v p="$P" 'index($2, p) != 1' "$1"; }
-ours() { awk -F'\t' -v p="$P" 'index($2, p) == 1' "$1"; }
+# The server names a traces stream's time index trace_time_index_<stream>, so that metadata stream is the run's too.
+not_ours() { awk -F'\t' -v p="$P" 'index($2, p) != 1 && index($2, "trace_time_index_" p) != 1' "$1"; }
+ours() { awk -F'\t' -v p="$P" 'index($2, p) == 1 || index($2, "trace_time_index_" p) == 1' "$1"; }
 counts() { cut -f1 "$1" | sort | uniq -c | awk '{printf "%s=%s ", $2, $1}'; }
 
 # ingest_logs STREAM: one record into a stream of this run.
@@ -183,7 +205,7 @@ ingest() {
 render() {
   local s
   s="$(<"$1")"
-  s="${s//__P__/$P}"; s="${s//__K__/$K}"; s="${s//__ORG__/$org}"
+  s="${s//__P__/$P}"; s="${s//__K__/$K}"; s="${s//__ORG__/$org}"; s="${s//__LOC__/${syn_location:-}}"
   printf '%s\n' "$s"
 }
 
@@ -223,9 +245,26 @@ dashboard_folder() {
 # sweep: deletes every object of this run still on the server, children before their folders.
 sweep() {
   local name id fid t
-  get "/api/v2/${org}/alerts" && jq -r '.list[]? | "\(.name)\t\(.alert_id)\t\(.folder_id)"' <<<"$BODY" > "${work}/l"
+  # Composites, then SLOs (which take their SLO alerts along), then alerts: the server refuses to delete an alert
+  # a composite still uses or an SLO measures.
+  get "/api/v2/${org}/alerts" && jq -r '.list[]? | "\(if .alert_type == "composite" then 0 else 1 end)\t\(.name)\t\(.alert_id)\t\(.folder_id)"' <<<"$BODY" | sort > "${work}/a"
+  while IFS=$'\t' read -r kind name id fid; do
+    [[ "$kind" == 0 ]] && is_ours "$name" && guarded_delete "$name" "/api/v2/${org}/alerts/${id}?folder=${fid}"
+  done < "${work}/a"
+  # Enterprise authorizes an SLO as an alert of the folder the request names; a folder still holding an SLO is kept.
+  : > "${work}/keep-folders"
+  get "/api/${org}/slos" && jq -r '.list[]? | "\(.name)\t\(.id)\t\(.folder_id)"' <<<"$BODY" > "${work}/l"
   while IFS=$'\t' read -r name id fid; do
-    is_ours "$name" && guarded_delete "$name" "/api/v2/${org}/alerts/${id}?folder=${fid}"
+    is_ours "$name" || continue
+    guarded_delete "$name" "/api/${org}/slos/${id}?folder=${fid}"
+    [[ "$CODE" == 2* || "$CODE" == 404 ]] || echo "$fid" >> "${work}/keep-folders"
+  done < "${work}/l"
+  while IFS=$'\t' read -r kind name id fid; do
+    [[ "$kind" == 1 ]] && is_ours "$name" && guarded_delete "$name" "/api/v2/${org}/alerts/${id}?folder=${fid}"
+  done < "${work}/a"
+  synthetic_list "${work}/l" || true
+  while IFS=$'\t' read -r name id fid; do
+    is_ours "$name" && guarded_delete "$name" "/api/${org}/synthetics/${id}?folder=${fid}"
   done < "${work}/l"
   get "/api/${org}/pipelines" && jq -r '.list[]? | "\(.name)\t\(.pipeline_id)"' <<<"$BODY" > "${work}/l"
   while IFS=$'\t' read -r name id; do
@@ -253,9 +292,13 @@ sweep() {
   while read -r name; do
     is_ours "$name" && guarded_delete "$name" "/api/${org}/functions/${name}"
   done < "${work}/l"
-  for t in alerts dashboards; do
+  for t in alerts dashboards synthetics; do
     get "/api/v2/${org}/folders/${t}" && jq -r '.list[]? | "\(.name)\t\(.folderId)"' <<<"$BODY" > "${work}/l"
     while IFS=$'\t' read -r name id; do
+      if is_ours "$name" && grep -qxF "$id" "${work}/keep-folders" 2>/dev/null; then
+        echo "kept folder ${name}: an SLO of this run could not be deleted from it" >&2
+        continue
+      fi
       is_ours "$name" && guarded_delete "$name" "/api/v2/${org}/folders/${t}/${id}"
     done < "${work}/l"
   done
@@ -263,13 +306,42 @@ sweep() {
   while IFS=$'\t' read -r name id; do
     is_ours "$name" && guarded_delete "$name" "/api/${org}/savedviews/${id}"
   done < "${work}/l"
-  for t in logs metrics traces; do
+  for t in logs metrics traces metadata; do
     get "/api/${org}/streams?type=${t}" && jq -r '.list[]?.name' <<<"$BODY" > "${work}/l"
     while read -r name; do
-      is_ours "$name" && guarded_delete "$name" "/api/${org}/streams/${name}?type=${t}"
+      if [[ "$t" == metadata && "$name" == trace_time_index_* ]] && is_ours "${name#trace_time_index_}"; then
+        # The guard checks the traced stream's name, which must start with the run prefix.
+        guarded_delete "${name#trace_time_index_}" "/api/${org}/streams/trace_time_index_${name#trace_time_index_}?type=metadata"
+      else
+        is_ours "$name" && guarded_delete "$name" "/api/${org}/streams/${name}?type=${t}"
+      fi
     done < "${work}/l"
   done
   return 0
+}
+
+# slo_slices_cleanup: the server creates its internal logs stream slo_slices with an organization's first SLO. It is
+# deleted only when this run's preflight did not have it and no SLO is left; otherwise it is kept and reported.
+slices_deleted=0
+slo_slices_cleanup() {
+  grep -qx $'streams_logs\tslo_slices' "${work}/pre.snap" && return 0
+  get "/api/${org}/streams?type=logs" >/dev/null || return 0
+  jq -e '[.list[]? | select(.name == "slo_slices")] | length > 0' <<<"$BODY" >/dev/null || return 0
+  if ! get "/api/${org}/slos" >/dev/null; then
+    diffc "teardown: kept slo_slices, which this run's SLO made the server create: the SLO list could not be read"
+    return 0
+  fi
+  if [[ "$(jq '.list | length' <<<"$BODY")" != 0 ]]; then
+    diffc "teardown: kept slo_slices, which this run's SLO made the server create: SLOs still exist ($(jq -r '[.list[].name] | join(", ")' <<<"$BODY"))"
+    return 0
+  fi
+  call DELETE "/api/${org}/streams/slo_slices?type=logs"
+  if [[ "$CODE" == 2* ]]; then
+    slices_deleted=1
+    echo "deleted slo_slices, created by the server for this run's SLO and absent before it"
+  else
+    diffc "teardown: deleting slo_slices answered ${CODE}: ${BODY:0:200}"
+  fi
 }
 
 teardown() {
@@ -278,13 +350,14 @@ teardown() {
   trap - EXIT
   if ((cluster_up)); then
     log "teardown: delete the custom resources through the operator"
-    for kind in savedviews.openobserve.ai streams.openobserve.ai prometheusrulebindings dashboards pipelines alerts functions destinations alerttemplates folders.openobserve.ai; do
+    for kind in synthetics.openobserve.ai compositealerts.openobserve.ai savedviews.openobserve.ai streams.openobserve.ai prometheusrulebindings dashboards pipelines slos.openobserve.ai alerts functions destinations alerttemplates folders.openobserve.ai; do
       kubectl -n "$ns" delete "$kind" --all --wait=true --timeout=180s >/dev/null 2>&1 || echo "delete ${kind} did not finish"
     done
   fi
   if [[ -s "${work}/pre.snap" ]]; then
     log "teardown: server-side sweep of ${P}* objects"
     sweep
+    slo_slices_cleanup
     log "teardown: compare the server with the preflight snapshot"
     if snapshot "${work}/post.snap"; then
       not_ours "${work}/pre.snap" > "${work}/pre.other"
@@ -294,9 +367,14 @@ teardown() {
       comm -23 "${work}/pre.other" "${work}/post.other" > "${work}/gone"
       comm -13 "${work}/pre.other" "${work}/post.other" > "${work}/new"
       # Another o2e2e run against the same server creates and deletes its own prefixed objects meanwhile.
-      other_runs=$(cat "${work}/gone" "${work}/new" | awk -F'\t' 'index($2, "o2e2e_") == 1' | wc -l | tr -d ' ')
-      awk -F'\t' 'index($2, "o2e2e_") != 1' "${work}/gone" > "${work}/gone.real"
-      awk -F'\t' 'index($2, "o2e2e_") != 1' "${work}/new" > "${work}/new.real"
+      other_runs=$(cat "${work}/gone" "${work}/new" | awk -F'\t' 'index($2, "o2e2e_") == 1 || index($2, "trace_time_index_o2e2e_") == 1' | wc -l | tr -d ' ')
+      awk -F'\t' 'index($2, "o2e2e_") != 1 && index($2, "trace_time_index_o2e2e_") != 1' "${work}/gone" > "${work}/gone.real"
+      # Creating the organization's first SLO makes the server create its internal slo_slices stream.
+      if grep -qx $'streams_logs\tslo_slices' "${work}/new" && ((slices_deleted)); then
+        echo "slo_slices is still listed: OpenObserve deletes streams asynchronously"
+      fi
+      awk -F'\t' -v d="$slices_deleted" 'index($2, "o2e2e_") != 1 && index($2, "trace_time_index_o2e2e_") != 1 &&
+        !(d == 1 && $1 == "streams_logs" && $2 == "slo_slices")' "${work}/new" > "${work}/new.real"
       if [[ ! -s "${work}/gone.real" && ! -s "${work}/new.real" ]]; then
         pass "snapshot: every non-${P} object is exactly as before (names and counts per type)"
       else
@@ -305,8 +383,8 @@ teardown() {
         failc "snapshot: non-${P} objects differ from the preflight snapshot (see GONE/NEW above)"
       fi
       if ((other_runs > 0)); then
-        sed 's/^/  other o2e2e run: gone /' "${work}/gone" | awk -F'\t' 'index($2, "o2e2e_") == 1'
-        sed 's/^/  other o2e2e run: new /' "${work}/new" | awk -F'\t' 'index($2, "o2e2e_") == 1'
+        awk -F'\t' 'index($2, "o2e2e_") == 1 || index($2, "trace_time_index_o2e2e_") == 1' "${work}/gone" | sed 's/^/  other o2e2e run: gone /'
+        awk -F'\t' 'index($2, "o2e2e_") == 1 || index($2, "trace_time_index_o2e2e_") == 1' "${work}/new" | sed 's/^/  other o2e2e run: new /'
         echo "note: ${other_runs} change(s) belong to another o2e2e run's own prefix, not to ${P}; reported, not counted"
       fi
       if ours "${work}/post.snap" | grep -q .; then
@@ -356,6 +434,28 @@ call GET /config
 [[ "$CODE" == 2* ]] || call GET "/api/${org}/config"
 edition="$(jq -r '.build_type // "unknown"' <<<"$BODY" 2>/dev/null || echo unknown)"
 echo "build_type: ${edition}"
+
+log "synthetics"
+syn_location=""
+call GET "/api/${org}/synthetics/locations"
+if [[ "$CODE" == 404 && "$BODY" != *'"code"'* ]]; then
+  synthetics="synthetics are switched off on this server (their routes answer 404)"
+elif [[ "$CODE" != 2* ]]; then
+  synthetics="the locations list answered ${CODE}"
+else
+  syn_location=$(jq -r '[.locations[]? | select(.kind == "public" and .enabled and .status == "online" and ((.types // []) | index("http")))][0].id // empty' <<<"$BODY")
+  if [[ -n "$syn_location" ]]; then synthetics=on; else synthetics="no online public location probes http here"; fi
+fi
+echo "synthetics: ${synthetics}${syn_location:+, location ${syn_location}}"
+
+log "SLOs"
+# The by-ID SLO routes are checked before the handler, so a missing ID answers 404 only where this account may use them.
+call GET "/api/${org}/slos/o2e2e-preflight-missing?folder=default"
+case "$CODE" in
+  404) slos=on ;;
+  *) slos="this account may create SLOs but not read, update or delete one by ID (GET /slos/{id} answered ${CODE}), so a test SLO could not be removed" ;;
+esac
+echo "slos: ${slos}"
 
 log "streams ${P}_*"
 ingest logs "${P}_logs"
@@ -452,6 +552,14 @@ apply_doc() {
   return 1
 }
 for f in "${root}"/test/e2e/remote/[0-9]*.yaml; do
+  if [[ "$f" == *synthetics.yaml && "$synthetics" != on ]]; then
+    results+=("SKIP  synthetics: ${synthetics}")
+    continue
+  fi
+  if [[ "$f" == *slos.yaml && "$slos" != on ]]; then
+    diffc "slo: SKIP, ${slos}"
+    continue
+  fi
   render "$f" | awk -v dir="${work}/docs" -v base="$(basename "$f" .yaml)" 'BEGIN { n = 0; system("mkdir -p " dir) } /^---$/ { n++; next } { print > (dir "/" base "-" n ".yaml") }'
 done
 for d in "${work}"/docs/*.yaml; do
@@ -471,12 +579,18 @@ for d in "${work}"/docs/*.yaml; do
   fi
   sleep 3
 done
-for kind in folders.openobserve.ai alerttemplates destinations functions alerts pipelines dashboards prometheusrulebindings streams.openobserve.ai savedviews.openobserve.ai; do
+for kind in folders.openobserve.ai alerttemplates destinations functions alerts pipelines dashboards prometheusrulebindings streams.openobserve.ai savedviews.openobserve.ai compositealerts.openobserve.ai slos.openobserve.ai synthetics.openobserve.ai; do
   for res in $(kget "$kind" -o name); do
     if kubectl -n "$ns" wait --for=condition=Ready "$res" --timeout=180s >/dev/null 2>&1; then
       pass "ready: ${res}"
     else
-      failc "ready: ${res}: $(kget "$res" -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}')"
+      why=$(kget "$res" -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}')
+      if [[ "$edition" == opensource && "$why" == *"Not supported in the open source version"* ]]; then
+        diffc "ready: ${res}: open source refuses it (${why})"
+        oss_refused+=" ${res##*/} "
+      else
+        failc "ready: ${res}: ${why}"
+      fi
     fi
   done
 done
@@ -493,7 +607,7 @@ check_named() {
 }
 check_named template "/api/${org}/alerts/templates" '[.[]? | select(.name == $n)] | length == 1' "${P}_tpl"
 check_named "alert destination" "/api/${org}/alerts/destinations" '[.[]? | select(.name == $n and (.url | startswith("https://example.com/")))] | length == 1' "${P}_dest"
-check_named "pipeline destination" "/api/${org}/alerts/destinations?module=pipeline" '[.[]? | select(.name == $n and (.url | startswith("https://example.com/")))] | length == 1' "${P}_pdest"
+[[ "$oss_refused" == *" ${K}-pdest "* ]] || check_named "pipeline destination" "/api/${org}/alerts/destinations?module=pipeline" '[.[]? | select(.name == $n and (.url | startswith("https://example.com/")))] | length == 1' "${P}_pdest"
 check_named function "/api/${org}/functions" '[.list[]? | select(.name == $n)] | length == 1' "${P}_fn"
 for p in pipe_rt pipe_sql; do
   check_named "disabled pipeline" "/api/${org}/pipelines" '[.list[]? | select(.name == $n and .enabled == false)] | length == 1' "${P}_${p}"
@@ -732,6 +846,77 @@ else
   failc "view: apply ${K}-view-dup: $(cat "${work}/err")"
 fi
 
+log "composite alert: children by alertRef, validated, disabled, updated in place"
+res="compositealert.openobserve.ai/${K}-composite"
+cid=$(kget "$res" -o jsonpath='{.status.alertId}')
+ka=$(kget "alert/${K}-child-a" -o jsonpath='{.status.openobserveId}')
+kb=$(kget "alert/${K}-child-b" -o jsonpath='{.status.openobserveId}')
+if [[ -z "$cid" ]]; then
+  why=$(kget "$res" -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}')
+  if grep -q -e composite_super_cluster_unsupported -e composite_writes_disabled <<<"$why"; then
+    diffc "composite: this server does not take composite alerts: ${why}"
+  else
+    failc "composite: not synced: ${why}"
+  fi
+else
+  get "/api/v2/${org}/alerts/${cid}" >/dev/null || true
+  expect "composite: alert_type" "$BODY" .alert_type '"composite"'
+  expect "composite: disabled" "$BODY" .enabled false
+  expect "composite: expression over the children's IDs" "$BODY" .composite_condition.expression "\"({${ka}} && (!{${kb}}))\""
+  expect "composite: silence" "$BODY" .trigger_condition.silence 10
+  s="$(server_alert "${P}_composite")"
+  expect "composite: in folder ${P}_obj" "${s:-null}" .folder_name "\"${P}_obj\""
+  expect "composite: Validated" "\"$(kget "$res" -o jsonpath='{.status.conditions[?(@.type=="Validated")].status}')\"" . '"True"'
+  kubectl -n "$ns" patch "$res" --type=merge -p '{"spec":{"description":"o2e2e composite edited"}}' >/dev/null 2>&1 || true
+  wait_synced "$res" || true
+  get "/api/v2/${org}/alerts/${cid}" >/dev/null || true
+  expect "composite: edit kept the id" "\"$(kget "$res" -o jsonpath='{.status.alertId}')\"" . "\"${cid}\""
+  expect "composite: description on the server" "$BODY" .description '"o2e2e composite edited"'
+  expect "composite: still disabled" "$BODY" .enabled false
+fi
+
+log "SLO over ${P}_logs and a disabled SLO alert naming it by sloRef"
+res="slo.openobserve.ai/${K}-slo"
+sid=$(kget "$res" -o jsonpath='{.status.sloId}')
+if [[ "$slos" != on ]]; then
+  echo "skipped: ${slos}"
+elif [[ -z "$sid" ]]; then
+  failc "slo: not synced: $(kget "$res" -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}')"
+else
+  get "/api/${org}/slos/${sid}?folder=$(kget "$res" -o jsonpath='{.status.folderId}')" >/dev/null || true
+  expect "slo: on the server, disabled" "$BODY" '[.name, .enabled]' "[\"${P}_slo\",false]"
+  expect "slo: counts ${P}_logs" "$BODY" .config.source.query.stream "\"${P}_logs\""
+  expect "slo: in folder ${P}_obj" "$BODY" .folder_id "\"$(kget "$res" -o jsonpath='{.status.folderId}')\""
+  kubectl -n "$ns" patch "$res" --type=merge -p '{"spec":{"target":99.9}}' >/dev/null 2>&1 || true
+  wait_synced "$res" || true
+  get "/api/${org}/slos/${sid}?folder=$(kget "$res" -o jsonpath='{.status.folderId}')" >/dev/null || true
+  expect "slo: update kept the id" "\"$(kget "$res" -o jsonpath='{.status.sloId}')\"" . "\"${sid}\""
+  expect "slo: target updated" "$BODY" .target 99.9
+  aid=$(kget "alert/${K}-slo-alert" -o jsonpath='{.status.openobserveId}')
+  get "/api/v2/${org}/alerts/${aid}" >/dev/null || true
+  expect "slo alert: sloRef resolved to the SLO's ID" "$BODY" .query_condition.slo_condition.slo_id "\"${sid}\""
+  expect "slo alert: disabled" "$BODY" .enabled false
+fi
+
+if [[ "$synthetics" == on ]]; then
+  log "synthetic check of example.com, disabled, credentials from a Secret"
+  res="synthetic.openobserve.ai/${K}-synthetic"
+  yid=$(kget "$res" -o jsonpath='{.status.syntheticId}')
+  if [[ -z "$yid" ]]; then
+    failc "synthetic: not synced: $(kget "$res" -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}')"
+  else
+    get "/api/${org}/synthetics/${yid}" >/dev/null || true
+    expect "synthetic: on the server, disabled, targeting example.com" "$BODY" '[.name, .enabled, .target]' "[\"${P}_synthetic\",false,\"https://example.com/o2e2e\"]"
+    expect "synthetic: location" "$BODY" .locations "[\"${syn_location}\"]"
+    expect "synthetic: basic auth sent" "$BODY" .auth.type '"basic"'
+    kubectl -n "$ns" patch "$res" --type=merge -p '{"spec":{"frequency":{"type":"hours","interval":48}}}' >/dev/null 2>&1 || true
+    wait_synced "$res" || true
+    get "/api/${org}/synthetics/${yid}" >/dev/null || true
+    expect "synthetic: update kept the id" "\"$(kget "$res" -o jsonpath='{.status.syntheticId}')\"" . "\"${yid}\""
+    expect "synthetic: interval updated, still disabled" "$BODY" '[.frequency.interval, .enabled]' '[48,false]'
+  fi
+fi
+
 log "a value set in the UI survives an operator update when the spec leaves it unset"
 res="alert/${K}-alert-sql"
 aid=$(kget "$res" -o jsonpath='{.status.openobserveId}')
@@ -800,7 +985,7 @@ if get "/api/${org}/alerts/templates/${P}_tpl" >/dev/null; then
 fi
 
 log "delete through the operator"
-for kind in savedviews.openobserve.ai streams.openobserve.ai prometheusrulebindings dashboards pipelines alerts functions destinations alerttemplates folders.openobserve.ai; do
+for kind in synthetics.openobserve.ai compositealerts.openobserve.ai savedviews.openobserve.ai streams.openobserve.ai prometheusrulebindings dashboards pipelines slos.openobserve.ai alerts functions destinations alerttemplates folders.openobserve.ai; do
   if kubectl -n "$ns" delete "$kind" --all --wait=true --timeout=180s >/dev/null 2>"${work}/err"; then
     pass "delete: ${kind}"
   else
@@ -819,9 +1004,9 @@ else
   diffc "delete: stream ${P}_managed still listed 60s after the operator deleted it (OpenObserve deletes streams asynchronously)"
 fi
 snapshot "${work}/mid.snap"
-if ours "${work}/mid.snap" | grep -v -E $'^(folders_alerts|folders_dashboards|streams_[a-z]+)\t' | grep -q .; then
-  ours "${work}/mid.snap" | grep -v -E $'^(folders_alerts|folders_dashboards|streams_[a-z]+)\t' | sed 's/^/  left: /'
+if ours "${work}/mid.snap" | grep -v -E $'^(folders_[a-z]+|streams_[a-z]+)\t' | grep -q .; then
+  ours "${work}/mid.snap" | grep -v -E $'^(folders_[a-z]+|streams_[a-z]+)\t' | sed 's/^/  left: /'
   failc "delete: objects the operator created are still on the server"
 else
-  pass "delete: no alert, dashboard, pipeline, function, template, destination or saved view of this run is left (folders and streams are removed by the sweep)"
+  pass "delete: no alert, composite, SLO, synthetic, dashboard, pipeline, function, template, destination or saved view of this run is left (folders and streams are removed by the sweep)"
 fi

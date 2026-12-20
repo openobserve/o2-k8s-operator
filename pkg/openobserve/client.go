@@ -1964,13 +1964,8 @@ func alertPayloadIn(org, folderID string, alert *o2operator.OpenObserveAlert) (*
 		if sc := alert.Spec.QueryCondition.SloCondition; sc != nil {
 			payload.QueryCondition.SloCondition = sloConditionPayload(sc)
 		}
-		// An SLO alert has no count gate; send the neutral trigger the server expects when none is set.
-		if triggerOperator == "" {
-			triggerOperator = ">="
-		}
-		if triggerThreshold == 0 {
-			triggerThreshold = 1
-		}
+		// An SLO alert has no count gate; the server refuses any trigger operator and threshold but its defaults.
+		triggerOperator, triggerThreshold = "=", 0
 
 	case "custom":
 		if alert.Spec.QueryCondition.SQL != "" {

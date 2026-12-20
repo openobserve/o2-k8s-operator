@@ -85,7 +85,7 @@ func shared(a, b reflect.Value, path string) string {
 func TestDeepCopyCopiesEveryField(t *testing.T) {
 	objs := []interface{}{&OpenObserveAlert{}, &OpenObserveAlertTemplate{}, &OpenObserveFolder{}, &OpenObserveConfig{},
 		&OpenObserveDestination{}, &OpenObserveFunction{}, &OpenObservePipeline{}, &OpenObserveDashboard{}, &PrometheusRuleBinding{},
-		&OpenObserveStream{}, &OpenObserveSavedView{}}
+		&OpenObserveStream{}, &OpenObserveSavedView{}, &OpenObserveCompositeAlert{}, &OpenObserveSLO{}, &OpenObserveSynthetic{}}
 	for _, obj := range objs {
 		v := reflect.ValueOf(obj)
 		fill(v.Elem().FieldByName("Spec"), 0)

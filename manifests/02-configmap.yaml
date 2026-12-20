@@ -16,6 +16,9 @@ data:
   FOLDER_CONTROLLER_CONCURRENCY: "1"       # Default: 1, Recommended: 1-5
   STREAM_CONTROLLER_CONCURRENCY: "1"       # Default: 1, Recommended: 1-5
   SAVEDVIEW_CONTROLLER_CONCURRENCY: "1"    # Default: 1, Recommended: 1-5
+  COMPOSITEALERT_CONTROLLER_CONCURRENCY: "1"  # Default: 1, Recommended: 1-5
+  SLO_CONTROLLER_CONCURRENCY: "1"          # Default: 1, Recommended: 1-5
+  SYNTHETIC_CONTROLLER_CONCURRENCY: "1"    # Default: 1, Recommended: 1-5
 
   # Drift correction: every synced object is written to OpenObserve again this often, undoing changes made
   # outside Kubernetes (Default: 600 = 10 minutes; 0 turns it off). Each write costs one or two API calls.

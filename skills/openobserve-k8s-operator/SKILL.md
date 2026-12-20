@@ -71,6 +71,9 @@ All kinds: `apiVersion: openobserve.ai/v1alpha1`, namespaced.
 | `Folder` | `o2folder` | Folder of dashboards, alerts, reports, synthetics or downtimes | [folders](references/folders.md) |
 | `Stream` | `o2stream` | Settings of one stream: retention, partitioning, indexing | [streams-and-saved-views](references/streams-and-saved-views.md) |
 | `SavedView` | `o2savedview` | Saved view of the logs, traces or metrics explorer | [streams-and-saved-views](references/streams-and-saved-views.md) |
+| `CompositeAlert` | `o2composite` | Alert firing on a boolean expression over other alerts' states | [composites-slos-synthetics](references/composites-slos-synthetics.md) |
+| `SLO` | `o2slo` | Service level objective; SLO alerts name it by `sloRef` | [composites-slos-synthetics](references/composites-slos-synthetics.md) |
+| `Synthetic` | `o2synthetic` | Synthetic check; credentials only from Secrets | [composites-slos-synthetics](references/composites-slos-synthetics.md) |
 
 Every kind except `Config` has `spec.configRef.name` (and `namespace` for a
 `Config` elsewhere that lists this namespace in `spec.allowedNamespaces`).
@@ -99,9 +102,16 @@ Every kind except `Config` has `spec.configRef.name` (and `namespace` for a
   sent only when set, so a value made in the UI survives. Lists take `[]` to
   clear. An alert setting the server accepts but does not store (an older
   server) shows as condition `FieldsDropped=True`; the alert stays Ready.
-- **Existing objects are never taken over silently.** A `Folder`, `Stream` or
-  `SavedView` whose name already exists reports `FolderExists`,
-  `StreamExists` or `SavedViewExists` until `spec.adopt: true`.
+- **Existing objects are never taken over silently.** A `Folder`, `Stream`,
+  `SavedView`, `CompositeAlert`, `SLO` or `Synthetic` whose name already exists
+  reports `FolderExists`, `StreamExists`, `SavedViewExists`,
+  `CompositeAlertExists`, `SLOExists` or `SyntheticExists` until
+  `spec.adopt: true`.
+- **References by resource name wait.** A composite's `children[].alertRef`, an
+  SLO's `sli.alert.alertRef` and an SLO alert's `sloCondition.sloRef` name a
+  resource in the same namespace; the referrer stays `Ready=False`
+  (`ChildNotReady`, `AlertNotReady`, `SloNotReady`) until it is synced, and is
+  written again when the referenced ID changes.
 - **Deprecated, accepted with a warning:** `frequencyType: hours|days` (sent as
   minutes), `rowTemplateType: json` (sent as `Json`), `Alert.spec.deduplication`
   (ignored by OpenObserve), a PromQL alert without `promqlCondition`.

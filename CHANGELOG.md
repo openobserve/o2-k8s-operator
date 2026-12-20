@@ -119,6 +119,34 @@ installed with a Helm chart, and lives in its own repository.
 
 ### Added
 
+- **`CompositeAlert`** (`compositealerts.openobserve.ai`): an alert that fires
+  on a boolean expression (`&&`, `||`, `!`) over the states of 2 to 10 other
+  alerts, at parity with the Terraform provider. Children are named by key and
+  resolved from an `Alert` resource in the same namespace (`alertRef`) or an
+  OpenObserve ID (`alertId`); the expression is checked by the webhook and by
+  OpenObserve (`/alerts/composites/validate`) in the webhook and before every
+  write, and `status.expression` and `status.children` show what the server
+  stored. An Alert a composite still uses is deleted once the composite is
+  gone (its deletion is retried every minute, reason `AlertInUse`).
+- **`SLO`** (`slos.openobserve.ai`): a service level objective with every
+  indicator the Terraform provider supports (count by single query, dual query
+  or PromQL; time slice; alert-based, by `alertRef` or `alertId`), checked
+  against the server's rules for windows, slices, targets and grouping. SLO
+  alerts name it with `queryCondition.sloCondition.sloRef` (the SLO resource's
+  name) as an alternative to `sloId`; the alert waits until the SLO is synced
+  and is written again when its ID changes. On Enterprise and Cloud an account
+  that may create SLOs but not read, update or delete one by ID is detected
+  before anything is created (`SLOAccessDenied`).
+- **`Synthetic`** (`synthetics.openobserve.ai`): an HTTP, TCP, TLS, SSH or
+  browser synthetic check. Basic and bearer credentials, cookie values and
+  secure variables are read only from Secrets in the check's namespace. A
+  server with synthetics switched off or no registered location is reported
+  as `Ready=False`, reason `SyntheticsDisabled`.
+- Composite alerts, SLOs and synthetics are adopted only with `spec.adopt:
+  true` (`CompositeAlertExists`, `SLOExists`, `SyntheticExists`), keep their ID
+  on rename and folder moves, and report `Ready` and `Synced` conditions. Helm
+  values and ConfigMap keys `COMPOSITEALERT_CONTROLLER_CONCURRENCY`,
+  `SLO_CONTROLLER_CONCURRENCY` and `SYNTHETIC_CONTROLLER_CONCURRENCY`.
 - **`Stream`** (`streams.openobserve.ai`): the settings of one stream
   (retention, maximum query range, flattening, partition keys, full-text,
   index, bloom-filter, distinct-value and user-defined-schema fields, and the
@@ -163,7 +191,8 @@ installed with a Helm chart, and lives in its own repository.
   429 `rate_limit_exceeded` is retried (0 keeps the default of 5, a negative
   value turns retries off), for callers such as the `o2` CLI.
 - **Drift correction**: every synced alert, template, destination, function,
-  pipeline, dashboard, folder and saved view is written again every
+  pipeline, dashboard, folder, saved view, composite alert, SLO and synthetic
+  check is written again every
   `RESYNC_INTERVAL_SECONDS` (default 600; `0` turns it off); a stream is
   compared and written only where a setting differs.
 - `scheduled` alerts and pipelines accept `frequencyType: cron` with a cron
@@ -176,6 +205,10 @@ installed with a Helm chart, and lives in its own repository.
   every example, checked against the OpenObserve API.
 
 ### Fixed
+
+- SLO alerts are sent with the trigger operator and threshold the server
+  requires (`=` and `0`); `>=` and `1` were refused ("SLO alerts have no count
+  gate"), and the webhook no longer rejects `queryCondition.type: slo`.
 
 - **Organization lookups are cached** per endpoint and credential for
   `O2_ORG_CACHE_TTL` (default 5m). Every webhook call and reconcile used to list

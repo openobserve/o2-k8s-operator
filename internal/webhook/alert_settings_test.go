@@ -131,6 +131,18 @@ func TestAlertSettingsErrors(t *testing.T) {
 				Critical: 14.4, LongWindowSecs: p(int64(3600)), ShortWindowSecs: p(int64(300))}}
 			a.Spec.TriggerCondition.Operator, a.Spec.TriggerCondition.Threshold = "", 0
 		}, false, ""},
+		{"slo by reference", func(a *v1.OpenObserveAlert) {
+			a.Spec.QueryCondition = v1.QueryCondition{Type: "slo", SloCondition: &v1.SloCondition{SloRef: "checkout", Kind: "error_budget", Operator: ">=", Critical: 50}}
+			a.Spec.TriggerCondition.Operator, a.Spec.TriggerCondition.Threshold = "", 0
+		}, false, ""},
+		{"slo with both id and reference", func(a *v1.OpenObserveAlert) {
+			a.Spec.QueryCondition = v1.QueryCondition{Type: "slo", SloCondition: &v1.SloCondition{SloID: "x", SloRef: "checkout", Kind: "error_budget", Operator: ">", Critical: 50}}
+			a.Spec.TriggerCondition.Operator, a.Spec.TriggerCondition.Threshold = "", 0
+		}, false, "exactly one of sloId"},
+		{"slo with neither id nor reference", func(a *v1.OpenObserveAlert) {
+			a.Spec.QueryCondition = v1.QueryCondition{Type: "slo", SloCondition: &v1.SloCondition{Kind: "error_budget", Operator: ">", Critical: 50}}
+			a.Spec.TriggerCondition.Operator, a.Spec.TriggerCondition.Threshold = "", 0
+		}, false, "exactly one of sloId"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

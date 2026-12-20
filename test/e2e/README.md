@@ -32,8 +32,19 @@
    refusal; and changes a template and a stream's retention in OpenObserve and
    waits for the resync to undo both (the suite runs the operator with
    `RESYNC_INTERVAL_SECONDS=60`).
+   `objectives.sh` checks the `CompositeAlert` example (expression over the
+   children's IDs, `Validated`, an edit and rename that keep the ID, the
+   webhook refusing an unknown key, `CompositeAlertExists`, and a child being
+   deleted only after the composite), every `SLO` indicator on the server, the
+   SLO alert's `sloRef` resolving to the SLO's ID, an SLO update that keeps the
+   ID and the definition generation, `SLOExists`, and the SLO's deletion taking
+   its SLO alert with it; and the `Synthetic` example (credentials from its
+   Secret, update keeping the ID, immutable type, `SyntheticExists`). The
+   synthetics example needs the location `aws-us-east-1`, which the suite
+   registers on the local server as root; on a server without synthetics the
+   synthetic checks are reported as SKIP.
 7. Deletes every resource and confirms OpenObserve is clean. In Helm mode it
-   then runs `helm uninstall` and checks the eleven CRDs are kept
+   then runs `helm uninstall` and checks the fourteen CRDs are kept
    (`helm.sh/resource-policy: keep`) and no cluster-scoped object of the
    release remains.
 
@@ -88,13 +99,23 @@ real OpenObserve:
 
 The target is usually shared, so the script enforces its own safety rules:
 
-- Every object it creates (alerts, folders, dashboards, functions, templates,
-  destinations, pipelines, streams, saved views) is named with a fresh prefix
+- Every object it creates (alerts, composite alerts, SLOs, synthetic checks,
+  folders, dashboards, functions, templates, destinations, pipelines, streams,
+  saved views) is named with a fresh prefix
   `o2e2e_<UTC yyyymmddHHMMSS>_<4 hex>`. Preflight snapshots every object type
   and aborts if anything with that prefix already exists.
-- Alerts and pipelines are created disabled, destinations point at
+- Alerts, composites, SLOs, synthetic checks and pipelines are created
+  disabled, destinations and the synthetic's target point at
   `https://example.com/`, and data is ingested only into the run's own streams.
   No users, roles, email destinations or organization settings are touched.
+- SLOs are created only when the account may also read, update and delete one
+  by ID (a request for a missing ID answers 404); otherwise the SLO checks are
+  recorded as `DIFF ... SKIP` with the reason, since a test SLO could not be
+  removed. The server's own objects tied to the run are cleaned up too: the
+  metadata stream `trace_time_index_<run stream>` (guarded by the run prefix
+  of the stream it indexes), and `logs/slo_slices`, which the server creates
+  with an organization's first SLO and which is deleted only when the
+  preflight did not have it and no SLO is left.
 - Teardown always runs: it deletes the custom resources through the operator,
   then sweeps the server for objects whose name starts with the prefix (every
   delete is guarded by that check), takes a second snapshot and fails unless
@@ -110,7 +131,12 @@ Ready; every kind (`remote/*.yaml`: two folders, a custom and a content
 template, alert and pipeline destinations, a function with test events, six
 alerts including one with every optional notification setting, two pipelines,
 two dashboards, a `PrometheusRule` with its binding, a `Stream` the operator
-creates and a `SavedView`) becomes Ready; each set setting reaches the server,
+creates, a `SavedView`, a `CompositeAlert` over two disabled alerts, an `SLO`
+over a stream of the run with a disabled SLO alert naming it by `sloRef`, and a
+disabled `Synthetic` of https://example.com from a public location the server
+lists) becomes Ready, the composite's expression reaches the server over its
+children's IDs, the SLO alert carries the SLO's ID, and edits to each keep the
+ID (on a server without synthetics the synthetic is recorded as SKIP); each set setting reaches the server,
 or is reported as `FieldsDropped` when this server drops it, and values set
 through the API survive an operator update; an existing stream of the run is
 refused without `adopt` (`StreamExists`) and left unchanged, then adopted, and

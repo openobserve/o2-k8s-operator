@@ -1,0 +1,45 @@
+# An HTTP synthetic check of https://example.com, created disabled. Credentials never appear in the spec: basic
+# auth and the secure variable read a Secret in the check's namespace.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: example-check-credentials
+  namespace: o2operator
+type: Opaque
+stringData:
+  username: probe
+  password: change-me
+  api-key: change-me-too
+---
+apiVersion: openobserve.ai/v1alpha1
+kind: Synthetic
+metadata:
+  name: example-homepage
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-account
+  name: example-homepage
+  description: The example.com homepage answers 200
+  type: http                     # http, tcp, tls, ssh or browser; cannot be changed
+  target: https://example.com/
+  enabled: false                 # a disabled check stays configured and never runs
+  locations: [aws-us-east-1]     # location IDs from GET /api/{org}/synthetics/locations
+  frequency: {type: minutes, interval: 10}
+  config:                        # the type's settings as the API takes them; copy from a check built in the UI
+    method: GET
+    follow_redirects: true
+  retries: 1
+  alertIfFails: 2
+  tags: [example]
+  auth:
+    type: basic                  # basic, bearer (secretRef tokenKey) or secret (secretName held by OpenObserve)
+    secretRef:
+      name: example-check-credentials   # keys username and password unless usernameKey/passwordKey say otherwise
+  variables:
+    - name: ENVIRONMENT
+      value: staging             # a plain value, for settings that are not secret
+    - name: API_KEY
+      secure: true               # a secure variable takes its value from a Secret
+      valueFrom: {name: example-check-credentials, key: api-key}
+      example: "<api key>"

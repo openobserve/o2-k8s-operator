@@ -31,6 +31,9 @@ var resourceCRDs = map[string]string{
 	"folder":                  "01-o2folders.crd.yaml",
 	"stream":                  "01-o2streams.crd.yaml",
 	"saved_view":              "01-o2savedviews.crd.yaml",
+	"composite_alert":         "01-o2compositealerts.crd.yaml",
+	"slo":                     "01-o2slos.crd.yaml",
+	"synthetic":               "01-o2synthetics.crd.yaml",
 }
 
 // Schema is the subset of an OpenAPI v3 schema the reference tables show.

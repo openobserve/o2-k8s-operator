@@ -13,7 +13,7 @@ state="${TMPDIR:-/tmp}/o2-e2e-names-${port}.txt"
 api() { curl -sS -u "${user}:${pass}" "http://127.0.0.1:${port}$1"; }
 server_names() { api "$1" | jq -r '.. | objects | (.name? // .title? // .view_name?) // empty | strings'; }
 
-kinds="alerttemplates destinations functions alerts pipelines dashboards folders.openobserve.ai streams.openobserve.ai savedviews.openobserve.ai"
+kinds="alerttemplates destinations functions alerts pipelines dashboards folders.openobserve.ai streams.openobserve.ai savedviews.openobserve.ai compositealerts.openobserve.ai slos.openobserve.ai synthetics.openobserve.ai"
 endpoints() {
   case "$1" in
     alerttemplates) echo "/api/default/alerts/templates" ;;
@@ -25,6 +25,9 @@ endpoints() {
     folders.openobserve.ai) echo "/api/v2/default/folders/alerts /api/v2/default/folders/dashboards" ;;
     streams.openobserve.ai) echo "/api/default/streams?type=logs /api/default/streams?type=metrics /api/default/streams?type=traces" ;;
     savedviews.openobserve.ai) echo "/api/default/savedviews" ;;
+    compositealerts.openobserve.ai) echo "/api/v2/default/alerts" ;;
+    slos.openobserve.ai) echo "/api/default/slos" ;;
+    synthetics.openobserve.ai) echo "/api/default/synthetics?page_size=1000" ;;
   esac
 }
 

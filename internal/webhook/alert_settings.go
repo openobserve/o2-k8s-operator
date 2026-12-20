@@ -152,6 +152,10 @@ func sloErrors(alert *o2operator.OpenObserveAlert) []string {
 		return []string{"spec.queryCondition.sloCondition: required when queryCondition.type is slo"}
 	}
 	var errs []string
+	if (sc.SloID == "") == (sc.SloRef == "") {
+		errs = append(errs, "spec.queryCondition.sloCondition: set exactly one of sloId (an OpenObserve SLO ID) and "+
+			"sloRef (the name of an SLO resource in this namespace)")
+	}
 	if s.IsRealTime {
 		errs = append(errs, "spec.isRealTime: an slo alert reads a precomputed objective and cannot be real-time")
 	}

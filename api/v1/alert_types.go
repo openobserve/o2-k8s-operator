@@ -249,9 +249,13 @@ type QueryCondition struct {
 
 // SloCondition fires on an SLO's error budget or burn rate instead of a query result
 type SloCondition struct {
-	// SloID is the objective to watch
-	// +kubebuilder:validation:MinLength=1
-	SloID string `json:"sloId"`
+	// SloID is the OpenObserve ID of the objective to watch; set it or sloRef
+	// +optional
+	SloID string `json:"sloId,omitempty"`
+
+	// SloRef is the name of an SLO resource in the same namespace whose objective to watch; set it or sloId
+	// +optional
+	SloRef string `json:"sloRef,omitempty"`
 
 	// Kind is what the threshold applies to: error_budget or burn_rate
 	// +kubebuilder:validation:Enum=error_budget;burn_rate
@@ -410,6 +414,10 @@ type OpenObserveAlertStatus struct {
 	// FolderID is the folder ID the alert was last synced into
 	// +optional
 	FolderID string `json:"folderId,omitempty"`
+
+	// SloID is the objective queryCondition.sloCondition.sloRef resolved to at the last sync
+	// +optional
+	SloID string `json:"sloId,omitempty"`
 
 	// LastSyncTime is when the alert was last synced
 	// +optional

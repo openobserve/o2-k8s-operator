@@ -17,7 +17,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	o2operator "github.com/openobserve/o2-k8s-operator/v2/api/v1"
 	"github.com/openobserve/o2-k8s-operator/v2/internal/configref"
@@ -41,6 +43,7 @@ type AlertReconciler struct {
 // +kubebuilder:rbac:groups=openobserve.ai,resources=alerts,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=openobserve.ai,resources=alerts/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=openobserve.ai,resources=alerts/finalizers,verbs=update
+// +kubebuilder:rbac:groups=openobserve.ai,resources=slos,verbs=get;list;watch
 // +kubebuilder:rbac:groups=openobserve.ai,resources=configs,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get
 // +kubebuilder:rbac:groups="",resources=events,verbs=create;patch
@@ -79,10 +82,8 @@ func (r *AlertReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 						log.Error(updateErr, "Failed to update status")
 					}
 
-					// Don't return error to prevent continuous retries
-					// The resource will remain in Kubernetes with the finalizer
-					// User must remove references to this alert first
-					return ctrl.Result{}, nil
+					// Retried slowly: a composite or SLO deleted in the same apply releases the alert soon after.
+					return ctrl.Result{RequeueAfter: time.Minute}, nil
 				}
 
 				// For other errors, check retry count
@@ -211,13 +212,26 @@ func (r *AlertReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		}
 	}
 
+	sloID, err := r.resolveSloRef(ctx, alert, org)
+	if err != nil {
+		reason := "SloRefFailed"
+		if isRefNotReady(err) {
+			reason = "SloNotReady"
+		}
+		r.setCondition(alert, "Ready", metav1.ConditionFalse, reason, err.Error())
+		if updateErr := r.Status().Update(ctx, alert); updateErr != nil && !errors.IsConflict(updateErr) {
+			log.Error(updateErr, "Failed to update status")
+		}
+		return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
+	}
+
 	// Production-grade sync logic:
 	// 1. Create if no ID exists (new alert)
 	// 2. Update if generation changed (spec was modified)
 	// The controller will reconcile based on ReconcileInterval (default 1 minute)
 	// External deletions will be detected during update (404 error)
 	needsSync := alert.Status.OpenObserveID == "" || alert.Status.ObservedGeneration != alert.Generation ||
-		resyncDue(alert.Status.LastSyncTime, r.ResyncInterval)
+		alert.Status.SloID != sloID || resyncDue(alert.Status.LastSyncTime, r.ResyncInterval)
 
 	if !needsSync {
 		// Already in sync - skip unnecessary API calls
@@ -367,6 +381,7 @@ func (r *AlertReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		}
 
 		r.checkDroppedFields(ctx, o2Client, org, alert)
+		alert.Status.SloID = sloID
 
 		// Fetch fresh resource before updating status to avoid conflicts
 		fresh := &o2operator.OpenObserveAlert{}
@@ -422,6 +437,34 @@ func (r *AlertReconciler) moveIfFolderChanged(ctx context.Context, o2Client *ope
 		return "", err
 	}
 	return desired, nil
+}
+
+// resolveSloRef points an slo alert's sloRef at the SLO resource's ID in memory and returns that ID, or "" without sloRef.
+func (r *AlertReconciler) resolveSloRef(ctx context.Context, alert *o2operator.OpenObserveAlert, org string) (string, error) {
+	sc := alert.Spec.QueryCondition.SloCondition
+	if sc == nil || sc.SloRef == "" {
+		return "", nil
+	}
+	id, err := sloRefID(ctx, r.Client, alert.Namespace, sc.SloRef, org)
+	if err != nil {
+		return "", err
+	}
+	// Only the in-memory copy changes: the reconcile writes status, never this spec.
+	sc.SloID = id
+	return id, nil
+}
+
+// alertsReferencing maps an SLO to the alerts in its namespace whose sloCondition.sloRef names it.
+func (r *AlertReconciler) alertsReferencing(ctx context.Context, obj client.Object) []reconcile.Request {
+	list := &o2operator.OpenObserveAlertList{}
+	err := r.List(ctx, list, client.InNamespace(obj.GetNamespace()))
+	var names []types.NamespacedName
+	for _, a := range list.Items {
+		if sc := a.Spec.QueryCondition.SloCondition; sc != nil && sc.SloRef == obj.GetName() {
+			names = append(names, types.NamespacedName{Namespace: a.Namespace, Name: a.Name})
+		}
+	}
+	return requestsFor(ctx, err, names)
 }
 
 // checkDroppedFields reads the synced alert back and reports settings the server did not keep; it never fails the sync.
@@ -591,6 +634,7 @@ func (r *AlertReconciler) SetupWithManager(mgr ctrl.Manager) error {
 
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&o2operator.OpenObserveAlert{}).
+		Watches(&o2operator.OpenObserveSLO{}, handler.EnqueueRequestsFromMapFunc(r.alertsReferencing)).
 		WithOptions(controller.Options{
 			MaxConcurrentReconciles: concurrency,
 		}).

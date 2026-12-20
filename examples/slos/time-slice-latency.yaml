@@ -1,0 +1,23 @@
+# A time-slice SLO: each one-minute slice is good when its aggregate meets the threshold.
+apiVersion: openobserve.ai/v1alpha1
+kind: SLO
+metadata:
+  name: checkout-latency-time-slice
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-account
+  name: checkout-latency-time-slice
+  enabled: false
+  target: 99
+  windowSecs: 604800
+  sliceIntervalSecs: 60
+  sli:
+    timeSlice:
+      stream: default
+      streamType: logs
+      queryLanguage: sql         # sql, or prom_ql over a metrics stream
+      query: approx_percentile_cont(took, 0.95)   # the aggregate evaluated once per slice
+      comparator: "<"            # a slice is good when the aggregate is below the threshold
+      threshold: 500
+      # absentIsBad: true        # a slice the query proved empty is bad (freshness objectives; ungrouped only)

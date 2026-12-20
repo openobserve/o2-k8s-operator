@@ -292,9 +292,12 @@ func validateAlertPayloadSchema(payload map[string]interface{}) error {
 		// Custom type doesn't require specific fields
 		// It can have conditions or be used for manual triggers
 
+	case "slo":
+		// sloErrors checks the SLO condition; this payload does not carry it.
+
 	default:
 		// Schema only allows specific types
-		return fmt.Errorf("invalid query type '%s', must be one of: sql, promql, custom", queryType)
+		return fmt.Errorf("invalid query type '%s', must be one of: sql, promql, custom, slo", queryType)
 	}
 
 	// Validate trigger_condition

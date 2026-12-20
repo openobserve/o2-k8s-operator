@@ -11,7 +11,7 @@ Kubernetes manifests for the operator. The numbered files are the sources;
 | File | Contents |
 |------|----------|
 | `00-namespace.yaml` | Namespace `o2operator` |
-| `01-o2*.crd.yaml` | One CRD per kind: `Config`, `Alert`, `AlertTemplate`, `Destination`, `Function`, `Pipeline`, `Dashboard`, `PrometheusRuleBinding`, `Folder`, `Stream`, `SavedView` |
+| `01-o2*.crd.yaml` | One CRD per kind: `Config`, `Alert`, `AlertTemplate`, `Destination`, `Function`, `Pipeline`, `Dashboard`, `PrometheusRuleBinding`, `Folder`, `Stream`, `SavedView`, `CompositeAlert`, `SLO`, `Synthetic` |
 | `02-rbac.yaml` | ServiceAccount, ClusterRole and ClusterRoleBinding `openobserve-operator` |
 | `02-configmap.yaml` | ConfigMap `openobserve-operator-config`: concurrency, rate limits, HTTP client, log level |
 | `03-deployment.yaml` | Deployment (2 replicas, leader election), PodDisruptionBudget, metrics Service and webhook Service |

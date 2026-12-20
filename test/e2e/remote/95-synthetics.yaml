@@ -1,0 +1,31 @@
+# A disabled HTTP check of https://example.com in the run's own synthetics folder, from one public location the
+# server lists (__LOC__); its basic auth comes from a Secret holding throwaway values.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: __K__-syn-creds
+type: Opaque
+stringData:
+  username: o2e2e
+  password: o2e2e-not-a-secret
+---
+apiVersion: openobserve.ai/v1alpha1
+kind: Synthetic
+metadata:
+  name: __K__-synthetic
+spec:
+  configRef:
+    name: __K__-config
+  name: __P___synthetic
+  folderName: __P___syn
+  type: http
+  target: https://example.com/o2e2e
+  enabled: false
+  locations: [__LOC__]
+  frequency: {type: hours, interval: 24}
+  config: {method: GET}
+  auth:
+    type: basic
+    secretRef: {name: __K__-syn-creds}
+  variables:
+    - {name: O2E2E, value: "1"}

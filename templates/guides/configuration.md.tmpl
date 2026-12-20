@@ -53,6 +53,9 @@ Each controller processes this many resources in parallel.
 | `config.concurrency.folder` | `FOLDER_CONTROLLER_CONCURRENCY` | 1 |
 | `config.concurrency.stream` | `STREAM_CONTROLLER_CONCURRENCY` | 1 |
 | `config.concurrency.savedView` | `SAVEDVIEW_CONTROLLER_CONCURRENCY` | 1 |
+| `config.concurrency.compositeAlert` | `COMPOSITEALERT_CONTROLLER_CONCURRENCY` | 1 |
+| `config.concurrency.slo` | `SLO_CONTROLLER_CONCURRENCY` | 1 |
+| `config.concurrency.synthetic` | `SYNTHETIC_CONTROLLER_CONCURRENCY` | 1 |
 
 ## Intervals
 
@@ -66,7 +69,7 @@ Each controller processes this many resources in parallel.
 ### Drift correction
 
 Every synced alert, alert template, destination, function, pipeline, dashboard,
-folder and saved view is written to OpenObserve again once `RESYNC_INTERVAL_SECONDS` have
+folder, saved view, composite alert, SLO and synthetic check is written to OpenObserve again once `RESYNC_INTERVAL_SECONDS` have
 passed since its last sync, which undoes changes made in the UI or the API to
 the fields its spec sets. Fields the spec leaves unset are read back and kept,
 as on any update. The checks are spread by up to a tenth of the interval, and

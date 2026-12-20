@@ -1,0 +1,65 @@
+# A composite alert: it fires when both child alerts are firing at once, without running a query of its own.
+# The two scheduled alerts it combines are in this file too; children are referenced by their resource names
+# (alertRef), so the composite waits until both are synced. Everything here is created disabled.
+apiVersion: openobserve.ai/v1alpha1
+kind: Alert
+metadata:
+  name: checkout-errors
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-account
+  name: checkout_errors
+  enabled: false
+  streamName: default
+  streamType: logs
+  isRealTime: false              # real-time alerts cannot be composite children
+  queryCondition:
+    type: sql
+    sql: SELECT count(*) AS errors FROM "default" WHERE level = 'error'
+  triggerCondition: {frequency: 5, frequencyType: minutes, period: 5, operator: ">=", threshold: 10, silence: 0}
+  destinations: [webhook-alert-dest]
+---
+apiVersion: openobserve.ai/v1alpha1
+kind: Alert
+metadata:
+  name: checkout-slow-requests
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-account
+  name: checkout_slow_requests
+  enabled: false
+  streamName: default
+  streamType: logs
+  isRealTime: false
+  queryCondition:
+    type: sql
+    sql: SELECT count(*) AS slow FROM "default" WHERE level = 'warn'
+  triggerCondition: {frequency: 5, frequencyType: minutes, period: 5, operator: ">=", threshold: 50, silence: 0}
+  destinations: [webhook-alert-dest]
+---
+apiVersion: openobserve.ai/v1alpha1
+kind: CompositeAlert
+metadata:
+  name: checkout-degraded
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-account
+  name: checkout_degraded        # unique in its folder among alerts and composites; renaming keeps the ID
+  enabled: false
+  expression: "{errors} && {slow}"   # &&, || and ! over the children's keys; each child is used once
+  children:
+    - name: errors               # the key the expression uses; defaults to alertRef, then alertId
+      alertRef: checkout-errors  # an Alert resource in this namespace, resolved to its OpenObserve ID
+    - name: slow
+      alertRef: checkout-slow-requests
+    # - alertId: 2abcXYZ         # or the ID of an alert the operator does not manage
+  warningCountsAsFiring: true    # a child at warning severity counts as firing
+  staleChildPolicy: treat_as_false  # use_last_state (default), treat_as_false or treat_as_true
+  pendingPeriodSec: 120          # the expression must hold this long before the composite fires
+  silence: 30                    # minutes of quiet after firing; a composite has no schedule of its own
+  priority: 2
+  tags: [checkout]
+  destinations: [webhook-alert-dest]

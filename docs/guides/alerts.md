@@ -665,20 +665,22 @@ spec:
 
 `queryCondition.type: slo` reads a precomputed SLO instead of running a query,
 so it costs nothing to evaluate and fires on the numbers the SLO page shows.
-`queryCondition.sloCondition` names the SLO (`sloId`), what the threshold applies
+`queryCondition.sloCondition` names the SLO, by `sloRef` (an [`SLO`](../resources/slo.md)
+resource in the same namespace; the alert waits with reason `SloNotReady` until
+it is synced) or by `sloId` (its ID in OpenObserve), what the threshold applies
 to (`kind: error_budget`, the percentage of the budget consumed, or
 `burn_rate`, multiples of the budget-neutral rate), `operator` (`>` or `>=`),
 `critical` (greater than zero) and an optional `warning`. A `burn_rate` alert
 needs both `longWindowSecs` and `shortWindowSecs`; an `error_budget` alert takes
 neither. An SLO alert has no count gate, so leave `triggerCondition.operator`
-and `threshold` out. The SLO itself is created in OpenObserve (or with the
-Terraform provider); the operator does not manage SLOs.
+and `threshold` out. Deleting the SLO in OpenObserve also deletes the SLO
+alerts that watch it.
 
 ```yaml
 queryCondition:
   type: slo
   sloCondition:
-    sloId: 3NfXyAbCdEf             # the SLO's ID in OpenObserve
+    sloRef: checkout-availability  # an SLO resource in this namespace; or sloId: <the SLO's ID in OpenObserve>
     kind: burn_rate
     operator: ">"
     critical: 14.4

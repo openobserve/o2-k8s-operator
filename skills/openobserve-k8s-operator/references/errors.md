@@ -75,6 +75,25 @@ condition (`kubectl describe`).
 | `SavedViewExists` ... `set spec.adopt: true to manage it` | Adopt it, or pick another name (unique per view type, ignoring case) |
 | `spec.data: the view's content must be a JSON object` | Copy `data` from a view saved in the UI |
 
+## Composite alerts, SLOs and synthetics
+
+| Reason / message | Fix |
+|---|---|
+| `ChildNotReady` ... `Alert x is not synced to OpenObserve yet` | Wait, or fix the child Alert's own `Ready=False` |
+| `ValidationFailed` ... `child_not_eligible` | Real-time alerts cannot be children; use a scheduled alert |
+| `ValidationFailed` ... `child_not_accessible` | An `alertId` does not exist in the organization, or the Config's account cannot read it |
+| `spec.expression: {x} is not a child` | Every operand must be a child's key (`name`, else `alertRef`, else `alertId`) |
+| `CompositeAlertExists` / `SLOExists` / `SyntheticExists` | Adopt it with `spec.adopt: true`, or pick another name |
+| `AlertInUse` on an Alert being deleted | A composite uses it or an SLO measures it; delete those first (retried every minute) |
+| `SLOAccessDenied` | Enterprise/Cloud: the account may create SLOs but not read, update or delete one (403); grant it alert permissions on the SLO's folder |
+| `AlertNotReady` (SLO) / `SloNotReady` (SLO alert) | The referenced Alert or SLO is not synced yet |
+| `spec.windowSecs` / `spec.sliceIntervalSecs` / `spec.target` | 7, 30 or 90 days; 60 or 300 seconds (300 when grouped); above 0, below 100, three decimals |
+| `an alert-based SLI requires ...` (server) | The source alert must be scheduled, not cron, ungrouped, run at least once per slice and not silence |
+| `SecretError` ... `Secret x has no key "y"` | Create the Secret or key in the Synthetic's namespace; values never appear in status |
+| `SyntheticsDisabled` | Enable `ZO_SYNTHETICS_ENABLED` on the server and register a location |
+| `locations: unknown location` (server) | Use a location ID from `GET /api/{org}/synthetics/locations` |
+| `a secure variable takes its value from a Secret` | Use `valueFrom` for secure variables |
+
 ## Templates and destinations
 
 | Message | Fix |

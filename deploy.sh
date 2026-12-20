@@ -346,6 +346,9 @@ uninstall_operator() {
     echo -e "${YELLOW}Checking for stuck resources and removing finalizers...${NC}"
 
     # Process each resource type
+    remove_finalizers_if_stuck "CompositeAlert" "compositealerts.openobserve.ai" "compositealerts.openobserve.ai"
+    remove_finalizers_if_stuck "SLO" "slos.openobserve.ai" "slos.openobserve.ai"
+    remove_finalizers_if_stuck "Synthetic" "synthetics.openobserve.ai" "synthetics.openobserve.ai"
     remove_finalizers_if_stuck "Alert" "alerts" "alert"
     remove_finalizers_if_stuck "Pipeline" "pipelines" "pipeline"
     remove_finalizers_if_stuck "Function" "functions" "function"
@@ -368,6 +371,9 @@ uninstall_operator() {
 
     # Try to delete all custom resources (with timeout to prevent hanging)
     echo -e "${YELLOW}Deleting custom resources...${NC}"
+    kubectl delete compositealerts.openobserve.ai --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
+    kubectl delete synthetics.openobserve.ai --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
+    kubectl delete slos.openobserve.ai --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
     kubectl delete alerts --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
     kubectl delete pipelines --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
     kubectl delete functions --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
@@ -382,7 +388,7 @@ uninstall_operator() {
 
     # Final check - if any resources still exist with finalizers, force remove them
     echo -e "${YELLOW}Final cleanup check...${NC}"
-    for resource_type in alerts pipelines functions destinations alerttemplates dashboards prometheusrulebindings folders.openobserve.ai streams.openobserve.ai savedviews.openobserve.ai configs; do
+    for resource_type in compositealerts.openobserve.ai synthetics.openobserve.ai slos.openobserve.ai alerts pipelines functions destinations alerttemplates dashboards prometheusrulebindings folders.openobserve.ai streams.openobserve.ai savedviews.openobserve.ai configs; do
         remaining=$(kubectl get $resource_type --all-namespaces --no-headers 2>/dev/null | wc -l)
         if [ "$remaining" -gt 0 ]; then
             echo -e "${YELLOW}  Force removing remaining $resource_type resources...${NC}"
@@ -409,6 +415,9 @@ uninstall_operator() {
     kubectl delete -f ${MANIFESTS}/01-o2folders.crd.yaml --ignore-not-found=true 2>/dev/null || true
     kubectl delete -f ${MANIFESTS}/01-o2streams.crd.yaml --ignore-not-found=true 2>/dev/null || true
     kubectl delete -f ${MANIFESTS}/01-o2savedviews.crd.yaml --ignore-not-found=true 2>/dev/null || true
+    kubectl delete -f ${MANIFESTS}/01-o2compositealerts.crd.yaml --ignore-not-found=true 2>/dev/null || true
+    kubectl delete -f ${MANIFESTS}/01-o2slos.crd.yaml --ignore-not-found=true 2>/dev/null || true
+    kubectl delete -f ${MANIFESTS}/01-o2synthetics.crd.yaml --ignore-not-found=true 2>/dev/null || true
 
     # Delete namespace (this will delete everything in it)
     echo -e "${YELLOW}Deleting namespace ${NAMESPACE}...${NC}"
@@ -478,6 +487,9 @@ deploy_operator() {
     kubectl apply ${DRY_RUN} -f ${MANIFESTS}/01-o2folders.crd.yaml
     kubectl apply ${DRY_RUN} -f ${MANIFESTS}/01-o2streams.crd.yaml
     kubectl apply ${DRY_RUN} -f ${MANIFESTS}/01-o2savedviews.crd.yaml
+    kubectl apply ${DRY_RUN} -f ${MANIFESTS}/01-o2compositealerts.crd.yaml
+    kubectl apply ${DRY_RUN} -f ${MANIFESTS}/01-o2slos.crd.yaml
+    kubectl apply ${DRY_RUN} -f ${MANIFESTS}/01-o2synthetics.crd.yaml
     echo -e "${GREEN}✓ CRDs installed${NC}"
 
     # Wait for CRDs to be established
@@ -494,7 +506,10 @@ deploy_operator() {
             crd/prometheusrulebindings.openobserve.ai \
             crd/folders.openobserve.ai \
             crd/streams.openobserve.ai \
-            crd/savedviews.openobserve.ai
+            crd/savedviews.openobserve.ai \
+            crd/compositealerts.openobserve.ai \
+            crd/slos.openobserve.ai \
+            crd/synthetics.openobserve.ai
         echo -e "${GREEN}✓ CRDs are ready${NC}"
     else
         echo -e "${YELLOW}Skipping CRD wait (dry-run mode)${NC}"

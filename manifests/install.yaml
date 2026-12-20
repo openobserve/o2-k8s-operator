@@ -151,15 +151,21 @@ spec:
                       type: object
                       description: What to watch on an SLO; required when type is slo, which reads the SLO's precomputed status instead of running a query and has no triggerCondition operator or threshold.
                       required:
-                        - sloId
                         - kind
                         - operator
                         - critical
+                      x-kubernetes-validations:
+                        - rule: has(self.sloId) != has(self.sloRef)
+                          message: set exactly one of sloCondition.sloId and sloCondition.sloRef
                       properties:
                         sloId:
                           type: string
                           minLength: 1
-                          description: ID of the objective to watch.
+                          description: OpenObserve ID of the objective to watch; set it or sloRef.
+                        sloRef:
+                          type: string
+                          minLength: 1
+                          description: Name of an SLO resource in the alert's namespace whose objective to watch; set it or sloId. The alert waits (Ready=False, reason SloNotReady) until the SLO is synced, and is written again when the SLO's ID changes.
                         kind:
                           type: string
                           enum:
@@ -389,6 +395,9 @@ spec:
                 folderId:
                   type: string
                   description: Folder ID the alert was last synced into
+                sloId:
+                  type: string
+                  description: Objective queryCondition.sloCondition.sloRef resolved to at the last sync
                 lastSyncTime:
                   type: string
                   format: date-time
@@ -536,6 +545,234 @@ spec:
           jsonPath: .metadata.creationTimestamp
       subresources:
         status: {}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: compositealerts.openobserve.ai
+spec:
+  group: openobserve.ai
+  names:
+    kind: CompositeAlert
+    listKind: CompositeAlertList
+    plural: compositealerts
+    singular: compositealert
+    shortNames:
+      - o2composite
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required:
+                - configRef
+                - name
+                - expression
+                - children
+              properties:
+                configRef:
+                  type: object
+                  required:
+                    - name
+                  properties:
+                    name:
+                      type: string
+                      description: Name of the OpenObserveConfig resource
+                    namespace:
+                      type: string
+                      description: Namespace of the OpenObserveConfig resource (defaults to the composite's namespace; the Config must grant it)
+                org:
+                  type: string
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: spec.org cannot be changed; create a new CompositeAlert instead
+                  description: Organization to create the composite in. If not specified, uses the organization from ConfigRef. Every child must be in the same organization.
+                name:
+                  type: string
+                  pattern: ^[a-zA-Z0-9_-]+$
+                  description: The composite's name, unique within its folder among alerts and composites. Changing it renames the composite and keeps its ID.
+                folderId:
+                  type: string
+                  description: ID of the alerts folder to keep the composite in. Ignored when folderName is set; neither keeps it in the default folder.
+                folderName:
+                  type: string
+                  description: Name of the alerts folder to keep the composite in, created when missing (manage it with a Folder resource to control its lifecycle). Changing it moves the composite and keeps its ID.
+                expression:
+                  type: string
+                  minLength: 1
+                  maxLength: 4096
+                  description: "Boolean expression over the children's keys, for example \"{errors} && ({latency} || {saturation})\". Operands are brace-wrapped keys; the operators are && (and), || (or) and ! (not), with ! binding tighter than && and && tighter than ||. Every child is used exactly once. The operator replaces each key with the child's alert ID, so the server stores a fully parenthesized form over IDs (status.expression)."
+                children:
+                  type: array
+                  minItems: 2
+                  maxItems: 10
+                  description: The alerts the expression combines, 2 to 10. Real-time alerts cannot be children, and whether a composite may be a child depends on the server version.
+                  items:
+                    type: object
+                    x-kubernetes-validations:
+                      - rule: has(self.alertRef) != has(self.alertId)
+                        message: set exactly one of alertRef and alertId
+                    properties:
+                      name:
+                        type: string
+                        pattern: ^[a-zA-Z0-9_.-]+$
+                        description: The key the expression uses for this child. Defaults to alertRef, then alertId.
+                      alertRef:
+                        type: string
+                        minLength: 1
+                        description: Name of an Alert resource in the composite's namespace. The composite waits (Ready=False, reason ChildNotReady) until the Alert is synced, and is written again when the Alert's ID changes.
+                      alertId:
+                        type: string
+                        minLength: 1
+                        description: OpenObserve ID of an alert the operator does not manage.
+                warningCountsAsFiring:
+                  type: boolean
+                  description: Whether a child at warning severity counts as true. Unset counts it (the server's default); false makes the composite react to critical children only.
+                staleChildPolicy:
+                  type: string
+                  enum:
+                    - use_last_state
+                    - treat_as_false
+                    - treat_as_true
+                  default: use_last_state
+                  description: What a child contributes once its state is stale (not evaluated within three times its own cadence). use_last_state trusts its last value, treat_as_false stops a broken child from holding the composite firing, treat_as_true suits absence-of-heartbeat patterns.
+                enabled:
+                  type: boolean
+                  default: true
+                  description: Whether the composite is evaluated. A disabled composite stays configured and never fires.
+                description:
+                  type: string
+                  description: What the composite watches for.
+                destinations:
+                  type: array
+                  items:
+                    type: string
+                  description: Names of the alert destinations notified when the composite fires. Empty notifies nobody.
+                template:
+                  type: string
+                  description: Template used for every destination, overriding each destination's own template.
+                contextAttributes:
+                  type: object
+                  additionalProperties:
+                    type: string
+                  description: Extra key/value pairs available to the notification template.
+                silence:
+                  type: integer
+                  format: int64
+                  minimum: 0
+                  description: Minutes the composite stays quiet after firing. A composite has no period or frequency of its own; it is re-evaluated when a child changes state.
+                pendingPeriodSec:
+                  type: integer
+                  format: int64
+                  minimum: 0
+                  description: Seconds the expression must stay true before the composite fires; 0 fires at once.
+                priority:
+                  type: integer
+                  format: int64
+                  minimum: 1
+                  maximum: 5
+                  description: Triage priority from 1 (most urgent) to 5. Display and propagation only.
+                tags:
+                  type: array
+                  items:
+                    type: string
+                  description: Selection tags, for example prod or service:checkout.
+                adopt:
+                  type: boolean
+                  default: false
+                  description: Take over an existing composite with the same name in the folder instead of reporting CompositeAlertExists. Adopted composites are deleted with the resource.
+            status:
+              type: object
+              properties:
+                conditions:
+                  type: array
+                  description: Ready and Synced report the last sync; Validated reports the server's verdict on the expression, including advisory warnings such as child_disabled.
+                  items:
+                    type: object
+                    required:
+                      - type
+                      - status
+                      - lastTransitionTime
+                      - reason
+                      - message
+                    properties:
+                      type:
+                        type: string
+                      status:
+                        type: string
+                      observedGeneration:
+                        type: integer
+                        format: int64
+                      lastTransitionTime:
+                        type: string
+                        format: date-time
+                      reason:
+                        type: string
+                      message:
+                        type: string
+                alertId:
+                  type: string
+                  description: ID OpenObserve assigned to the composite
+                organization:
+                  type: string
+                  description: Organization identifier the composite lives in
+                folderId:
+                  type: string
+                  description: Folder the composite was last synced into
+                expression:
+                  type: string
+                  description: Expression as the server stored it, over alert IDs
+                children:
+                  type: array
+                  description: What each child key resolved to at the last sync
+                  items:
+                    type: object
+                    required:
+                      - name
+                      - alertId
+                    properties:
+                      name:
+                        type: string
+                        description: The child's key in the expression
+                      alertRef:
+                        type: string
+                        description: Alert resource the key named, if any
+                      alertId:
+                        type: string
+                        description: OpenObserve alert ID the key resolved to
+                      alertName:
+                        type: string
+                        description: The child's name on the server
+                lastSyncTime:
+                  type: string
+                  format: date-time
+                observedGeneration:
+                  type: integer
+                  format: int64
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Composite
+          type: string
+          jsonPath: .spec.name
+        - name: Enabled
+          type: boolean
+          jsonPath: .spec.enabled
+        - name: ID
+          type: string
+          jsonPath: .status.alertId
+        - name: Ready
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Ready")].status
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
 ---
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
@@ -1936,6 +2173,358 @@ spec:
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
+  name: slos.openobserve.ai
+spec:
+  group: openobserve.ai
+  names:
+    kind: SLO
+    listKind: SLOList
+    plural: slos
+    singular: slo
+    shortNames:
+      - o2slo
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required:
+                - configRef
+                - name
+                - target
+                - windowSecs
+                - sli
+              properties:
+                configRef:
+                  type: object
+                  required:
+                    - name
+                  properties:
+                    name:
+                      type: string
+                      description: Name of the OpenObserveConfig resource
+                    namespace:
+                      type: string
+                      description: Namespace of the OpenObserveConfig resource (defaults to the SLO's namespace; the Config must grant it)
+                org:
+                  type: string
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: spec.org cannot be changed; create a new SLO instead
+                  description: Organization to create the SLO in. If not specified, uses the organization from ConfigRef.
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 256
+                  description: The SLO's name, unique within its folder. Changing it renames the SLO and keeps its ID.
+                folderId:
+                  type: string
+                  description: ID of the alerts folder to keep the SLO in (SLOs live in alert folders). Ignored when folderName is set; neither keeps it in the default folder.
+                folderName:
+                  type: string
+                  description: Name of the alerts folder to keep the SLO in, created when missing. Changing it moves the SLO and keeps its ID.
+                description:
+                  type: string
+                  description: What the objective covers.
+                target:
+                  type: number
+                  format: double
+                  exclusiveMinimum: true
+                  minimum: 0
+                  exclusiveMaximum: true
+                  maximum: 100
+                  description: The objective in percent, above 0 and below 100, with at most three decimals; 99.9 is three nines. It is applied when the SLO is read, so changing it never restarts measurement.
+                windowSecs:
+                  type: integer
+                  format: int64
+                  enum:
+                    - 604800
+                    - 2592000
+                    - 7776000
+                  description: The rolling window, 604800 (7 days), 2592000 (30 days) or 7776000 (90 days).
+                sliceIntervalSecs:
+                  type: integer
+                  format: int64
+                  enum:
+                    - 60
+                    - 300
+                  default: 300
+                  description: Width of one measurement slice, 60 or 300 seconds. A grouped SLO uses 300.
+                groupBy:
+                  type: array
+                  items:
+                    type: string
+                  description: Columns that split the objective into one measurement per group. Omit for one overall figure. Not with an alert indicator, nor with timeSlice.absentIsBad.
+                tags:
+                  type: array
+                  items:
+                    type: string
+                  description: Selection tags, for example prod or team:checkout.
+                enabled:
+                  type: boolean
+                  default: true
+                  description: Whether the SLO is measured. A paused SLO keeps its definition and stops measuring.
+                sli:
+                  type: object
+                  description: The service level indicator; set exactly one of count, timeSlice and alert. A change to it, groupBy, windowSecs or sliceIntervalSecs restarts measurement (status.definitionGeneration).
+                  x-kubernetes-validations:
+                    - rule: "(has(self.count) ? 1 : 0) + (has(self.timeSlice) ? 1 : 0) + (has(self.alert) ? 1 : 0) == 1"
+                      message: set exactly one of sli.count, sli.timeSlice and sli.alert
+                  properties:
+                    count:
+                      type: object
+                      description: Good events over total events; set exactly one of singleQuery, dualQuery and promql.
+                      x-kubernetes-validations:
+                        - rule: "(has(self.singleQuery) ? 1 : 0) + (has(self.dualQuery) ? 1 : 0) + (has(self.promql) ? 1 : 0) == 1"
+                          message: set exactly one of count.singleQuery, count.dualQuery and count.promql
+                      properties:
+                        singleQuery:
+                          type: object
+                          description: One scan of one stream counts both the good rows and all rows, so the two are provably from the same data. Prefer this form.
+                          required:
+                            - stream
+                            - streamType
+                            - goodExpr
+                          properties:
+                            stream:
+                              type: string
+                              minLength: 1
+                              description: Stream to count over.
+                            streamType:
+                              type: string
+                              enum:
+                                - logs
+                                - metrics
+                                - traces
+                              description: Type of the stream.
+                            scope:
+                              type: string
+                              description: SQL predicate selecting the rows that count at all, for example service = 'checkout'. Omit to count every row.
+                            goodExpr:
+                              type: string
+                              minLength: 1
+                              description: SQL predicate selecting the good rows, for example status < 500.
+                        dualQuery:
+                          type: object
+                          description: Separate good and total SQL queries, for definitions that cannot be folded into one scan. Weaker than singleQuery, since the two scans cannot be proven to see the same instant.
+                          required:
+                            - good
+                            - total
+                          properties:
+                            good:
+                              type: object
+                              description: Query producing the numerator.
+                              required:
+                                - stream
+                                - streamType
+                                - sql
+                              properties:
+                                stream:
+                                  type: string
+                                  minLength: 1
+                                  description: Stream the query reads.
+                                streamType:
+                                  type: string
+                                  enum:
+                                    - logs
+                                    - metrics
+                                    - traces
+                                  description: Type of the stream.
+                                sql:
+                                  type: string
+                                  minLength: 1
+                                  description: SELECT-only SQL projecting slice_start, every groupBy column and exactly one numeric zo_slo_value column.
+                            total:
+                              type: object
+                              description: Query producing the denominator.
+                              required:
+                                - stream
+                                - streamType
+                                - sql
+                              properties:
+                                stream:
+                                  type: string
+                                  minLength: 1
+                                  description: Stream the query reads.
+                                streamType:
+                                  type: string
+                                  enum:
+                                    - logs
+                                    - metrics
+                                    - traces
+                                  description: Type of the stream.
+                                sql:
+                                  type: string
+                                  minLength: 1
+                                  description: SELECT-only SQL projecting slice_start, every groupBy column and exactly one numeric zo_slo_value column.
+                        promql:
+                          type: object
+                          description: Two PromQL expressions for pre-aggregated counters. Use a range selector equal to the slice interval, for example increase(http_requests_total[5m]) with 300-second slices.
+                          required:
+                            - good
+                            - total
+                          properties:
+                            good:
+                              type: string
+                              minLength: 1
+                              description: Expression producing the numerator.
+                            total:
+                              type: string
+                              minLength: 1
+                              description: Expression producing the denominator.
+                    timeSlice:
+                      type: object
+                      description: Each slice is good or bad by comparing one aggregate with a threshold.
+                      required:
+                        - stream
+                        - streamType
+                        - queryLanguage
+                        - query
+                        - comparator
+                        - threshold
+                      properties:
+                        stream:
+                          type: string
+                          minLength: 1
+                          description: Stream the query reads.
+                        streamType:
+                          type: string
+                          enum:
+                            - logs
+                            - metrics
+                            - traces
+                          description: Type of the stream; prom_ql needs metrics.
+                        queryLanguage:
+                          type: string
+                          enum:
+                            - sql
+                            - prom_ql
+                          description: Language of the query.
+                        query:
+                          type: string
+                          minLength: 1
+                          description: The aggregate evaluated once per slice, for example approx_percentile_cont(duration_ms, 0.95) in SQL.
+                        scope:
+                          type: string
+                          description: SQL predicate narrowing the rows the aggregate reads. Not for prom_ql.
+                        comparator:
+                          type: string
+                          enum:
+                            - ">"
+                            - ">="
+                            - "<"
+                            - "<="
+                          description: How a good slice's aggregate compares with the threshold. A slice with no value is a gap, not a failure, so only orderable comparators exist.
+                        threshold:
+                          type: number
+                          format: double
+                          description: Value the aggregate is compared with.
+                        absentIsBad:
+                          type: boolean
+                          description: Count a slice the query proved empty as bad instead of a gap, for freshness objectives where silence is the failure. Ungrouped SLOs only.
+                    alert:
+                      type: object
+                      description: Slices where an alert was firing count as bad. The alert must be scheduled (not real-time, not cron), ungrouped, evaluate at least once per slice and not silence; SLO alerts and composites cannot be sources. Set exactly one of alertRef and alertId.
+                      x-kubernetes-validations:
+                        - rule: has(self.alertRef) != has(self.alertId)
+                          message: set exactly one of alert.alertRef and alert.alertId
+                      properties:
+                        alertRef:
+                          type: string
+                          minLength: 1
+                          description: Name of an Alert resource in the SLO's namespace. The SLO waits (Ready=False, reason AlertNotReady) until the Alert is synced. OpenObserve refuses to delete an alert an SLO measures.
+                        alertId:
+                          type: string
+                          minLength: 1
+                          description: OpenObserve ID of an alert the operator does not manage.
+                adopt:
+                  type: boolean
+                  default: false
+                  description: Take over an existing SLO with the same name in the folder instead of reporting SLOExists. Adopted SLOs are deleted with the resource.
+            status:
+              type: object
+              properties:
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    required:
+                      - type
+                      - status
+                      - lastTransitionTime
+                      - reason
+                      - message
+                    properties:
+                      type:
+                        type: string
+                      status:
+                        type: string
+                      observedGeneration:
+                        type: integer
+                        format: int64
+                      lastTransitionTime:
+                        type: string
+                        format: date-time
+                      reason:
+                        type: string
+                      message:
+                        type: string
+                sloId:
+                  type: string
+                  description: ID OpenObserve assigned to the SLO; an Alert's sloCondition.sloRef resolves to it
+                organization:
+                  type: string
+                  description: Organization identifier the SLO lives in
+                folderId:
+                  type: string
+                  description: Alerts folder the SLO was last synced into
+                sliType:
+                  type: string
+                  description: Indicator the server stored, count, time_slice or alert
+                sourceAlertId:
+                  type: string
+                  description: Alert an alert indicator resolved to at the last sync
+                definitionGeneration:
+                  type: integer
+                  format: int64
+                  description: Bumped by the server on every edit that restarts measurement
+                lastSyncTime:
+                  type: string
+                  format: date-time
+                observedGeneration:
+                  type: integer
+                  format: int64
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: SLO
+          type: string
+          jsonPath: .spec.name
+        - name: Target
+          type: number
+          jsonPath: .spec.target
+        - name: Indicator
+          type: string
+          jsonPath: .status.sliType
+        - name: ID
+          type: string
+          jsonPath: .status.sloId
+        - name: Ready
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Ready")].status
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
   name: streams.openobserve.ai
 spec:
   group: openobserve.ai
@@ -2152,6 +2741,367 @@ spec:
           type: date
           jsonPath: .metadata.creationTimestamp
 ---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: synthetics.openobserve.ai
+spec:
+  group: openobserve.ai
+  names:
+    kind: Synthetic
+    listKind: SyntheticList
+    plural: synthetics
+    singular: synthetic
+    shortNames:
+      - o2synthetic
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required:
+                - configRef
+                - name
+                - type
+                - target
+                - locations
+              properties:
+                configRef:
+                  type: object
+                  required:
+                    - name
+                  properties:
+                    name:
+                      type: string
+                      description: Name of the OpenObserveConfig resource
+                    namespace:
+                      type: string
+                      description: Namespace of the OpenObserveConfig resource (defaults to the check's namespace; the Config must grant it)
+                org:
+                  type: string
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: spec.org cannot be changed; create a new Synthetic instead
+                  description: Organization to create the check in. If not specified, uses the organization from ConfigRef.
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 256
+                  description: The check's name. OpenObserve does not require unique names, but the operator refuses to create a second check with a name that exists (SyntheticExists) unless adopt is set. Changing it renames the check and keeps its ID.
+                folderId:
+                  type: string
+                  description: ID of the synthetics folder to keep the check in. Ignored when folderName is set; neither keeps it in the default folder.
+                folderName:
+                  type: string
+                  description: Name of the synthetics folder to keep the check in, created when missing. Changing it moves the check and keeps its ID.
+                description:
+                  type: string
+                  maxLength: 4096
+                  description: What the check verifies.
+                tags:
+                  type: array
+                  maxItems: 20
+                  items:
+                    type: string
+                  description: Selection tags, for example prod or checkout.
+                type:
+                  type: string
+                  enum:
+                    - http
+                    - tcp
+                    - tls
+                    - ssh
+                    - browser
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: spec.type cannot be changed; create a new Synthetic instead
+                  description: The probe, http (request a URL), tcp (open a socket), tls (certificate expiry, chain and hostname), ssh, or browser (a scripted journey).
+                target:
+                  type: string
+                  minLength: 1
+                  description: What to probe, a URL for http and browser, host:port for tcp, tls and ssh.
+                config:
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+                  description: The type's settings as the API takes them (method, headers, body and assertions for http, timeouts, browser steps and devices). Its layout differs per type, so build the check in the UI once and copy config from GET /api/{org}/synthetics/{id}. Unset sends {}, the server's defaults.
+                frequency:
+                  type: object
+                  description: How often the check runs.
+                  properties:
+                    type:
+                      type: string
+                      enum:
+                        - seconds
+                        - minutes
+                        - hours
+                        - days
+                        - weeks
+                        - months
+                        - cron
+                      default: minutes
+                      description: Unit of interval, or cron.
+                    interval:
+                      type: integer
+                      format: int64
+                      minimum: 1
+                      default: 5
+                      description: Units between runs. Browser checks run at most once a minute.
+                    cron:
+                      type: string
+                      description: Cron expression, required when type is cron.
+                    timezone:
+                      type: string
+                      description: IANA timezone of the cron schedule, for example America/New_York.
+                tzOffset:
+                  type: integer
+                  format: int32
+                  minimum: -720
+                  maximum: 840
+                  description: Offset from UTC in minutes, used when frequency.timezone is unset.
+                locations:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: string
+                  description: IDs (not labels) of the locations to probe from, as GET /api/{org}/synthetics/locations lists them. A deployment with no registered location cannot run any check (Ready=False, reason SyntheticsDisabled).
+                enabled:
+                  type: boolean
+                  default: true
+                  description: Whether the check runs. A disabled check stays configured and idle.
+                destinations:
+                  type: array
+                  items:
+                    type: string
+                  description: Names of the alert destinations notified when the check fails.
+                template:
+                  type: string
+                  description: Template for this check's messages, overriding the destinations' own.
+                retries:
+                  type: integer
+                  format: int32
+                  minimum: 0
+                  maximum: 3
+                  description: Retries before a run counts as failed, 0 to 3, and 0 to 2 for browser checks.
+                waitBeforeRetrySecs:
+                  type: integer
+                  format: int32
+                  minimum: 0
+                  maximum: 300
+                  default: 5
+                  description: Seconds between retries. Retries and their waits count against the server's per-run budget.
+                alertIfFails:
+                  type: integer
+                  format: int32
+                  minimum: 1
+                  maximum: 100
+                  default: 1
+                  description: Notify only after this many consecutive failed runs.
+                cooldownMins:
+                  type: integer
+                  format: int32
+                  minimum: 0
+                  maximum: 1440
+                  description: Minutes of silence between repeated notifications for the same failing check.
+                collectRumData:
+                  type: boolean
+                  description: Collect real user monitoring data during a browser run. Browser checks only.
+                sessionReplay:
+                  type: boolean
+                  description: Capture a session replay of a browser run. Browser checks only.
+                auth:
+                  type: object
+                  required:
+                    - type
+                  description: How the check authenticates against the target. Credentials come only from a Secret in the check's namespace; the operator reads it at each sync, so a changed Secret reaches OpenObserve at the next spec change or resync.
+                  properties:
+                    type:
+                      type: string
+                      enum:
+                        - basic
+                        - bearer
+                        - secret
+                      description: basic (username and password from secretRef), bearer (token from secretRef) or secret (secretName, a secret held by OpenObserve).
+                    secretRef:
+                      type: object
+                      required:
+                        - name
+                      description: Secret in the check's namespace holding the credentials of basic and bearer auth.
+                      properties:
+                        name:
+                          type: string
+                          minLength: 1
+                          description: Name of the Secret.
+                        usernameKey:
+                          type: string
+                          description: Key holding the basic auth username (default username).
+                        passwordKey:
+                          type: string
+                          description: Key holding the basic auth password (default password).
+                        tokenKey:
+                          type: string
+                          description: Key holding the bearer token (default token).
+                    secretName:
+                      type: string
+                      description: Name of a secret held by OpenObserve's secrets manager, for type secret.
+                cookies:
+                  type: array
+                  description: Cookies set in the browser before a browser journey runs. Their values come only from Secrets.
+                  items:
+                    type: object
+                    required:
+                      - name
+                      - valueFrom
+                      - domain
+                    properties:
+                      name:
+                        type: string
+                        minLength: 1
+                        description: Cookie name.
+                      valueFrom:
+                        type: object
+                        required:
+                          - name
+                          - key
+                        description: Secret key in the check's namespace holding the cookie's value.
+                        properties:
+                          name:
+                            type: string
+                            minLength: 1
+                            description: Name of the Secret.
+                          key:
+                            type: string
+                            minLength: 1
+                            description: Key in the Secret.
+                      domain:
+                        type: string
+                        minLength: 1
+                        description: Domain the cookie applies to.
+                      path:
+                        type: string
+                        description: Path the cookie applies to (default /).
+                      httpOnly:
+                        type: boolean
+                        description: Set the HttpOnly flag.
+                      secure:
+                        type: boolean
+                        description: Set the Secure flag.
+                variables:
+                  type: array
+                  maxItems: 50
+                  description: Variables injected into the probe environment. A secure variable takes its value from a Secret.
+                  items:
+                    type: object
+                    required:
+                      - name
+                    x-kubernetes-validations:
+                      - rule: "!(has(self.value) && has(self.valueFrom))"
+                        message: set value or valueFrom, not both
+                      - rule: "!has(self.secure) || !self.secure || has(self.valueFrom)"
+                        message: a secure variable takes its value from a Secret (valueFrom)
+                    properties:
+                      name:
+                        type: string
+                        pattern: ^[A-Za-z_][A-Za-z0-9_]*$
+                        description: Variable name; the _AUTH_ prefix is reserved.
+                      value:
+                        type: string
+                        description: A plain value, for settings that are not secret.
+                      valueFrom:
+                        type: object
+                        required:
+                          - name
+                          - key
+                        description: Secret key in the check's namespace holding the value.
+                        properties:
+                          name:
+                            type: string
+                            minLength: 1
+                            description: Name of the Secret.
+                          key:
+                            type: string
+                            minLength: 1
+                            description: Key in the Secret.
+                      secure:
+                        type: boolean
+                        description: Mask the value in the UI.
+                      example:
+                        type: string
+                        description: Placeholder the UI shows for a secure variable.
+                adopt:
+                  type: boolean
+                  default: false
+                  description: Take over the one existing check with the same name instead of reporting SyntheticExists. Adopted checks are deleted with the resource.
+            status:
+              type: object
+              properties:
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    required:
+                      - type
+                      - status
+                      - lastTransitionTime
+                      - reason
+                      - message
+                    properties:
+                      type:
+                        type: string
+                      status:
+                        type: string
+                      observedGeneration:
+                        type: integer
+                        format: int64
+                      lastTransitionTime:
+                        type: string
+                        format: date-time
+                      reason:
+                        type: string
+                      message:
+                        type: string
+                syntheticId:
+                  type: string
+                  description: ID OpenObserve assigned to the check
+                organization:
+                  type: string
+                  description: Organization identifier the check lives in
+                folderId:
+                  type: string
+                  description: Synthetics folder the check was last synced into
+                lastSyncTime:
+                  type: string
+                  format: date-time
+                observedGeneration:
+                  type: integer
+                  format: int64
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Check
+          type: string
+          jsonPath: .spec.name
+        - name: Type
+          type: string
+          jsonPath: .spec.type
+        - name: Enabled
+          type: boolean
+          jsonPath: .spec.enabled
+        - name: ID
+          type: string
+          jsonPath: .status.syntheticId
+        - name: Ready
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Ready")].status
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+---
 # ServiceAccount for the operator
 apiVersion: v1
 kind: ServiceAccount
@@ -2169,7 +3119,7 @@ metadata:
   labels:
     app: openobserve-operator
 rules:
-  # Every controller watches its kind (For in SetupWithManager); webhooks list alerts, pipelines and destinations; Update adds and removes finalizers
+  # Every controller watches its kind (For in SetupWithManager); composites, SLOs and alerts also watch the alerts and SLOs they reference; webhooks list alerts, pipelines and destinations; Update adds and removes finalizers
   - apiGroups:
       - openobserve.ai
     resources:
@@ -2184,6 +3134,9 @@ rules:
       - folders
       - streams
       - savedviews
+      - compositealerts
+      - slos
+      - synthetics
     verbs:
       - get
       - list
@@ -2204,6 +3157,9 @@ rules:
       - folders/status
       - streams/status
       - savedviews/status
+      - compositealerts/status
+      - slos/status
+      - synthetics/status
     verbs:
       - update
   # Finalizer changes where the OwnerReferencesPermissionEnforcement admission plugin is on
@@ -2221,6 +3177,9 @@ rules:
       - folders/finalizers
       - streams/finalizers
       - savedviews/finalizers
+      - compositealerts/finalizers
+      - slos/finalizers
+      - synthetics/finalizers
     verbs:
       - update
   # cmd/operator clusterID reads kube-system's UID when CLUSTER_NAME is unset
@@ -2357,6 +3316,9 @@ data:
   FOLDER_CONTROLLER_CONCURRENCY: "1" # Default: 1, Recommended: 1-5
   STREAM_CONTROLLER_CONCURRENCY: "1" # Default: 1, Recommended: 1-5
   SAVEDVIEW_CONTROLLER_CONCURRENCY: "1" # Default: 1, Recommended: 1-5
+  COMPOSITEALERT_CONTROLLER_CONCURRENCY: "1" # Default: 1, Recommended: 1-5
+  SLO_CONTROLLER_CONCURRENCY: "1" # Default: 1, Recommended: 1-5
+  SYNTHETIC_CONTROLLER_CONCURRENCY: "1" # Default: 1, Recommended: 1-5
   # Drift correction: every synced object is written to OpenObserve again this often, undoing changes made
   # outside Kubernetes (Default: 600 = 10 minutes; 0 turns it off). Each write costs one or two API calls.
   RESYNC_INTERVAL_SECONDS: "600"
@@ -2885,6 +3847,75 @@ webhooks:
           - v1alpha1
         resources:
           - savedviews
+        operations:
+          - CREATE
+          - UPDATE
+    admissionReviewVersions:
+      - v1
+      - v1beta1
+    sideEffects: None
+    failurePolicy: Fail
+    timeoutSeconds: 10
+  - name: validate.compositealerts.openobserve.ai
+    clientConfig:
+      service:
+        name: openobserve-webhook-service
+        namespace: o2operator
+        path: /validate-openobserve-ai-v1alpha1-openobservecompositealert
+      caBundle: Cg==
+    rules:
+      - apiGroups:
+          - openobserve.ai
+        apiVersions:
+          - v1alpha1
+        resources:
+          - compositealerts
+        operations:
+          - CREATE
+          - UPDATE
+    admissionReviewVersions:
+      - v1
+      - v1beta1
+    sideEffects: None
+    failurePolicy: Fail
+    timeoutSeconds: 10
+  - name: validate.slos.openobserve.ai
+    clientConfig:
+      service:
+        name: openobserve-webhook-service
+        namespace: o2operator
+        path: /validate-openobserve-ai-v1alpha1-openobserveslo
+      caBundle: Cg==
+    rules:
+      - apiGroups:
+          - openobserve.ai
+        apiVersions:
+          - v1alpha1
+        resources:
+          - slos
+        operations:
+          - CREATE
+          - UPDATE
+    admissionReviewVersions:
+      - v1
+      - v1beta1
+    sideEffects: None
+    failurePolicy: Fail
+    timeoutSeconds: 10
+  - name: validate.synthetics.openobserve.ai
+    clientConfig:
+      service:
+        name: openobserve-webhook-service
+        namespace: o2operator
+        path: /validate-openobserve-ai-v1alpha1-openobservesynthetic
+      caBundle: Cg==
+    rules:
+      - apiGroups:
+          - openobserve.ai
+        apiVersions:
+          - v1alpha1
+        resources:
+          - synthetics
         operations:
           - CREATE
           - UPDATE
