@@ -13,86 +13,77 @@ NC='\033[0m' # No Color
 
 NAMESPACE=${NAMESPACE:-o2operator}
 
+# set_settings merges KEY="value" pairs into the ConfigMap; a patch keeps every key it does not name, such as the endpoint allowlist.
+set_settings() {
+    local json="" kv
+    for kv in "$@"; do
+        json+="${json:+,}\"${kv%%=*}\":\"${kv#*=}\""
+    done
+    if ! kubectl get configmap openobserve-operator-config -n "$NAMESPACE" >/dev/null 2>&1; then
+        kubectl create configmap openobserve-operator-config -n "$NAMESPACE"
+    fi
+    kubectl patch configmap openobserve-operator-config -n "$NAMESPACE" --type merge -p "{\"data\":{${json}}}"
+}
+
 apply_profile() {
     local profile=$1
 
     case $profile in
         "minimal")
             echo -e "${BLUE}Applying Minimal Performance Profile...${NC}"
-            kubectl apply -f - <<EOF
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: openobserve-operator-config
-  namespace: $NAMESPACE
-data:
-  ALERT_CONTROLLER_CONCURRENCY: "1"
-  TEMPLATE_CONTROLLER_CONCURRENCY: "1"
-  DESTINATION_CONTROLLER_CONCURRENCY: "1"
-  PIPELINE_CONTROLLER_CONCURRENCY: "1"
-  FUNCTION_CONTROLLER_CONCURRENCY: "1"
-  CONFIG_CONTROLLER_CONCURRENCY: "1"
-  O2_RATE_LIMIT_RPS: "5"
-  O2_RATE_LIMIT_BURST: "10"
-  O2_MAX_CONNS_PER_HOST: "5"
-  O2_MAX_IDLE_CONNS: "50"
-  O2_MAX_IDLE_CONNS_PER_HOST: "5"
-  O2_IDLE_CONN_TIMEOUT: "60s"
-  O2_HTTP_TIMEOUT: "30s"
-  O2OPERATOR_LOG_LEVEL: "info"
-EOF
+            set_settings \
+                ALERT_CONTROLLER_CONCURRENCY="1" \
+                TEMPLATE_CONTROLLER_CONCURRENCY="1" \
+                DESTINATION_CONTROLLER_CONCURRENCY="1" \
+                PIPELINE_CONTROLLER_CONCURRENCY="1" \
+                FUNCTION_CONTROLLER_CONCURRENCY="1" \
+                CONFIG_CONTROLLER_CONCURRENCY="1" \
+                O2_RATE_LIMIT_RPS="5" \
+                O2_RATE_LIMIT_BURST="10" \
+                O2_MAX_CONNS_PER_HOST="5" \
+                O2_MAX_IDLE_CONNS="50" \
+                O2_MAX_IDLE_CONNS_PER_HOST="5" \
+                O2_IDLE_CONN_TIMEOUT="60s" \
+                O2_HTTP_TIMEOUT="30s" \
+                O2OPERATOR_LOG_LEVEL="info"
             ;;
 
         "balanced")
             echo -e "${BLUE}Applying Balanced Performance Profile...${NC}"
-            kubectl apply -f - <<EOF
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: openobserve-operator-config
-  namespace: $NAMESPACE
-data:
-  ALERT_CONTROLLER_CONCURRENCY: "5"
-  TEMPLATE_CONTROLLER_CONCURRENCY: "3"
-  DESTINATION_CONTROLLER_CONCURRENCY: "5"
-  PIPELINE_CONTROLLER_CONCURRENCY: "3"
-  FUNCTION_CONTROLLER_CONCURRENCY: "2"
-  CONFIG_CONTROLLER_CONCURRENCY: "1"
-  O2_RATE_LIMIT_RPS: "25"
-  O2_RATE_LIMIT_BURST: "50"
-  O2_MAX_CONNS_PER_HOST: "25"
-  O2_MAX_IDLE_CONNS: "200"
-  O2_MAX_IDLE_CONNS_PER_HOST: "25"
-  O2_IDLE_CONN_TIMEOUT: "90s"
-  O2_HTTP_TIMEOUT: "45s"
-  O2OPERATOR_LOG_LEVEL: "info"
-EOF
+            set_settings \
+                ALERT_CONTROLLER_CONCURRENCY="5" \
+                TEMPLATE_CONTROLLER_CONCURRENCY="3" \
+                DESTINATION_CONTROLLER_CONCURRENCY="5" \
+                PIPELINE_CONTROLLER_CONCURRENCY="3" \
+                FUNCTION_CONTROLLER_CONCURRENCY="2" \
+                CONFIG_CONTROLLER_CONCURRENCY="1" \
+                O2_RATE_LIMIT_RPS="25" \
+                O2_RATE_LIMIT_BURST="50" \
+                O2_MAX_CONNS_PER_HOST="25" \
+                O2_MAX_IDLE_CONNS="200" \
+                O2_MAX_IDLE_CONNS_PER_HOST="25" \
+                O2_IDLE_CONN_TIMEOUT="90s" \
+                O2_HTTP_TIMEOUT="45s" \
+                O2OPERATOR_LOG_LEVEL="info"
             ;;
 
         "high")
             echo -e "${BLUE}Applying High Performance Profile...${NC}"
-            kubectl apply -f - <<EOF
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: openobserve-operator-config
-  namespace: $NAMESPACE
-data:
-  ALERT_CONTROLLER_CONCURRENCY: "20"
-  TEMPLATE_CONTROLLER_CONCURRENCY: "10"
-  DESTINATION_CONTROLLER_CONCURRENCY: "20"
-  PIPELINE_CONTROLLER_CONCURRENCY: "10"
-  FUNCTION_CONTROLLER_CONCURRENCY: "5"
-  CONFIG_CONTROLLER_CONCURRENCY: "3"
-  O2_RATE_LIMIT_RPS: "50"
-  O2_RATE_LIMIT_BURST: "100"
-  O2_MAX_CONNS_PER_HOST: "50"
-  O2_MAX_IDLE_CONNS: "500"
-  O2_MAX_IDLE_CONNS_PER_HOST: "50"
-  O2_IDLE_CONN_TIMEOUT: "120s"
-  O2_HTTP_TIMEOUT: "60s"
-  O2OPERATOR_LOG_LEVEL: "info"
-EOF
+            set_settings \
+                ALERT_CONTROLLER_CONCURRENCY="20" \
+                TEMPLATE_CONTROLLER_CONCURRENCY="10" \
+                DESTINATION_CONTROLLER_CONCURRENCY="20" \
+                PIPELINE_CONTROLLER_CONCURRENCY="10" \
+                FUNCTION_CONTROLLER_CONCURRENCY="5" \
+                CONFIG_CONTROLLER_CONCURRENCY="3" \
+                O2_RATE_LIMIT_RPS="50" \
+                O2_RATE_LIMIT_BURST="100" \
+                O2_MAX_CONNS_PER_HOST="50" \
+                O2_MAX_IDLE_CONNS="500" \
+                O2_MAX_IDLE_CONNS_PER_HOST="50" \
+                O2_IDLE_CONN_TIMEOUT="120s" \
+                O2_HTTP_TIMEOUT="60s" \
+                O2OPERATOR_LOG_LEVEL="info"
             ;;
 
         "extreme")
@@ -103,28 +94,21 @@ EOF
                 return 1
             fi
             echo -e "${BLUE}Applying Extreme Performance Profile...${NC}"
-            kubectl apply -f - <<EOF
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: openobserve-operator-config
-  namespace: $NAMESPACE
-data:
-  ALERT_CONTROLLER_CONCURRENCY: "50"
-  TEMPLATE_CONTROLLER_CONCURRENCY: "25"
-  DESTINATION_CONTROLLER_CONCURRENCY: "50"
-  PIPELINE_CONTROLLER_CONCURRENCY: "25"
-  FUNCTION_CONTROLLER_CONCURRENCY: "10"
-  CONFIG_CONTROLLER_CONCURRENCY: "5"
-  O2_RATE_LIMIT_RPS: "100"
-  O2_RATE_LIMIT_BURST: "200"
-  O2_MAX_CONNS_PER_HOST: "100"
-  O2_MAX_IDLE_CONNS: "1000"
-  O2_MAX_IDLE_CONNS_PER_HOST: "100"
-  O2_IDLE_CONN_TIMEOUT: "300s"
-  O2_HTTP_TIMEOUT: "120s"
-  O2OPERATOR_LOG_LEVEL: "debug"
-EOF
+            set_settings \
+                ALERT_CONTROLLER_CONCURRENCY="50" \
+                TEMPLATE_CONTROLLER_CONCURRENCY="25" \
+                DESTINATION_CONTROLLER_CONCURRENCY="50" \
+                PIPELINE_CONTROLLER_CONCURRENCY="25" \
+                FUNCTION_CONTROLLER_CONCURRENCY="10" \
+                CONFIG_CONTROLLER_CONCURRENCY="5" \
+                O2_RATE_LIMIT_RPS="100" \
+                O2_RATE_LIMIT_BURST="200" \
+                O2_MAX_CONNS_PER_HOST="100" \
+                O2_MAX_IDLE_CONNS="1000" \
+                O2_MAX_IDLE_CONNS_PER_HOST="100" \
+                O2_IDLE_CONN_TIMEOUT="300s" \
+                O2_HTTP_TIMEOUT="120s" \
+                O2OPERATOR_LOG_LEVEL="debug"
             ;;
 
         "custom")
@@ -136,29 +120,28 @@ EOF
             read -p "Rate Limit RPS (1-100): " rps
             read -p "Rate Limit Burst (1-200): " burst
             read -p "Max Connections per Host (1-100): " max_conn
+            for v in "$alert_c" "$template_c" "$dest_c" "$pipeline_c" "$rps" "$burst" "$max_conn"; do
+                if [[ -n $v && ! $v =~ ^[0-9]+$ ]]; then
+                    echo -e "${RED}Not a whole number: $v${NC}"
+                    return 1
+                fi
+            done
 
-            kubectl apply -f - <<EOF
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: openobserve-operator-config
-  namespace: $NAMESPACE
-data:
-  ALERT_CONTROLLER_CONCURRENCY: "${alert_c:-5}"
-  TEMPLATE_CONTROLLER_CONCURRENCY: "${template_c:-3}"
-  DESTINATION_CONTROLLER_CONCURRENCY: "${dest_c:-5}"
-  PIPELINE_CONTROLLER_CONCURRENCY: "${pipeline_c:-3}"
-  FUNCTION_CONTROLLER_CONCURRENCY: "2"
-  CONFIG_CONTROLLER_CONCURRENCY: "1"
-  O2_RATE_LIMIT_RPS: "${rps:-25}"
-  O2_RATE_LIMIT_BURST: "${burst:-50}"
-  O2_MAX_CONNS_PER_HOST: "${max_conn:-25}"
-  O2_MAX_IDLE_CONNS: "200"
-  O2_MAX_IDLE_CONNS_PER_HOST: "${max_conn:-25}"
-  O2_IDLE_CONN_TIMEOUT: "90s"
-  O2_HTTP_TIMEOUT: "45s"
-  O2OPERATOR_LOG_LEVEL: "info"
-EOF
+            set_settings \
+                ALERT_CONTROLLER_CONCURRENCY="${alert_c:-5}" \
+                TEMPLATE_CONTROLLER_CONCURRENCY="${template_c:-3}" \
+                DESTINATION_CONTROLLER_CONCURRENCY="${dest_c:-5}" \
+                PIPELINE_CONTROLLER_CONCURRENCY="${pipeline_c:-3}" \
+                FUNCTION_CONTROLLER_CONCURRENCY="2" \
+                CONFIG_CONTROLLER_CONCURRENCY="1" \
+                O2_RATE_LIMIT_RPS="${rps:-25}" \
+                O2_RATE_LIMIT_BURST="${burst:-50}" \
+                O2_MAX_CONNS_PER_HOST="${max_conn:-25}" \
+                O2_MAX_IDLE_CONNS="200" \
+                O2_MAX_IDLE_CONNS_PER_HOST="${max_conn:-25}" \
+                O2_IDLE_CONN_TIMEOUT="90s" \
+                O2_HTTP_TIMEOUT="45s" \
+                O2OPERATOR_LOG_LEVEL="info"
             ;;
 
         *)
@@ -168,7 +151,7 @@ EOF
             ;;
     esac
 
-    echo -e "${GREEN}✓ ConfigMap applied${NC}"
+    echo -e "${GREEN}✓ ConfigMap updated${NC}"
 
     # Restart operator
     echo -e "${YELLOW}Restarting operator...${NC}"

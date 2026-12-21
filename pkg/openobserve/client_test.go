@@ -46,6 +46,30 @@ func TestValidateConnectionAcceptsEveryBuildType(t *testing.T) {
 	}
 }
 
+func TestValidateConnectionRejectsAResponseThatIsNotAnOrganizationList(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		ok         bool
+	}{
+		{"html sign-in page", `<html><body>Sign in</body></html>`, false},
+		{"object without data", `{"status":"ok"}`, false},
+		{"data is not a list", `{"data":"x"}`, false},
+		{"empty organization list", `{"data":[]}`, true},
+		{"organization list", `{"data":[{"identifier":"default","name":"default"}]}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				fmt.Fprint(w, tc.body)
+			}))
+			t.Cleanup(srv.Close)
+			err := NewClient(srv.URL, "user@example.com", "pass", "", true).ValidateConnection("default")
+			if (err == nil) != tc.ok {
+				t.Fatalf("ValidateConnection on %s: err = %v, want ok=%v", tc.body, err, tc.ok)
+			}
+		})
+	}
+}
+
 func TestValidateConnectionConfigUnreachable(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "boom", http.StatusInternalServerError)

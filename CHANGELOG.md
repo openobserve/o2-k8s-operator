@@ -136,6 +136,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   chart ships `values-production.yaml` with these and the other hardened settings, and its install notes print a
   one-line hint while `rbac.secretsClusterWide` is true. No default or RBAC rule changed.
 
+### Fixed (review gate)
+
+- **Webhooks compare the whole spec before skipping validation.** An update that changed only a `Function`'s `test`,
+  `numArgs`, `params` or `transType`, or only a `Destination`'s `outputFormat` (or another field outside the old
+  list), was treated as metadata-only and admitted unchecked; a failing function test or a Splunk `outputFormat: json`
+  now is refused on update as it is on create.
+- **Destination deletion sees every reference on the same server.** An alert's `recoveryDestinations` and
+  `warningDestinations` now hold a destination as `destinations` does, and an alert whose `Config` points at another
+  OpenObserve endpoint no longer blocks deleting a same-named destination.
+- **A dashboard needs a non-empty `tabs` list**, as documented; a definition without `tabs` was admitted.
+- **A `Config` change is validated at once, and only the validated generation counts.** Dependents wrote through a
+  `Config` whose `Ready=True` described an earlier generation while revalidation waited out its one-minute cooldown.
+- **`Config` validation needs the organization list.** A 200 answer that is not `{"data": [...]}`, such as a proxy's
+  HTML sign-in page, now reports `Ready=False` instead of `Validated`.
+- **A `Downtime` follows a replaced `Alert`.** When an `alertRefs` Alert gets a new OpenObserve ID, the downtime is
+  updated to target it instead of waiting for a spec change or resync.
+- **A failed dashboard adoption is retried.** When the update of an adopted dashboard failed, the generation was still
+  marked synced and the error swallowed; the dashboard ID is now recorded only after the update succeeds.
+- **Token Secrets follow key changes without rotating.** Changing an `IncidentIntegration`'s `urlKey` or a
+  `ServiceAccount`'s `usernameKey` rewrites the Secret from the stored token; an `IncidentIntegration` whose `tokenKey`
+  and `urlKey` collide is refused by the webhook and the controller, and an immutable token Secret stops the
+  integration with `SecretImmutable` before any token is issued or rotated.
+- **`UpdatePipelineRaw` and `UpdateDashboardRaw` reject a JSON `null` body** (`pkg/openobserve`, used by `o2`)
+  instead of panicking.
+- **`scripts/apply-performance-profile.sh` patches only its own keys.** It applied a whole ConfigMap, which dropped
+  the endpoint allowlist and every other key it did not list; the `custom` profile now takes whole numbers only.
+- **`deploy.sh --uninstall` cleans every kind.** Eleven kinds (the identity and organization kinds) were left with
+  their finalizers, so CRD deletion could hang; the list now comes from the CRD manifests, by fully qualified name.
+
 ## [2.0.0] - UNRELEASED
 
 The operator is open source under the Apache License 2.0 and now works with

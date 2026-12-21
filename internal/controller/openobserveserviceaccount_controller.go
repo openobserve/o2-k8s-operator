@@ -8,9 +8,11 @@ import (
 	"strings"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
@@ -181,19 +183,38 @@ func (r *ServiceAccountReconciler) storeToken(ctx context.Context, sa *o2operato
 	if ref == nil {
 		return nil
 	}
-	key := orDefault(ref.TokenKey, "token")
-	if token == "" && !identitySecretCurrent(ctx, r.Client, sa, ref.Name, serviceAccountSecretAnn, email, key) {
+	key, userKey := orDefault(ref.TokenKey, "token"), orDefault(ref.UsernameKey, "username")
+	if token == "" {
+		stored, current := r.storedToken(ctx, sa, email, key, userKey)
+		if current {
+			return nil
+		}
+		token = stored
+	}
+	if token == "" {
 		token = listed
 	}
 	if token == "" {
 		return nil
 	}
-	data := map[string][]byte{key: []byte(token), orDefault(ref.UsernameKey, "username"): []byte(email)}
+	data := map[string][]byte{key: []byte(token), userKey: []byte(email)}
 	if err := writeOwnedSecret(ctx, r.Client, r.Scheme, sa, ref.Name, map[string]string{serviceAccountSecretAnn: email}, data); err != nil {
 		return err
 	}
 	sa.Status.TokenSecret = ref.Name
 	return nil
+}
+
+// storedToken returns the token the owned Secret holds for email, and whether the Secret already has both keys the spec names.
+func (r *ServiceAccountReconciler) storedToken(ctx context.Context, sa *o2operator.OpenObserveServiceAccount, email, key, userKey string) (string, bool) {
+	sec := &corev1.Secret{}
+	if err := r.Get(ctx, types.NamespacedName{Namespace: sa.Namespace, Name: sa.Spec.TokenSecretRef.Name}, sec); err != nil {
+		return "", false
+	}
+	if !metav1.IsControlledBy(sec, sa) || sec.Annotations[serviceAccountSecretAnn] != email || len(sec.Data[key]) == 0 {
+		return "", false
+	}
+	return string(sec.Data[key]), string(sec.Data[userKey]) == email
 }
 
 // finalize deletes the account, which revokes its token; the token Secret goes with its owner.

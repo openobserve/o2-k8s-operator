@@ -552,6 +552,9 @@ func incidentIntegrationSpecErrors(s *o2operator.OpenObserveIncidentIntegrationS
 			errs = append(errs, "spec.destinations: an empty destination name is not allowed")
 		}
 	}
+	if r := s.TokenSecretRef; r != nil && orDefault(r.TokenKey, "token") == orDefault(r.URLKey, "url") {
+		errs = append(errs, "spec.tokenSecretRef: tokenKey and urlKey must differ")
+	}
 	return errs
 }
 

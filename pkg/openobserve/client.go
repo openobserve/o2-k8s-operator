@@ -1691,23 +1691,29 @@ func (c *Client) ValidateConnection(org string) error {
 		return fmt.Errorf("API error (status %d): %s", resp.StatusCode, string(body))
 	}
 
+	// A proxy's HTML sign-in page also answers 200, so only the organization list envelope proves the API answered.
 	var orgsResponse struct {
-		Data []struct {
+		Data *[]struct {
 			Identifier string `json:"identifier"`
 		} `json:"data"`
 	}
-	if err := json.Unmarshal(body, &orgsResponse); err == nil {
-		found := false
-		for _, o := range orgsResponse.Data {
-			if o.Identifier == org {
-				found = true
-				break
-			}
+	if err := json.Unmarshal(body, &orgsResponse); err != nil || orgsResponse.Data == nil {
+		snippet := body
+		if len(snippet) > 80 {
+			snippet = snippet[:80]
 		}
-		if !found && len(orgsResponse.Data) > 0 {
-			c.Log.V(1).Info("Organization not found in user's organizations, but user is authenticated",
-				"requested_org", org)
+		return fmt.Errorf("unexpected response from %s: not an OpenObserve organization list: %q", url, snippet)
+	}
+	found := false
+	for _, o := range *orgsResponse.Data {
+		if o.Identifier == org {
+			found = true
+			break
 		}
+	}
+	if !found && len(*orgsResponse.Data) > 0 {
+		c.Log.V(1).Info("Organization not found in user's organizations, but user is authenticated",
+			"requested_org", org)
 	}
 
 	return nil

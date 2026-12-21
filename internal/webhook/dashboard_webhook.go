@@ -164,8 +164,8 @@ func (v *DashboardValidator) validateDashboard(ctx context.Context, dashboard *o
 		}
 	}
 
-	// Validate that tabs exist if specified
-	if tabs, ok := dashboardData["tabs"]; ok {
+	// Validate that at least one tab exists
+	if tabs, ok := dashboardData["tabs"]; ok && tabs != nil {
 		tabsArray, ok := tabs.([]interface{})
 		if !ok {
 			return fmt.Errorf("dashboard tabs must be an array")
@@ -249,6 +249,8 @@ func (v *DashboardValidator) validateDashboard(ctx context.Context, dashboard *o
 				}
 			}
 		}
+	} else {
+		return fmt.Errorf("dashboard must have at least one tab")
 	}
 
 	// Resolve and validate the OpenObserveConfig

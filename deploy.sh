@@ -331,6 +331,16 @@ remove_finalizers_if_stuck() {
     fi
 }
 
+# Every kind the manifests install, as plural.group so other operators' kinds never match; Configs last, after their dependents.
+operator_resources() {
+    local crd name
+    for crd in "${MANIFESTS}"/01-*.crd.yaml; do
+        name=$(grep -m1 '^  name:' "$crd" | awk '{print $2}')
+        [ "$name" = "configs.openobserve.ai" ] || echo "$name"
+    done
+    echo "configs.openobserve.ai"
+}
+
 # Function to uninstall the operator
 uninstall_operator() {
     echo -e "${YELLOW}Uninstalling OpenObserve Operator...${NC}"
@@ -353,29 +363,11 @@ uninstall_operator() {
     # Check for and remove finalizers from stuck resources
     echo -e "${YELLOW}Checking for stuck resources and removing finalizers...${NC}"
 
-    # Process each resource type
-    remove_finalizers_if_stuck "StreamPatternAssociation" "streampatternassociations.openobserve.ai" "streampatternassociations.openobserve.ai"
-    remove_finalizers_if_stuck "RegexPattern" "regexpatterns.openobserve.ai" "regexpatterns.openobserve.ai"
-    remove_finalizers_if_stuck "OncallOwnershipRule" "oncallownershiprules.openobserve.ai" "oncallownershiprules.openobserve.ai"
-    remove_finalizers_if_stuck "OncallTeam" "oncallteams.openobserve.ai" "oncallteams.openobserve.ai"
-    remove_finalizers_if_stuck "Downtime" "downtimes.openobserve.ai" "downtimes.openobserve.ai"
-    remove_finalizers_if_stuck "AnomalyAlert" "anomalyalerts.openobserve.ai" "anomalyalerts.openobserve.ai"
-    remove_finalizers_if_stuck "IncidentIntegration" "incidentintegrations.openobserve.ai" "incidentintegrations.openobserve.ai"
-    remove_finalizers_if_stuck "CompositeAlert" "compositealerts.openobserve.ai" "compositealerts.openobserve.ai"
-    remove_finalizers_if_stuck "SLO" "slos.openobserve.ai" "slos.openobserve.ai"
-    remove_finalizers_if_stuck "Synthetic" "synthetics.openobserve.ai" "synthetics.openobserve.ai"
-    remove_finalizers_if_stuck "Alert" "alerts" "alert"
-    remove_finalizers_if_stuck "Pipeline" "pipelines" "pipeline"
-    remove_finalizers_if_stuck "Function" "functions" "function"
-    remove_finalizers_if_stuck "Destination" "destinations" "destination"
-    remove_finalizers_if_stuck "AlertTemplate" "alerttemplates" "alerttemplate"
-    remove_finalizers_if_stuck "Dashboard" "dashboards" "dashboard"
-    remove_finalizers_if_stuck "PrometheusRuleBinding" "prometheusrulebindings" "prometheusrulebinding"
-    remove_finalizers_if_stuck "Folder" "folders.openobserve.ai" "folders.openobserve.ai"
-    remove_finalizers_if_stuck "Stream" "streams.openobserve.ai" "streams.openobserve.ai"
-    remove_finalizers_if_stuck "SavedView" "savedviews.openobserve.ai" "savedviews.openobserve.ai"
-    remove_finalizers_if_stuck "Config" "configs" "config"
-
+    local resources resource_type
+    resources=$(operator_resources)
+    for resource_type in $resources; do
+        remove_finalizers_if_stuck "$resource_type" "$resource_type" "$resource_type"
+    done
 
     # Now delete all resources
     echo -e "${YELLOW}Deleting operator resources...${NC}"
@@ -387,38 +379,20 @@ uninstall_operator() {
 
     # Try to delete all custom resources (with timeout to prevent hanging)
     echo -e "${YELLOW}Deleting custom resources...${NC}"
-    kubectl delete streampatternassociations.openobserve.ai --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
-    kubectl delete regexpatterns.openobserve.ai --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
-    kubectl delete oncallownershiprules.openobserve.ai --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
-    kubectl delete oncallteams.openobserve.ai --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
-    kubectl delete downtimes.openobserve.ai --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
-    kubectl delete anomalyalerts.openobserve.ai --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
-    kubectl delete incidentintegrations.openobserve.ai --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
-    kubectl delete compositealerts.openobserve.ai --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
-    kubectl delete synthetics.openobserve.ai --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
-    kubectl delete slos.openobserve.ai --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
-    kubectl delete alerts --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
-    kubectl delete pipelines --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
-    kubectl delete functions --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
-    kubectl delete destinations --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
-    kubectl delete alerttemplates --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
-    kubectl delete dashboards --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
-    kubectl delete prometheusrulebindings --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
-    kubectl delete folders.openobserve.ai --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
-    kubectl delete streams.openobserve.ai --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
-    kubectl delete savedviews.openobserve.ai --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
-    kubectl delete configs --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
+    for resource_type in $resources; do
+        kubectl delete "$resource_type" --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
+    done
 
     # Final check - if any resources still exist with finalizers, force remove them
     echo -e "${YELLOW}Final cleanup check...${NC}"
-    for resource_type in streampatternassociations.openobserve.ai regexpatterns.openobserve.ai oncallownershiprules.openobserve.ai oncallteams.openobserve.ai downtimes.openobserve.ai anomalyalerts.openobserve.ai incidentintegrations.openobserve.ai compositealerts.openobserve.ai synthetics.openobserve.ai slos.openobserve.ai alerts pipelines functions destinations alerttemplates dashboards prometheusrulebindings folders.openobserve.ai streams.openobserve.ai savedviews.openobserve.ai configs; do
+    for resource_type in $resources; do
         remaining=$(kubectl get $resource_type --all-namespaces --no-headers 2>/dev/null | wc -l)
         if [ "$remaining" -gt 0 ]; then
             echo -e "${YELLOW}  Force removing remaining $resource_type resources...${NC}"
             kubectl get $resource_type --all-namespaces -o custom-columns=NAMESPACE:.metadata.namespace,NAME:.metadata.name --no-headers 2>/dev/null | \
             while read namespace name; do
                 if [ -n "$namespace" ] && [ -n "$name" ]; then
-                    kubectl patch ${resource_type%s} $name -n $namespace \
+                    kubectl patch "$resource_type" "$name" -n "$namespace" \
                         -p '{"metadata":{"finalizers":[]}}' --type=merge 2>/dev/null || true
                 fi
             done

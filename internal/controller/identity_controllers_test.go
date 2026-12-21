@@ -3,7 +3,9 @@ package controller
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -320,6 +322,32 @@ func TestServiceAccountRotationSendsRotateTokenAndUpdatesTheSecret(t *testing.T)
 	}
 	if string(secretData(t, k8s, "ci-creds")["token"]) != "SATOKEN2" {
 		t.Fatal("the Secret must hold the rotated token")
+	}
+}
+
+func TestServiceAccountUsernameKeyChangeRewritesTheSecretWithTheStoredToken(t *testing.T) {
+	sa := newServiceAccount()
+	sa.UID, sa.Generation = "uid-1", 2
+	sa.Spec.TokenSecretRef.UsernameKey = "email"
+	sa.Status = o2operator.OpenObserveServiceAccountStatus{Organization: "default", ObservedGeneration: 1, TokenSecret: "ci-creds"}
+	yes := true
+	owned := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "ci-creds", Namespace: "ns", Annotations: map[string]string{serviceAccountSecretAnn: "ci@example.com"},
+		OwnerReferences: []metav1.OwnerReference{{APIVersion: "openobserve.ai/v1alpha1", Kind: "ServiceAccount", Name: "e1", UID: "uid-1", Controller: &yes}}},
+		Data: map[string][]byte{"token": []byte("SATOKEN1"), "username": []byte("ci@example.com")}}
+	k8s, o2 := identityFixture(t, true, map[string]http.HandlerFunc{
+		"GET /api/organizations":            answer(orgsBody),
+		"GET /api/default/service_accounts": answer(`{"data":[{"email":"ci@example.com","first_name":"CI","role":"service_account"}]}`),
+	}, sa, owned)
+	got := &o2operator.OpenObserveServiceAccount{}
+	if ready := identityReconcile(t, k8s, &ServiceAccountReconciler{Client: k8s, Scheme: k8s.Scheme()}, got); ready == nil || ready.Status != metav1.ConditionTrue {
+		t.Fatalf("Ready = %+v", ready)
+	}
+	data := secretData(t, k8s, "ci-creds")
+	if string(data["email"]) != "ci@example.com" || string(data["token"]) != "SATOKEN1" || len(data) != 2 {
+		t.Fatalf("the Secret must hold the stored token under token and the email under the new key, got keys %v", slices.Sorted(maps.Keys(data)))
+	}
+	if o2.count("PUT", "/api/default/service_accounts/ci@example.com") != 0 {
+		t.Fatal("a key change must not rotate the token")
 	}
 }
 

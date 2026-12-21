@@ -20,7 +20,10 @@ open or join incidents.
   OpenObserve endpoint (key `url`), into a Secret it creates in the same
   namespace and owns: it never writes to a Secret it did not create (reason
   `SecretNotOwned`), and the Secret is deleted with the resource. The token
-  never appears in the resource's status, events or logs.
+  never appears in the resource's status, events or logs. `tokenKey` and
+  `urlKey` must differ; changing either rewrites the Secret from the stored
+  token without rotating it. An immutable Secret stops the resource with
+  reason `SecretImmutable` before any token is issued or rotated.
 - Writing Secrets is **off by default**: enable it with the Helm value
   `rbac.secretsWrite=true` or `manifests/06-secrets-write.yaml`
   (`deploy.sh --enable-secret-write`); see [Security](../guides/security.md).

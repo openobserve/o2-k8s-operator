@@ -136,8 +136,8 @@ lower `O2_RATE_LIMIT_RPS` or the controller concurrency rather than raising them
 
 ### Performance profiles (manifests)
 
-`scripts/apply-performance-profile.sh` replaces the manifests' ConfigMap with a
-preset and restarts the operator:
+`scripts/apply-performance-profile.sh` sets a preset in the manifests'
+ConfigMap and restarts the operator:
 
 ```bash
 scripts/apply-performance-profile.sh apply balanced   # minimal, balanced, high, extreme, custom
@@ -146,10 +146,10 @@ scripts/apply-performance-profile.sh show
 
 It uses the namespace in `$NAMESPACE` (default `o2operator`) and sets the log
 level, the HTTP client variables and the concurrency of the alert, template,
-destination, pipeline, function and config controllers. Because it applies a
-whole ConfigMap, keys it does not list, such as the endpoint allowlist and
-`DASHBOARD_CONTROLLER_CONCURRENCY`, can be dropped; check and set them again
-afterwards. With Helm, set the values instead.
+destination, pipeline, function and config controllers. It patches only those
+keys, so every other key, such as the endpoint allowlist and
+`DASHBOARD_CONTROLLER_CONCURRENCY`, keeps its value. The `custom` profile
+accepts whole numbers only. With Helm, set the values instead.
 
 ## Logging
 

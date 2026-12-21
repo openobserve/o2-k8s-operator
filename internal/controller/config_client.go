@@ -13,11 +13,14 @@ import (
 	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
 )
 
-// checkConfigReady returns an error unless the Config has been validated (Ready=True)
+// checkConfigReady returns an error unless the Config's current generation has been validated (Ready=True)
 func checkConfigReady(config *o2operator.OpenObserveConfig) error {
 	ready := meta.FindStatusCondition(config.Status.Conditions, "Ready")
 	if ready == nil || ready.Status != metav1.ConditionTrue {
 		return fmt.Errorf("OpenObserveConfig '%s' is not ready", config.Name)
+	}
+	if ready.ObservedGeneration != config.Generation {
+		return fmt.Errorf("OpenObserveConfig '%s' is not ready: generation %d is not validated yet", config.Name, config.Generation)
 	}
 	return nil
 }

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -66,7 +67,7 @@ func (v *DestinationValidator) Handle(ctx context.Context, req admission.Request
 		if err := v.decoder.DecodeRaw(req.OldObject, oldDestination); err == nil {
 			if err := v.decoder.Decode(req, newDestination); err == nil {
 				// If only status or metadata changed, skip validation
-				if destinationSpecsEqual(oldDestination, newDestination) {
+				if equality.Semantic.DeepEqual(oldDestination.Spec, newDestination.Spec) {
 					// Specs are the same, likely just a status update
 					log.V(1).Info("Skipping validation for status/metadata update",
 						"destination", newDestination.Name)
@@ -554,40 +555,16 @@ func (v *DestinationValidator) validateDeletion(ctx context.Context, destination
 			}
 
 			// Check each alert to see if it uses this destination
-			for _, alert := range alertList.Items {
+			for i := range alertList.Items {
+				alert := &alertList.Items[i]
 				// An alert that is itself being deleted no longer holds the destination
-				if alert.DeletionTimestamp != nil {
+				if alert.DeletionTimestamp != nil || !alertUsesDestination(alert, destination.Spec.Name) {
 					continue
 				}
-				// Check if alert has destinations that include this one
-				for _, dest := range alert.Spec.Destinations {
-					if dest == destination.Spec.Name {
-						// Check if they're in the same organization
-						alertOrg := alert.Spec.Org
-						if alertOrg == "" {
-							// Resolve alert's org from its config
-							alertConfig := &o2operator.OpenObserveConfig{}
-							alertConfigNamespace := alert.Spec.ConfigRef.Namespace
-							if alertConfigNamespace == "" {
-								alertConfigNamespace = alert.Namespace
-							}
-							if err := v.Client.Get(ctx, types.NamespacedName{
-								Name:      alert.Spec.ConfigRef.Name,
-								Namespace: alertConfigNamespace,
-							}, alertConfig); err == nil {
-								alertOrg = alertConfig.Spec.Organization
-							}
-						}
-						if alertOrg == "" {
-							alertOrg = "default"
-						}
-
-						// If they're in the same org, the destination is in use
-						if alertOrg == org {
-							return admission.Denied(fmt.Sprintf("Destination is in use by alert '%s' in namespace '%s'",
-								alert.Name, alert.Namespace))
-						}
-					}
+				alertEndpoint, alertOrg := v.alertServer(ctx, alert)
+				if alertOrg == org && (alertEndpoint == "" || sameServer(alertEndpoint, config.Spec.Endpoint)) {
+					return admission.Denied(fmt.Sprintf("Destination is in use by alert '%s' in namespace '%s'",
+						alert.Name, alert.Namespace))
 				}
 			}
 		}
@@ -597,6 +574,26 @@ func (v *DestinationValidator) validateDeletion(ctx context.Context, destination
 	}
 
 	return admission.Allowed("")
+}
+
+// alertServer returns the endpoint and organization an alert syncs to; the endpoint is empty when its Config cannot be read.
+func (v *DestinationValidator) alertServer(ctx context.Context, alert *o2operator.OpenObserveAlert) (string, string) {
+	var endpoint, org string
+	alertConfigNamespace := alert.Spec.ConfigRef.Namespace
+	if alertConfigNamespace == "" {
+		alertConfigNamespace = alert.Namespace
+	}
+	alertConfig := &o2operator.OpenObserveConfig{}
+	if err := v.Client.Get(ctx, types.NamespacedName{Name: alert.Spec.ConfigRef.Name, Namespace: alertConfigNamespace}, alertConfig); err == nil {
+		endpoint, org = alertConfig.Spec.Endpoint, alertConfig.Spec.Organization
+	}
+	if alert.Spec.Org != "" {
+		org = alert.Spec.Org
+	}
+	if org == "" {
+		org = "default"
+	}
+	return endpoint, org
 }
 
 // InjectDecoder injects the decoder
@@ -686,47 +683,37 @@ func isValidSNSArn(arn string) bool {
 	return validArn.MatchString(arn)
 }
 
-func destinationSpecsEqual(old, new *o2operator.OpenObserveDestination) bool {
-	// Compare relevant spec fields to determine if only status/metadata changed
-	return old.Spec.Name == new.Spec.Name &&
-		old.Spec.Type == new.Spec.Type &&
-		old.Spec.DestinationTypeName == new.Spec.DestinationTypeName &&
-		old.Spec.URL == new.Spec.URL &&
-		old.Spec.Method == new.Spec.Method &&
-		old.Spec.Template == new.Spec.Template &&
-		old.Spec.ActionID == new.Spec.ActionID &&
-		old.Spec.AWSRegion == new.Spec.AWSRegion &&
-		old.Spec.SNSTopicArn == new.Spec.SNSTopicArn &&
-		old.Spec.SkipTLSVerify == new.Spec.SkipTLSVerify &&
-		old.Spec.Org == new.Spec.Org &&
-		old.Spec.ConfigRef == new.Spec.ConfigRef &&
-		emailsEqual(old.Spec.Emails, new.Spec.Emails) &&
-		mapsEqual(old.Spec.Headers, new.Spec.Headers) &&
-		mapsEqual(old.Spec.Metadata, new.Spec.Metadata)
-}
-
-func emailsEqual(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
+// alertUsesDestination reports whether any of the alert's primary, recovery or warning destinations is name.
+func alertUsesDestination(alert *o2operator.OpenObserveAlert, name string) bool {
+	if containsString(alert.Spec.Destinations, name) {
+		return true
 	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
+	for _, refs := range []*[]string{alert.Spec.RecoveryDestinations, alert.Spec.WarningDestinations} {
+		if refs != nil && containsString(*refs, name) {
+			return true
 		}
 	}
-	return true
+	return false
 }
 
-func mapsEqual(a, b map[string]string) bool {
-	if len(a) != len(b) {
-		return false
+// sameServer reports whether two Config endpoints address the same OpenObserve server.
+func sameServer(a, b string) bool {
+	ua, errA := url.Parse(strings.TrimSpace(a))
+	ub, errB := url.Parse(strings.TrimSpace(b))
+	if errA != nil || errB != nil {
+		return strings.EqualFold(strings.TrimRight(a, "/"), strings.TrimRight(b, "/"))
 	}
-	for k, v := range a {
-		if b[k] != v {
-			return false
-		}
+	return strings.EqualFold(ua.Scheme, ub.Scheme) && endpointHostPort(ua) == endpointHostPort(ub) &&
+		strings.TrimRight(ua.Path, "/") == strings.TrimRight(ub.Path, "/")
+}
+
+// endpointHostPort is the lower-cased host with the scheme's default port filled in.
+func endpointHostPort(u *url.URL) string {
+	port := u.Port()
+	if port == "" {
+		port = map[string]string{"http": "80", "https": "443"}[strings.ToLower(u.Scheme)]
 	}
-	return true
+	return strings.ToLower(u.Hostname()) + ":" + port
 }
 
 // validateEmailRecipients validates that email recipients are part of the organization

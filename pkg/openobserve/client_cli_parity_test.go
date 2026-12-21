@@ -121,3 +121,21 @@ func TestGetRumToken(t *testing.T) {
 		t.Fatalf("sent %s, decoded %+v", got[1], tok)
 	}
 }
+
+func TestRawUpdatesRejectJSONNull(t *testing.T) {
+	srv, got := recordServer(t, `{}`)
+	c := NewClient(srv.URL, "u", "p", "", true)
+	ctx := context.Background()
+	calls := map[string]func() error{
+		"pipeline":  func() error { return c.UpdatePipelineRaw(ctx, "org1", "77", nil, []byte(`null`)) },
+		"dashboard": func() error { return c.UpdateDashboardRaw(ctx, "org1", "123", "", "", []byte(` null `)) },
+	}
+	for name, call := range calls {
+		if err := call(); err == nil || !strings.Contains(err.Error(), "not a JSON object") {
+			t.Fatalf("%s: want a not-a-JSON-object error, got %v", name, err)
+		}
+		if got[0] != "" {
+			t.Fatalf("%s: sent %s %s for a null body", name, got[0], got[1])
+		}
+	}
+}

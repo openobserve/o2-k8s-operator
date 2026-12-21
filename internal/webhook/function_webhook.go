@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"k8s.io/apimachinery/pkg/api/equality"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
@@ -64,10 +65,7 @@ func (v *FunctionValidator) Handle(ctx context.Context, req admission.Request) a
 		if err := v.decoder.DecodeRaw(req.OldObject, oldFunction); err == nil {
 			if err := v.decoder.Decode(req, newFunction); err == nil {
 				// If only status or metadata changed, skip validation
-				if oldFunction.Spec.Name == newFunction.Spec.Name &&
-					oldFunction.Spec.Function == newFunction.Spec.Function &&
-					oldFunction.Spec.Org == newFunction.Spec.Org &&
-					oldFunction.Spec.ConfigRef == newFunction.Spec.ConfigRef {
+				if equality.Semantic.DeepEqual(oldFunction.Spec, newFunction.Spec) {
 					// Specs are the same, likely just a status update
 					log.V(1).Info("Skipping validation for status/metadata update",
 						"function", newFunction.Name)

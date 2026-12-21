@@ -46,8 +46,8 @@ func (r *OpenObserveConfigReconciler) Reconcile(ctx context.Context, req ctrl.Re
 		return ctrl.Result{}, err
 	}
 
-	// Check if we recently validated successfully to avoid frequent re-validation
-	if config.Status.LastValidationTime != nil {
+	// Check if we recently validated successfully to avoid frequent re-validation; a spec change is validated at once
+	if config.Status.LastValidationTime != nil && config.Status.ObservedGeneration == config.Generation {
 		timeSinceLastValidation := time.Since(config.Status.LastValidationTime.Time)
 		if timeSinceLastValidation < time.Minute {
 			// Skip validation if we validated less than a minute ago
