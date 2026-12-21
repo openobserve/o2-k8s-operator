@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`manifests/` and `deploy.sh` default to the published image.** `manifests/03-deployment.yaml` (and the
+  `manifests/install.yaml` built from it) pointed at `public.ecr.aws/zinclabs/o2operator:latest`, which v2 does not
+  publish, so a `deploy.sh` or `kubectl apply -f manifests/` install without `--image` could not pull the operator.
+  They now use `ghcr.io/openobserve/o2-k8s-operator:latest`. The release's `install.yaml` and the Helm chart were
+  not affected.
+
 ## [2.0.1] - 2026-12-21
 
 ### Security

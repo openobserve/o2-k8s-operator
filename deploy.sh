@@ -28,7 +28,7 @@
 #
 # Examples:
 #   ./deploy.sh                                                     # Deploy with defaults
-#   ./deploy.sh --image public.ecr.aws/zinclabs/o2operator        # Deploy a specific image
+#   ./deploy.sh --image ghcr.io/openobserve/o2-k8s-operator --tag v2.0.1  # Deploy a specific image
 #   ./deploy.sh --dry-run                                          # Preview deployment
 #   ./deploy.sh --uninstall                                        # Clean uninstall
 
@@ -122,7 +122,8 @@ while [[ $# -gt 0 ]]; do
             echo "                  Omitted on a re-deploy, the value already in the cluster is kept."
             echo "  --enable-secret-write"
             echo "                  Bind create/update on Secrets (manifests/06-secrets-write.yaml), which"
-            echo "                  IncidentIntegration needs to store its token. Off by default."
+            echo "                  IncidentIntegration, IngestionToken, OpenObserveServiceAccount and"
+            echo "                  FleetToken need to store their tokens. Off by default."
             echo "  --dry-run       Preview a deploy without applying it (refused with --uninstall)"
             echo "  --uninstall     Uninstall the operator"
             echo "  -h, --help      Show this help message"
@@ -132,7 +133,7 @@ while [[ $# -gt 0 ]]; do
             echo "    $0"
             echo ""
             echo "  Deploy a specific image:"
-            echo "    $0 --image public.ecr.aws/zinclabs/o2operator"
+            echo "    $0 --image ghcr.io/openobserve/o2-k8s-operator --tag v2.0.1"
             echo ""
             echo "  Allow Configs to use one OpenObserve:"
             echo "    $0 --allowed-endpoints https://openobserve.example.com"
