@@ -167,6 +167,10 @@ type OpenObservePipelineStatus struct {
 	// +optional
 	Organization string `json:"organization,omitempty"`
 
+	// Endpoint is the normalized Config endpoint of the server the pipeline was written to; deletion never reaches another server
+	// +optional
+	Endpoint string `json:"endpoint,omitempty"`
+
 	// LastSyncTime is when the pipeline was last synced
 	// +optional
 	LastSyncTime *metav1.Time `json:"lastSyncTime,omitempty"`

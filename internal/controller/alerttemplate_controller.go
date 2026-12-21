@@ -174,8 +174,16 @@ func (r *AlertTemplateReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 
 	log.Info("Resolved organization", "orgName", orgName, "orgIdentifier", org)
 
+	server := serverOf(config)
+	if alertTemplate.Status.ObservedGeneration > 0 && !sameServer(alertTemplate.Status.Endpoint, server) {
+		// The recorded template is on another server, which this client cannot reach; it is left there, not deleted.
+		log.Info("Config points at another server; the template is synced there as a new one", "previousEndpoint", alertTemplate.Status.Endpoint)
+		alertTemplate.Status.ObservedGeneration = 0
+		alertTemplate.Status.Organization, alertTemplate.Status.Endpoint = "", ""
+	}
+
 	// Check if alert template needs to be synced (created or updated)
-	needsSync := alertTemplate.Status.ObservedGeneration != alertTemplate.Generation ||
+	needsSync := alertTemplate.Status.ObservedGeneration != alertTemplate.Generation || alertTemplate.Status.Endpoint == "" ||
 		resyncDue(alertTemplate.Status.LastSyncTime, r.ResyncInterval)
 
 	if needsSync {
@@ -211,6 +219,7 @@ func (r *AlertTemplateReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 				return ctrl.Result{}, err
 			}
 
+			alertTemplate.Status.Organization, alertTemplate.Status.Endpoint = org, server
 			alertTemplate.Status.LastSyncTime = &metav1.Time{Time: metav1.Now().Time}
 			alertTemplate.Status.ObservedGeneration = alertTemplate.Generation
 			r.setCondition(alertTemplate, "Ready", metav1.ConditionTrue, "Synced", "Alert template updated successfully in OpenObserve")
@@ -237,6 +246,7 @@ func (r *AlertTemplateReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 				return ctrl.Result{}, err
 			}
 
+			alertTemplate.Status.Organization, alertTemplate.Status.Endpoint = org, server
 			alertTemplate.Status.LastSyncTime = &metav1.Time{Time: metav1.Now().Time}
 			alertTemplate.Status.ObservedGeneration = alertTemplate.Generation
 			r.setCondition(alertTemplate, "Ready", metav1.ConditionTrue, "Synced", "Alert template created successfully in OpenObserve")
@@ -304,20 +314,25 @@ func (r *AlertTemplateReconciler) deleteExternalAlertTemplate(ctx context.Contex
 		// Don't block deletion if we can't create client
 		return nil
 	}
-
-	// Determine and resolve the organization
-	orgName := alertTemplate.Spec.Org
-	if orgName == "" {
-		orgName = config.Spec.Organization
-	}
-	if orgName == "" {
-		orgName = "default"
+	if !sameServer(alertTemplate.Status.Endpoint, serverOf(config)) {
+		log.Info("The template was written to another server than the Config's, skipping deletion", "endpoint", alertTemplate.Status.Endpoint)
+		return nil
 	}
 
-	org, err := o2Client.ResolveOrgIdentifier(ctx, orgName)
-	if err != nil {
-		log.Error(err, "Failed to resolve organization for deletion, using name as-is", "orgName", orgName)
-		org = orgName // Fallback to using name directly
+	// The organization last written successfully is the one deleted from; the spec may already name another.
+	org := alertTemplate.Status.Organization
+	if org == "" {
+		orgName := alertTemplate.Spec.Org
+		if orgName == "" {
+			orgName = config.Spec.Organization
+		}
+		if orgName == "" {
+			orgName = "default"
+		}
+		if org, err = o2Client.ResolveOrgIdentifier(ctx, orgName); err != nil {
+			log.Error(err, "Failed to resolve organization for deletion, using name as-is", "orgName", orgName)
+			org = orgName // Fallback to using name directly
+		}
 	}
 
 	log.Info("Deleting alert template from OpenObserve", "template", alertTemplate.Name, "templateName", alertTemplate.Spec.Name, "org", org)

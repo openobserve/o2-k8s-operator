@@ -120,6 +120,9 @@ spec:
               organization:
                 type: string
                 description: Organization where the function was created
+              endpoint:
+                type: string
+                description: Normalized Config endpoint of the server the function was written to; deletion never reaches another server
               lastSyncTime:
                 type: string
                 format: date-time

@@ -74,7 +74,10 @@ rule was removed but whose delete failed is listed in `status.failures` as
 `(removed rule)`, and the binding reports `PartiallySynced` until it is gone.
 When the organization changes, the old organization's alerts are deleted only
 after the rules have been read and translated for the new one; until then
-`status.organization` keeps the old organization and nothing changes.
+`status.organization` keeps the old organization and nothing changes. While the
+selector matches nothing or any selected rule fails to translate for the new
+organization, the move waits with `Ready=False`, reason `OrgChangeWaiting`, and
+the old organization's alerts are kept.
 
 Set `config.clusterName` (`CLUSTER_NAME`) when several clusters bind rules into
 the same OpenObserve organization; otherwise the `kube-system` namespace UID

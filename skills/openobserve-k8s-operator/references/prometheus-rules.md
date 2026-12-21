@@ -53,7 +53,9 @@ spec:
   and the Config's user as owner. Human-made alerts and UI clones are never
   touched. Two alerts with one rule's tags and name: neither is touched
   (`DuplicateIgnored`). A selector matching nothing deletes nothing
-  (`NoRulesSelected`). Deleting the binding deletes its alerts.
+  (`NoRulesSelected`), and an organization change waits (`OrgChangeWaiting`)
+  while the selector matches nothing or a rule fails to translate. Deleting the
+  binding deletes its alerts.
 - Several clusters into one organization: set `CLUSTER_NAME`
   (`config.clusterName`).
 - No admission webhook: errors show only in `status` (`managedAlerts`,

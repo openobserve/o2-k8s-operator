@@ -407,6 +407,10 @@ type OpenObserveAlertStatus struct {
 	// +optional
 	Organization string `json:"organization,omitempty"`
 
+	// Endpoint is the normalized Config endpoint of the server the alert was written to; deletion never reaches another server
+	// +optional
+	Endpoint string `json:"endpoint,omitempty"`
+
 	// AppliedOrg is the unresolved org (spec.org or the config's) the alert was last synced for
 	// +optional
 	AppliedOrg string `json:"appliedOrg,omitempty"`

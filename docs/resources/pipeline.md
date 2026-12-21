@@ -22,7 +22,10 @@ reads the same source stream. See the [Pipelines guide](../guides/pipelines.md).
 `spec.name` is immutable. Updates go to the pipeline whose ID the status
 records. Without one, a single pipeline with the same name is adopted; when
 OpenObserve holds several with the name, nothing is written and the resource
-reports `Ready=False` with reason `AmbiguousName`.
+reports `Ready=False` with reason `AmbiguousName`. An adopted pipeline's ID is
+recorded only once its update is accepted, so deleting the resource after a
+rejected adoption leaves it alone; the ID is deleted only on the server in
+`status.endpoint`.
 
 Short names: `o2pipeline`. Scope: Namespaced.
 
@@ -232,6 +235,7 @@ spec:
 | `status.conditions[].status` | string | yes |  |  |  |
 | `status.conditions[].type` | string | yes |  |  |  |
 | `status.deletionRetryCount` | integer |  |  |  | Tracks the number of deletion attempts. |
+| `status.endpoint` | string |  |  |  | Normalized Config endpoint of the server the pipeline was written to; deletion never reaches another server. |
 | `status.lastError` | string |  |  |  |  |
 | `status.lastSyncTime` | string |  |  |  |  |
 | `status.observedGeneration` | integer (int64) |  |  |  |  |

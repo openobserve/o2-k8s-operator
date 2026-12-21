@@ -140,7 +140,10 @@ spec:
                       format: int64
               organization:
                 type: string
-                description: Organization where the destination was created
+                description: Organization the destination was last written to successfully
+              endpoint:
+                type: string
+                description: Normalized Config endpoint of the server the destination was written to; deletion never reaches another server
               lastSyncTime:
                 type: string
                 format: date-time

@@ -51,6 +51,14 @@ type OpenObserveAlertTemplateStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
+	// Organization is the organization the template was last written to successfully
+	// +optional
+	Organization string `json:"organization,omitempty"`
+
+	// Endpoint is the normalized Config endpoint of the server the template was written to; deletion never reaches another server
+	// +optional
+	Endpoint string `json:"endpoint,omitempty"`
+
 	// LastSyncTime is when the alert template was last synced
 	// +optional
 	LastSyncTime *metav1.Time `json:"lastSyncTime,omitempty"`

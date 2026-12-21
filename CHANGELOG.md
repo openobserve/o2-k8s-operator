@@ -22,6 +22,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A rejected write no longer grants deletion.** `AlertTemplate` and `Destination` deleted the same-name server object
   on removal once any sync had been attempted, even one OpenObserve refused; they now delete only after a successful
   create or update.
+- **Ownership is recorded only after OpenObserve accepts the write, and names the server it went to.** An adopted
+  `Alert`, `Function` or `Pipeline` recorded the existing object's ID before the adoption update, so deleting the
+  resource after a rejected update deleted it; a `Stream` adopted with `spec.adopt` did the same when its settings
+  write failed. A `Destination` moving to another organization deleted the old organization's destination even when no
+  write there had succeeded, and an `AlertTemplate` or `Function` deleted the template or function in the organization
+  its spec names now rather than the one it was written to. Ownership is now recorded only after a successful create
+  or update, in the organization it was written to and with the `Config`'s endpoint (`status.endpoint` on `Stream`,
+  `Alert`, `Function`, `Pipeline`, `Destination` and `AlertTemplate`; `AlertTemplate` also gains
+  `status.organization`). When the `Config` points at another server, the resource is synced there as a new object
+  and deletion never reaches the new server's same-name object (before, a `Stream` with `deletionPolicy: Delete`
+  deleted another server's stream and its data); the old server's object is left in place. Resources synced by an
+  earlier release have no `status.endpoint`; each is synced once after the upgrade, which records the current server.
+- **A `PrometheusRuleBinding` organization change waits for a usable rule set.** Changing the organization together
+  with a selector that matches nothing, or with a rule that fails to translate, deleted the old organization's alerts
+  and reported `Ready=True`. The move now waits with `Ready=False`, reason `OrgChangeWaiting`, keeping the old
+  organization and its alerts.
 - **Credentials are not released while their `Config` is unready.** Deleting an `IngestionToken`,
   `OpenObserveServiceAccount`, `FleetToken` or `IncidentIntegration` while its `Config` was `Ready=False` removed the
   finalizer (an ingestion token also reported `TokenDisabled`) without calling OpenObserve, leaving the credential

@@ -34,6 +34,13 @@ weaker: `skipTlsVerify` turned on, or a URL `tls`, `ssl` or `sslmode`
 parameter lowered. Put the real credentials in the file to apply such a
 change.
 
+Deletion removes only what the last successful write created or adopted, in
+the organization and on the server (`status.organization`, `status.endpoint`)
+it was written to: a rejected adoption or organization move grants nothing,
+and after the `Config` points at another server the destination there is synced
+as a new one while the old server's is left in place. An organization change
+deletes the old organization's destination only when it was written there.
+
 Short names: `o2dest`, `o2destination`. Scope: Namespaced.
 
 ## Example Usage
@@ -160,6 +167,7 @@ spec:
 | `status.conditions[].type` | string |  |  |  |  |
 | `status.deletionRetryCount` | integer |  |  |  | Tracks the number of deletion attempts. |
 | `status.destinationCategory` | string |  |  | `alert`, `pipeline` | Automatically determined category based on type and destinationTypeName. |
+| `status.endpoint` | string |  |  |  | Normalized Config endpoint of the server the destination was written to; deletion never reaches another server. |
 | `status.lastSyncTime` | string |  |  |  |  |
 | `status.observedGeneration` | integer (int64) |  |  |  |  |
-| `status.organization` | string |  |  |  | Organization where the destination was created. |
+| `status.organization` | string |  |  |  | Organization the destination was last written to successfully. |

@@ -78,6 +78,10 @@ type OpenObserveFunctionStatus struct {
 	// +optional
 	Organization string `json:"organization,omitempty"`
 
+	// Endpoint is the normalized Config endpoint of the server the function was written to; deletion never reaches another server
+	// +optional
+	Endpoint string `json:"endpoint,omitempty"`
+
 	// LastSyncTime is the last time the function was synced with OpenObserve
 	LastSyncTime *metav1.Time `json:"lastSyncTime,omitempty"`
 

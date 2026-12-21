@@ -125,6 +125,10 @@ type OpenObserveStreamStatus struct {
 	// +optional
 	Organization string `json:"organization,omitempty"`
 
+	// Endpoint is the normalized Config endpoint of the server the stream was written to; deletion never reaches another server
+	// +optional
+	Endpoint string `json:"endpoint,omitempty"`
+
 	// Adopted is true when the stream existed before the resource and was taken over with spec.adopt
 	// +optional
 	Adopted bool `json:"adopted,omitempty"`

@@ -22,6 +22,11 @@ afterwards. It needs OpenObserve v1.0.0 or later.
 
 `spec.name` is immutable: to rename a template, create a new resource and
 delete the old one. A template cannot be deleted while a `Destination` uses it.
+Deletion removes only what the last successful write created or adopted, in
+the organization and on the server (`status.organization`, `status.endpoint`)
+it was written to: a rejected adoption or organization move grants nothing,
+and after the `Config` points at another server the template there is synced as a
+new one while the old server's is left in place.
 
 Short names: {{ range $i, $n := .ShortNames }}{{ if $i }}, {{ end }}`{{ $n }}`{{ end }}. Scope: {{ .Scope }}.
 
