@@ -136,6 +136,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   chart ships `values-production.yaml` with these and the other hardened settings, and its install notes print a
   one-line hint while `rbac.secretsClusterWide` is true. No default or RBAC rule changed.
 
+### CRD validation without the webhook
+
+- **Every CRD requires `spec`.** Removing `spec` (for example a merge patch with `spec: null`) skipped every rule
+  under it, so with the webhook disabled a `Stream` could be renamed by clearing and restoring its spec, and a
+  `Config` with no spec was accepted. Such a create or update is now refused with `spec: Required value`.
+- **An immutable optional field can no longer be cleared and set again.** A `self == oldSelf` rule only runs
+  while both versions set the field, so `spec.org` (on every kind that has it), and `FleetConfig`'s `configId` and
+  `description` and `IngestionToken`'s `description` could be changed by removing them first. `spec` now refuses
+  adding or removing them after creation (`spec.org cannot be added or removed; ...`).
+
 ## [2.0.0] - UNRELEASED
 
 The operator is open source under the Apache License 2.0 and now works with

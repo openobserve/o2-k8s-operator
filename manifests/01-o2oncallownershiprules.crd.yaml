@@ -19,9 +19,14 @@ spec:
     schema:
       openAPIV3Schema:
         type: object
+        required:
+        - spec
         properties:
           spec:
             type: object
+            x-kubernetes-validations:
+            - rule: has(self.org) == has(oldSelf.org)
+              message: spec.org cannot be added or removed; create a new OncallOwnershipRule instead
             required:
             - configRef
             - dimensions

@@ -19,6 +19,8 @@ spec:
     schema:
       openAPIV3Schema:
         type: object
+        required:
+        - spec
         description: Syncs the PrometheusRule objects it selects into OpenObserve alerts. The PrometheusRules are read, never written.
         properties:
           spec:
