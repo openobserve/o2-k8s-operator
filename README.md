@@ -48,7 +48,7 @@ The plain-manifest install keeps working in this release and will be deprecated
 in a future one. With [cert-manager](https://cert-manager.io) in the cluster:
 
 ```bash
-kubectl apply -f https://github.com/openobserve/o2-k8s-operator/releases/download/v2.0.0/install.yaml
+kubectl apply -f https://github.com/openobserve/o2-k8s-operator/releases/download/v2.0.1/install.yaml
 kubectl -n o2operator patch configmap openobserve-operator-config --type merge \
   -p '{"data":{"O2_ALLOWED_ENDPOINTS":"https://openobserve.example.com"}}'
 kubectl -n o2operator rollout restart deployment/openobserve-operator
@@ -60,8 +60,8 @@ generates the webhook certificate itself. See
 [Upgrading](docs/guides/upgrading.md#moving-from-the-manifests-to-helm) to move
 an existing install to Helm.
 
-Images are published to `ghcr.io/openobserve/o2-k8s-operator` and
-`public.ecr.aws/zinclabs/o2operator` for `linux/amd64` and `linux/arm64`.
+Images are published to `ghcr.io/openobserve/o2-k8s-operator` for `linux/amd64` and
+`linux/arm64`, tagged with the release version (`vX.Y.Z`) and `latest`.
 
 ## Quick start
 
@@ -139,7 +139,7 @@ example against a live OpenObserve.
 | `Config` | Connection and credentials for one OpenObserve organization | [config](docs/resources/config.md) |
 | `Alert` | Real-time and scheduled alerts (SQL, PromQL, custom conditions) | [alert](docs/resources/alert.md) |
 | `AlertTemplate` | Notification templates | [alert_template](docs/resources/alert_template.md) |
-| `Destination` | Alert destinations (HTTP, email, SNS) and pipeline destinations | [destination](docs/resources/destination.md) |
+| `Destination` | Alert destinations (HTTP, email, SNS); pipeline destinations are not managed yet, see the [support matrix](docs/guides/support-matrix.md) | [destination](docs/resources/destination.md) |
 | `Function` | VRL functions | [function](docs/resources/function.md) |
 | `Pipeline` | Real-time and scheduled pipelines | [pipeline](docs/resources/pipeline.md) |
 | `Dashboard` | Dashboards, placed in a folder | [dashboard](docs/resources/dashboard.md) |

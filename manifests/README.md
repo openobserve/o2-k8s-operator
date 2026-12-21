@@ -26,7 +26,7 @@ Kubernetes manifests for the operator. The numbered files are the sources;
 - **With cert-manager**: apply the `install.yaml` attached to a
   [release](https://github.com/openobserve/o2-k8s-operator/releases). It sets the
   operator image to the release tag. The `install.yaml` in this directory uses
-  the image in `03-deployment.yaml` (`public.ecr.aws/zinclabs/o2operator:latest`).
+  the image in `03-deployment.yaml` (`ghcr.io/openobserve/o2-k8s-operator:latest`).
 - **Without cert-manager**: run `./deploy.sh` from the repository root. It
   generates the webhook certificate and works on a temporary copy of these files.
 

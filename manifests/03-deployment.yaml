@@ -51,7 +51,7 @@ spec:
       containers:
       - name: manager
         # Use specific version tag for production
-        image: public.ecr.aws/zinclabs/o2operator:latest
+        image: ghcr.io/openobserve/o2-k8s-operator:latest
         imagePullPolicy: Always  # More efficient for tagged versions
         command:
         - /manager
