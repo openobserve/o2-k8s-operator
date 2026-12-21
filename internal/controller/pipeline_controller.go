@@ -467,8 +467,8 @@ func (r *PipelineReconciler) deleteExternalPipeline(ctx context.Context, pipelin
 
 	listResp, err := o2Client.ListPipelines(ctx, org)
 	if err != nil {
-		log.Error(err, "Failed to list pipelines for deletion, skipping")
-		return nil
+		// Only a successful list proves the pipeline is gone; until then the finalizer stays.
+		return fmt.Errorf("failed to list pipelines to find the one to delete: %w", err)
 	}
 
 	pipelineID := pipelineIDToDelete(listResp.List, pipeline.Status.OpenObservePipelineID, pipeline.Spec.Name)

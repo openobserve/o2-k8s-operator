@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -170,6 +171,32 @@ func TestServiceAccountRotationRetriedAfterAFailedSecretWriteDeliversTheNewToken
 	if ready == nil || ready.Status != metav1.ConditionTrue || got.Status.TokenRotation != 1 || token != fmt.Sprintf("SATOKEN%d", puts.Load()+1) {
 		t.Fatalf("Ready must wait for the Secret to hold the current token: Ready %+v, rotation %d, PUTs %d, Secret token %s",
 			ready, got.Status.TokenRotation, puts.Load(), token)
+	}
+}
+
+func TestAdoptedServiceAccountWithoutATokenIsNotReady(t *testing.T) {
+	sa := newServiceAccount()
+	sa.UID, sa.Spec.Adopt = "uid-1", true
+	k8s, _ := identityFixture(t, true, map[string]http.HandlerFunc{
+		"GET /api/organizations":                           answer(orgsBody),
+		"GET /api/default/service_accounts":                answer(`{"data":[{"email":"ci@example.com","first_name":"CI","role":"service_account"}]}`),
+		"PUT /api/default/service_accounts/ci@example.com": answer(`{"token":"SATOKEN2","user":"ci@example.com"}`),
+	}, sa)
+	r := &ServiceAccountReconciler{Client: k8s, Scheme: k8s.Scheme()}
+	got := &o2operator.OpenObserveServiceAccount{}
+	ready := identityReconcile(t, k8s, r, got)
+	if ready == nil || ready.Status != metav1.ConditionFalse || ready.Reason != "TokenUnavailable" || !strings.Contains(ready.Message, "spec.rotateToken") {
+		t.Fatalf("an adopted account whose token cannot be delivered must not be Ready: %+v", ready)
+	}
+	if err := k8s.Get(context.Background(), types.NamespacedName{Namespace: "ns", Name: "ci-creds"}, &corev1.Secret{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("no Secret can be written without a token: %v", err)
+	}
+	got.Spec.RotateToken, got.Generation = 1, 2
+	if err := k8s.Update(context.Background(), got); err != nil {
+		t.Fatal(err)
+	}
+	if ready := identityReconcile(t, k8s, r, got); ready == nil || ready.Reason != "TokenRotated" || string(secretData(t, k8s, "ci-creds")["token"]) != "SATOKEN2" {
+		t.Fatalf("raising spec.rotateToken must deliver a token: %+v", ready)
 	}
 }
 

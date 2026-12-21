@@ -279,9 +279,17 @@ func (r *FunctionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		if function.Status.OpenObserveFunctionID == "" {
 			// Check if a function with this name already exists
 			log.Info("Checking for existing function", "functionName", function.Spec.Name, "organization", org)
-			_, err := o2Client.GetFunctionByName(ctx, org, function.Spec.Name)
+			exists, err := functionExists(ctx, o2Client, org, function.Spec.Name)
 			if err != nil {
-				// Function doesn't exist, create it
+				// Only a successful lookup proves the name is free; creating on a failed one can collide with a function it never saw.
+				r.setCondition(function, "Ready", metav1.ConditionFalse, "LookupFailed", err.Error())
+				function.Status.LastError = err.Error()
+				if updateErr := r.updateStatusSafely(ctx, function); updateErr != nil {
+					log.Error(updateErr, "Failed to update status")
+				}
+				return ctrl.Result{}, err
+			}
+			if !exists {
 				log.Info("Creating new function", "functionName", function.Spec.Name, "organization", org)
 				if err := o2Client.CreateFunction(ctx, org, function); err != nil {
 					log.Error(err, "Failed to create function in OpenObserve")
@@ -547,6 +555,20 @@ func (r *FunctionReconciler) SetupWithManager(mgr ctrl.Manager) error {
 			MaxConcurrentReconciles: concurrency,
 		}).
 		Complete(r)
+}
+
+// functionExists reports whether org holds a function named name; a failed list is an error, never an absence.
+func functionExists(ctx context.Context, c *openobserve.Client, org, name string) (bool, error) {
+	list, err := c.ListFunctions(ctx, org)
+	if err != nil {
+		return false, fmt.Errorf("failed to look up function %s: %w", name, err)
+	}
+	for _, f := range list.List {
+		if f.Name == name {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // functionTestPassed reports whether spec.test passed, or could not run on the server, for the current generation.

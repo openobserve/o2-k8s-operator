@@ -67,6 +67,17 @@ func (c *Client) SaveFolder(ctx context.Context, org, folderType, folderID, name
 			out.FolderID = got.FolderID
 		}
 	}
+	if out.FolderID == "" {
+		// A create answered without an ID is read back by name, so the caller never records a folder it cannot address.
+		created, err := c.GetFolderByName(ctx, org, folderType, name)
+		if err != nil {
+			return nil, fmt.Errorf("folder %q was created but its ID cannot be read back: %w", name, err)
+		}
+		if created == nil || created.FolderID == "" {
+			return nil, fmt.Errorf("folder %q was created but OpenObserve returned no ID for it", name)
+		}
+		out.FolderID = created.FolderID
+	}
 	return out, nil
 }
 

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -53,7 +54,8 @@ func (r *RoleReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 	if err != nil {
 		return ctrl.Result{}, identityFail(ctx, r.Client, role, reason, err)
 	}
-	if role.Status.Organization != "" && role.Status.ObservedGeneration == role.Generation && !resyncDue(role.Status.LastSyncTime, r.ResyncInterval) {
+	if role.Status.Organization != "" && role.Status.ObservedGeneration == role.Generation && meta.IsStatusConditionTrue(role.Status.Conditions, "Ready") &&
+		!resyncDue(role.Status.LastSyncTime, r.ResyncInterval) {
 		return resyncResult(r.ResyncInterval), nil
 	}
 	action, err := r.write(ctx, role, o2, org)

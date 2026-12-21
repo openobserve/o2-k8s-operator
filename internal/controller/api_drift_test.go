@@ -579,3 +579,31 @@ func TestPipelineDeleteRemovesOnlyItsOwnPipeline(t *testing.T) {
 		t.Fatalf("expected only P2 deleted, calls %+v", o2.calls)
 	}
 }
+
+func TestPipelineDeleteKeepsTheFinalizerWhenTheListFails(t *testing.T) {
+	now := metav1.Now()
+	pipeline := &o2operator.OpenObservePipeline{
+		ObjectMeta: metav1.ObjectMeta{Name: "p", Namespace: "ns", DeletionTimestamp: &now, Finalizers: []string{pipelineFinalizer}},
+		Spec: o2operator.OpenObservePipelineSpec{ConfigRef: o2operator.ConfigReference{Name: "o2"}, Name: "p1",
+			Source: o2operator.PipelineSource{StreamName: "app", StreamType: "logs"}},
+		Status: o2operator.OpenObservePipelineStatus{OpenObservePipelineID: "P1", Organization: "default"},
+	}
+	k8s, o2 := driftFixture(t, map[string]http.HandlerFunc{
+		"GET /api/default/pipelines": func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+		},
+		"DELETE /api/default/pipelines/P1": answer(`{}`),
+	}, pipeline)
+	r := &PipelineReconciler{Client: k8s, Scheme: k8s.Scheme(), Recorder: record.NewFakeRecorder(10)}
+	key := types.NamespacedName{Name: "p", Namespace: "ns"}
+	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: key}); err == nil {
+		t.Fatal("a failed pipeline list must be returned for a retry")
+	}
+	got := &o2operator.OpenObservePipeline{}
+	if err := k8s.Get(context.Background(), key, got); err != nil || len(got.Finalizers) != 1 {
+		t.Fatalf("the finalizer must stay until the pipeline is known to be gone: %v %v", err, got.Finalizers)
+	}
+	if o2.count("DELETE", "/api/default/pipelines/P1") != 0 {
+		t.Fatal("nothing is deleted while the pipeline cannot be found")
+	}
+}

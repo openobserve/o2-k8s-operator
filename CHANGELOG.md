@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A failed lookup is retried, never taken as "not found".** A `Dashboard`, `Alert` or `Function` without a recorded
+  ID created a new object when the same-name lookup failed (for example with HTTP 503), which could duplicate an
+  existing one. It now reports `LookupFailed` and retries; only a successful lookup allows a create.
+- **A `Pipeline` keeps its finalizer when the pipeline list fails.** Deleting the resource while the list endpoint
+  failed removed the finalizer without deleting the remote pipeline. The error is now retried like a failed delete.
+- **A `Folder` created with an empty response records its ID.** A server that answered the create with an empty body
+  left the folder `Ready` without an ID, and the next sync reported its own folder as `FolderExists`. The ID is now
+  read back by name.
+- **A `Folder`, `Dashboard`, `Alert` or `AlertTemplate` keeps the object it created when a concurrent edit conflicts
+  with the status write.** The new ID, or the template's organization and endpoint, was dropped, so deleting the
+  resource before the next sync left the dashboard, alert or template behind in OpenObserve. The write is now retried
+  on a fresh read.
+- **A failed `Folder`, `Dashboard`, `Alert`, `AlertTemplate`, `IngestionToken`, `OpenObserveServiceAccount`,
+  `OpenObserveRole` or `OpenObserveGroup` recovers with `RESYNC_INTERVAL_SECONDS=0`.** After a `Config` error or
+  removed identity consent, an unchanged resource stayed `Ready=False` after the cause was fixed; one that is not
+  `Ready` is now synced again.
+- **An adopted `OpenObserveServiceAccount` whose token OpenObserve does not return is not `Ready`.** It reported
+  `Adopted` without writing `spec.tokenSecretRef`; it now reports `TokenUnavailable` until `spec.rotateToken` is
+  raised to issue a token.
+
 ## [2.0.0] - 2026-12-21
 
 The operator is open source under the Apache License 2.0 and now works with

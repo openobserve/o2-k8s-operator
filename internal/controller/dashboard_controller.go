@@ -226,7 +226,7 @@ func (r *DashboardReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 
 	// Check if dashboard needs to be synced (created or updated)
 	needsSync := dashboard.Status.DashboardID == "" || dashboard.Status.ObservedGeneration != dashboard.Generation ||
-		resyncDue(dashboard.Status.LastSyncTime, r.ResyncInterval)
+		!meta.IsStatusConditionTrue(dashboard.Status.Conditions, "Ready") || resyncDue(dashboard.Status.LastSyncTime, r.ResyncInterval)
 
 	if needsSync {
 		// Create or update dashboard in OpenObserve
@@ -235,8 +235,8 @@ func (r *DashboardReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 			log.Info("Checking for existing dashboard by title", "title", dashboard.Spec.Title, "organization", org, "orgName", orgName, "folder", folderName, "folderID", folderID)
 			existing, err := o2Client.GetDashboardByTitle(ctx, org, folderID, dashboard.Spec.Title)
 			if err != nil {
-				log.Error(err, "Failed to check for existing dashboard by title")
-				// Continue with creation attempt
+				// Only a successful lookup proves the title is free; creating on a failed one can duplicate the dashboard.
+				return r.failSync(ctx, dashboard, "LookupFailed", err)
 			}
 
 			if existing != nil {
@@ -345,20 +345,10 @@ func (r *DashboardReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 			}
 		}
 
-		// Fetch fresh resource before updating status to avoid conflicts
-		fresh := &o2operator.OpenObserveDashboard{}
-		if err := r.Get(ctx, types.NamespacedName{Name: dashboard.Name, Namespace: dashboard.Namespace}, fresh); err != nil {
-			log.Error(err, "Failed to fetch fresh resource")
-			return ctrl.Result{}, err
-		}
-
-		// Update status on fresh resource
-		fresh.Status = dashboard.Status
-		if err := r.Status().Update(ctx, fresh); err != nil {
-			if errors.IsConflict(err) {
-				log.Info("Conflict updating status, will retry")
-				return ctrl.Result{RequeueAfter: time.Second}, nil
-			}
+		// A lost write of a just-created dashboard's ID would leave it unowned, so a conflict is retried on a fresh read.
+		if err := writeStatusRetrying(ctx, r.Client, dashboard, func(fresh client.Object) {
+			fresh.(*o2operator.OpenObserveDashboard).Status = dashboard.Status
+		}); err != nil {
 			log.Error(err, "Failed to update status")
 			return ctrl.Result{}, err
 		}
