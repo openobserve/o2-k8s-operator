@@ -190,3 +190,23 @@ func TestDestinationURLInsideWhitespaceIsRedacted(t *testing.T) {
 		}
 	}
 }
+
+func TestCanonicalEndpoint(t *testing.T) {
+	cases := map[string]string{
+		"https://O2.example":            "https://o2.example",
+		"https://o2.example/":           "https://o2.example",
+		"https://o2.example:443":        "https://o2.example",
+		"HTTPS://o2.example:443/":       "https://o2.example",
+		"http://o2.example:80/base/":    "http://o2.example/base",
+		"https://o2.example:5080":       "https://o2.example:5080",
+		"http://o2.example:443":         "http://o2.example:443",
+		"https://[::1]:443":             "https://[::1]",
+		"https://[::1]:5080/":           "https://[::1]:5080",
+		" https://o2.example/base/api/": "https://o2.example/base/api",
+	}
+	for in, want := range cases {
+		if got := CanonicalEndpoint(in); got != want {
+			t.Errorf("CanonicalEndpoint(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

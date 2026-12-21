@@ -7,6 +7,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **A credentials Secret with an empty `username`, `password` or `token` is refused.** The key only had to be present,
+  so an empty value built a client that sent requests without credentials. Admission now refuses such a `Config`, and
+  an existing one reports `Ready=False` naming the Secret and key; the resources that use it send nothing, and a
+  resource deleted meanwhile keeps its finalizer until the credentials are usable.
+
+### Fixed
+
+- **A failed lookup is retried, never taken as "not found".** A `Dashboard`, `Alert` or `Function` without a recorded
+  ID created a new object when the same-name lookup failed (for example with HTTP 503), which could duplicate an
+  existing one. It now reports `LookupFailed` and retries; only a successful lookup allows a create.
+- **A `Pipeline` keeps its finalizer when the pipeline list fails.** Deleting the resource while the list endpoint
+  failed removed the finalizer without deleting the remote pipeline. The error is now retried like a failed delete.
+- **A `Folder` created with an empty response records its ID.** A server that answered the create with an empty body
+  left the folder `Ready` without an ID, and the next sync reported its own folder as `FolderExists`. The ID is now
+  read back by name.
+- **A `Folder`, `Dashboard`, `Alert` or `AlertTemplate` keeps the object it created when a concurrent edit conflicts
+  with the status write.** The new ID, or the template's organization and endpoint, was dropped, so deleting the
+  resource before the next sync left the dashboard, alert or template behind in OpenObserve. The write is now retried
+  on a fresh read.
+- **A failed `Folder`, `Dashboard`, `Alert`, `AlertTemplate`, `IngestionToken`, `OpenObserveServiceAccount`,
+  `OpenObserveRole` or `OpenObserveGroup` recovers with `RESYNC_INTERVAL_SECONDS=0`.** After a `Config` error or
+  removed identity consent, an unchanged resource stayed `Ready=False` after the cause was fixed; one that is not
+  `Ready` is now synced again.
+- **An adopted `OpenObserveServiceAccount` whose token OpenObserve does not return is not `Ready`.** It reported
+  `Adopted` without writing `spec.tokenSecretRef`; it now reports `TokenUnavailable` until `spec.rotateToken` is
+  raised to issue a token.
+- **The `Pipeline` cluster duplicate check compares the server and organization each pipeline really uses.** An
+  omitted `configRef.namespace` now resolves to the pipeline's own namespace, so two namespace-local `Config`s on
+  different servers no longer reject each other's pipelines; an omitted `spec.org` resolves to the `Config`'s
+  organization, so a duplicate between a pipeline that inherits it and one that names it is caught; two `Config`s on
+  the same endpoint count as one server; and an omitted `source.streamType` counts as `logs`.
+- **Organization singletons treat `https://host` and `https://host:443` as one server.** Admission and reconciliation
+  share one endpoint normaliser that also drops the scheme's default port, so a second `OrgSettings` (or other
+  singleton) on the same organization through an equivalent endpoint is refused. A `status.endpoint` recorded with the
+  default port still matches its `Config`, so upgrading does not re-create synced objects.
+- **`UpdateDashboardRaw` and `UpdatePipelineRaw` keep large integers exact.** The body was decoded into floats, so
+  integers above 2^53 (for example nanosecond timestamps) were rounded; the members are now passed through unchanged.
+- **`Client.Do` stops an in-flight request when its context is canceled.** The context was only used for rate-limit
+  waits; it now also bounds the HTTP exchange, together with the request's own context.
+- **A PromQL alert in rule mode no longer gets advice to set `promqlCondition`.** Rule mode sends no value comparison,
+  so the warning about `operator` and `threshold` did not apply.
+- **`kubectl get functions -o wide` no longer has a `Dependencies` column.** It was declared an integer but selected
+  the dependency objects, which the API server cannot print as a count, so it showed nothing useful. The
+  dependencies stay in `status.dependencies` (`kubectl get function <name> -o yaml`).
+
 ## [2.0.0] - 2026-12-21
 
 The operator is open source under the Apache License 2.0 and now works with

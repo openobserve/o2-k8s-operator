@@ -14,7 +14,9 @@ log in to it. Every other resource names a `Config` in `spec.configRef`.
 The credentials come from a Secret in the `Config`'s own namespace. With
 `credentialsSecretRef.key: token` the Secret needs `username` (the service
 account email) and `token`; with `password`, `username` or no key it needs
-`username` and `password`. Both are sent with HTTP Basic authentication. A
+`username` and `password`. Both are sent with HTTP Basic authentication, and
+neither may be empty: a present but empty value is refused by admission, and an
+existing `Config` reports `Ready=False` naming the Secret and key. A
 Secret value that still holds `REDACTED_BY_O2_EXPORT` is never sent: the
 `Config` reports `Ready=False` with reason `UnresolvedCredentials` naming the
 Secret and key, and the resources that use it send nothing either.

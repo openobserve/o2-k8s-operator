@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -71,6 +72,7 @@ func (r *GroupReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		return ctrl.Result{}, identityFail(ctx, r.Client, g, "RoleRefInvalid", err)
 	}
 	if g.Status.Organization != "" && g.Status.ObservedGeneration == g.Generation && slices.Equal(g.Status.ResolvedRoles, roles) &&
+		meta.IsStatusConditionTrue(g.Status.Conditions, "Ready") &&
 		!resyncDue(g.Status.LastSyncTime, r.ResyncInterval) {
 		return resyncResult(r.ResyncInterval), nil
 	}

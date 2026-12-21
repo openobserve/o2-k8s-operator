@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"net/url"
 	"regexp"
 	"strings"
 
@@ -97,7 +96,7 @@ func (v *OrgValidator) Handle(ctx context.Context, req admission.Request) admiss
 		return admission.Denied(fmt.Sprintf("OpenObserveConfig error: %v", err))
 	}
 	if v.newList != nil && req.Operation == "CREATE" {
-		holder, err := v.holder(ctx, obj, orgWebhookEndpoint(config.Spec.Endpoint), orgFirst(specOrg, config.Spec.Organization))
+		holder, err := v.holder(ctx, obj, openobserve.CanonicalEndpoint(config.Spec.Endpoint), orgFirst(specOrg, config.Spec.Organization))
 		if err != nil {
 			return admission.Errored(http.StatusInternalServerError, err)
 		}
@@ -150,11 +149,11 @@ func (v *OrgValidator) key(ctx context.Context, o orgWebhookSingleton) (string, 
 		}
 		config := &o2operator.OpenObserveConfig{}
 		if err := v.Client.Get(ctx, types.NamespacedName{Namespace: ns, Name: ref.Name}, config); err == nil {
-			endpoint = orgFirst(endpoint, orgWebhookEndpoint(config.Spec.Endpoint))
+			endpoint = orgFirst(endpoint, openobserve.CanonicalEndpoint(config.Spec.Endpoint))
 			org = orgFirst(org, specOrg, config.Spec.Organization)
 		}
 	}
-	return endpoint, orgFirst(org, specOrg)
+	return openobserve.CanonicalEndpoint(endpoint), orgFirst(org, specOrg)
 }
 
 // orgWebhookSingleton is the view of a singleton the one-per-organization check reads.
@@ -459,16 +458,6 @@ func orgWebhookConsented(config *o2operator.OpenObserveConfig) bool {
 		}
 	}
 	return false
-}
-
-// orgWebhookEndpoint normalizes an endpoint exactly as the controller does: lowercase scheme and host, no trailing slash.
-func orgWebhookEndpoint(raw string) string {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Host == "" {
-		return strings.TrimRight(strings.ToLower(strings.TrimSpace(raw)), "/")
-	}
-	u.Scheme, u.Host = strings.ToLower(u.Scheme), strings.ToLower(u.Host)
-	return strings.TrimRight(u.String(), "/")
 }
 
 func orgFirst(vs ...string) string {

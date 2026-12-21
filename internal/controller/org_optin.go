@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"reflect"
 	"sort"
 	"strings"
@@ -106,7 +105,7 @@ func (r *OrgSingletonReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	if err != nil {
 		return r.stop(ctx, obj, reason, err)
 	}
-	endpoint := orgNormalizeEndpoint(config.Spec.Endpoint)
+	endpoint := openobserve.CanonicalEndpoint(config.Spec.Endpoint)
 	preOrg := firstNonEmpty(st.Organization, specOrg, config.Spec.Organization)
 	if err := r.checkSingleton(ctx, obj, endpoint, preOrg); err != nil {
 		return r.stop(ctx, obj, "DuplicateSingleton", err)
@@ -386,16 +385,6 @@ func orgConnect(ctx context.Context, c client.Reader, config *o2operator.OpenObs
 	return o2, org, "", nil
 }
 
-// orgNormalizeEndpoint lowercases the scheme and host and strips a trailing slash, so one server has one key.
-func orgNormalizeEndpoint(raw string) string {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Host == "" {
-		return strings.TrimRight(strings.ToLower(strings.TrimSpace(raw)), "/")
-	}
-	u.Scheme, u.Host = strings.ToLower(u.Scheme), strings.ToLower(u.Host)
-	return strings.TrimRight(u.String(), "/")
-}
-
 // orgSingletonKey is the (endpoint, organization) an object manages; ok is false when its Config cannot be read.
 func orgSingletonKey(ctx context.Context, c client.Reader, obj orgSingleton) (string, string, bool) {
 	ref, specOrg, _ := obj.SingletonRef()
@@ -408,7 +397,7 @@ func orgSingletonKey(ctx context.Context, c client.Reader, obj orgSingleton) (st
 		}
 		config := &o2operator.OpenObserveConfig{}
 		if err := c.Get(ctx, types.NamespacedName{Namespace: ns, Name: ref.Name}, config); err == nil {
-			endpoint = firstNonEmpty(endpoint, orgNormalizeEndpoint(config.Spec.Endpoint))
+			endpoint = firstNonEmpty(endpoint, openobserve.CanonicalEndpoint(config.Spec.Endpoint))
 			org = firstNonEmpty(org, specOrg, config.Spec.Organization)
 		}
 	}
@@ -416,7 +405,7 @@ func orgSingletonKey(ctx context.Context, c client.Reader, obj orgSingleton) (st
 	if endpoint == "" || org == "" {
 		return "", "", false
 	}
-	return endpoint, strings.ToLower(org), true
+	return openobserve.CanonicalEndpoint(endpoint), strings.ToLower(org), true
 }
 
 // orgSingletonHolder returns another object of the kind holding (endpoint, org): the oldest one older than self when
@@ -436,7 +425,7 @@ func orgSingletonHolder(ctx context.Context, c client.Reader, list client.Object
 			continue
 		}
 		e, g, ok := orgSingletonKey(ctx, c, o)
-		if !ok || e != endpoint || g != strings.ToLower(org) {
+		if !ok || e != openobserve.CanonicalEndpoint(endpoint) || g != strings.ToLower(org) {
 			continue
 		}
 		if olderOnly && !orgOlder(o, self) {

@@ -137,3 +137,17 @@ func TestPipelineLegacyFrequencyAcceptedWithWarning(t *testing.T) {
 		t.Fatalf("cron without an expression must be rejected, got %v", errs)
 	}
 }
+
+func TestPromQLConditionWarningSkipsRuleMode(t *testing.T) {
+	alert := newCustomAlert("")
+	alert.Spec.StreamType = "metrics"
+	alert.Spec.QueryCondition = v1.QueryCondition{Type: "promql", PromQL: "up == 0"}
+	if got := strings.Join(alertWarnings(alert), "\n"); !strings.Contains(got, "promqlCondition is not set") {
+		t.Fatalf("a value-comparison PromQL alert without promqlCondition must warn, got %q", got)
+	}
+	ruleMode := true
+	alert.Spec.QueryCondition.PromQLRuleMode = &ruleMode
+	if got := alertWarnings(alert); len(got) != 0 {
+		t.Fatalf("rule mode sends no value comparison, so it must not get threshold advice: %v", got)
+	}
+}

@@ -38,6 +38,9 @@ OpenObserve identity that signs in with a token.
 - `email` cannot change; OpenObserve stores it lowercased and compares it
   ignoring case. An existing account is reported as `ServiceAccountExists` until
   `spec.adopt: true`; system accounts are never managed (`SystemAccount`).
+  When OpenObserve does not return an adopted account's token, no Secret is
+  written and the resource reports `TokenUnavailable`; raise
+  `spec.rotateToken` to issue a token (the current one stops working).
 - Deleting the resource deletes the account, which revokes its token; the Secret
   goes with the resource. While the `Config` is not `Ready`, deletion waits;
   only a deleted `Config` or credentials Secret lets it go without deleting.

@@ -124,7 +124,9 @@ func alertWarnings(alert *o2operator.OpenObserveAlert) []string {
 	if alert.Spec.RowTemplateType == "json" {
 		warnings = append(warnings, `spec.rowTemplateType "json" is deprecated; it is sent as "Json"`)
 	}
-	if alert.Spec.QueryCondition.Type == "promql" && alert.Spec.QueryCondition.PromQLCondition == nil {
+	qc := alert.Spec.QueryCondition
+	ruleMode := qc.PromQLRuleMode != nil && *qc.PromQLRuleMode
+	if qc.Type == "promql" && qc.PromQLCondition == nil && !ruleMode {
 		warnings = append(warnings, "spec.queryCondition.promqlCondition is not set: triggerCondition.operator and "+
 			"threshold are sent as the PromQL value comparison; set promqlCondition to make this explicit")
 	}

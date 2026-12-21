@@ -62,6 +62,7 @@ Whoever may create these kinds in a namespace can mint credentials with the
 | `IngestionTokenExists` / `ServiceAccountExists` / `RoleExists` / `GroupExists` | The name exists; set `spec.adopt: true` |
 | `DefaultToken` | The organization's default ingestion token; needs `adopt` |
 | `SelfReference` | The service account is the `Config`'s own account |
+| `TokenUnavailable` | OpenObserve did not return the service account's token, so `tokenSecretRef` was not written; raise `spec.rotateToken` to issue one |
 | `SystemAccount` | OpenObserve's system service accounts cannot be managed |
 | `RoleRefNotReady` | A group's `roleRefs` names a role that is missing or not synced |
 | `EnterpriseRequired` / `FeatureDisabled` | Roles, groups and `customRoles` need Enterprise with OpenFGA |

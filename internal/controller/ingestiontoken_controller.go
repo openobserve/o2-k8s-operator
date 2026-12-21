@@ -7,6 +7,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -61,7 +62,8 @@ func (r *IngestionTokenReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	if err != nil {
 		return ctrl.Result{}, identityFail(ctx, r.Client, it, reason, err)
 	}
-	if it.Status.Organization == org && it.Status.ObservedGeneration == it.Generation && !resyncDue(it.Status.LastSyncTime, r.ResyncInterval) {
+	if it.Status.Organization == org && it.Status.ObservedGeneration == it.Generation && meta.IsStatusConditionTrue(it.Status.Conditions, "Ready") &&
+		!resyncDue(it.Status.LastSyncTime, r.ResyncInterval) {
 		return resyncResult(r.ResyncInterval), nil
 	}
 	action, err := r.write(ctx, it, o2, org)

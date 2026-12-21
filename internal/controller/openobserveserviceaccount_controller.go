@@ -10,6 +10,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -66,7 +67,8 @@ func (r *ServiceAccountReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	if err != nil {
 		return ctrl.Result{}, identityFail(ctx, r.Client, sa, reason, err)
 	}
-	if sa.Status.Organization != "" && sa.Status.ObservedGeneration == sa.Generation && !resyncDue(sa.Status.LastSyncTime, r.ResyncInterval) {
+	if sa.Status.Organization != "" && sa.Status.ObservedGeneration == sa.Generation && meta.IsStatusConditionTrue(sa.Status.Conditions, "Ready") &&
+		!resyncDue(sa.Status.LastSyncTime, r.ResyncInterval) {
 		return resyncResult(r.ResyncInterval), nil
 	}
 	action, err := r.write(ctx, sa, o2, org)
@@ -201,7 +203,8 @@ func (r *ServiceAccountReconciler) storeToken(ctx context.Context, sa *o2operato
 		token = listed
 	}
 	if token == "" {
-		return nil
+		return &blocked{"TokenUnavailable", fmt.Sprintf("OpenObserve did not return the token of service account %s, so Secret %s was not written; "+
+			"raise spec.rotateToken to issue a new token (the current one stops working)", email, ref.Name)}
 	}
 	data := map[string][]byte{key: []byte(token), userKey: []byte(email)}
 	if err := writeOwnedSecret(ctx, r.Client, r.Scheme, sa, ref.Name, map[string]string{serviceAccountSecretAnn: email}, data); err != nil {

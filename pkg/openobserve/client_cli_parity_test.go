@@ -139,3 +139,33 @@ func TestRawUpdatesRejectJSONNull(t *testing.T) {
 		}
 	}
 }
+
+func TestRawUpdateKeepsLargeIntegersExact(t *testing.T) {
+	srv, got := recordServer(t, `{}`)
+	c := NewClient(srv.URL, "u", "p", "", true)
+	ctx := context.Background()
+	v := int64(9007199254740993)
+	const big = `1700000000000000001`
+	calls := map[string]func() error{
+		"pipeline": func() error {
+			return c.UpdatePipelineRaw(ctx, "org1", "77", &v, []byte(`{"name":"p","nodes":[{"data":{"ts":`+big+`}}]}`))
+		},
+		"dashboard": func() error {
+			return c.UpdateDashboardRaw(ctx, "org1", "D1", "", "", []byte(`{"title":"x","tabs":[{"panels":[{"config":{"timestampNs":`+big+`}}]}]}`))
+		},
+	}
+	for name, call := range calls {
+		if err := call(); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if !strings.Contains(got[2], big) {
+			t.Fatalf("%s: %s changed in the raw update: %s", name, big, got[2])
+		}
+	}
+	if !strings.Contains(got[2], `"dashboardId":"D1"`) {
+		t.Fatalf("dashboardId not set: %s", got[2])
+	}
+	if err := c.UpdatePipelineRaw(ctx, "org1", "77", &v, []byte(`{"name":"p"}`)); err != nil || !strings.Contains(got[2], `"version":9007199254740993`) {
+		t.Fatalf("pipeline version not exact: %v %s", err, got[2])
+	}
+}

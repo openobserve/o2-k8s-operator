@@ -184,7 +184,7 @@ func (r *AlertTemplateReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 
 	// Check if alert template needs to be synced (created or updated)
 	needsSync := alertTemplate.Status.ObservedGeneration != alertTemplate.Generation || alertTemplate.Status.Endpoint == "" ||
-		resyncDue(alertTemplate.Status.LastSyncTime, r.ResyncInterval)
+		!meta.IsStatusConditionTrue(alertTemplate.Status.Conditions, "Ready") || resyncDue(alertTemplate.Status.LastSyncTime, r.ResyncInterval)
 
 	if needsSync {
 		// Check if an alert template with this name already exists
@@ -255,20 +255,10 @@ func (r *AlertTemplateReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 			log.Info("Alert template created successfully")
 		}
 
-		// Fetch fresh resource before updating status to avoid conflicts
-		fresh := &o2operator.OpenObserveAlertTemplate{}
-		if err := r.Get(ctx, types.NamespacedName{Name: alertTemplate.Name, Namespace: alertTemplate.Namespace}, fresh); err != nil {
-			log.Error(err, "Failed to fetch fresh resource")
-			return ctrl.Result{}, err
-		}
-
-		// Update status on fresh resource
-		fresh.Status = alertTemplate.Status
-		if err := r.Status().Update(ctx, fresh); err != nil {
-			if errors.IsConflict(err) {
-				log.Info("Conflict updating status, will retry")
-				return ctrl.Result{RequeueAfter: time.Second}, nil
-			}
+		// A lost write of the organization and endpoint just written to would keep deletion from reaching the template.
+		if err := writeStatusRetrying(ctx, r.Client, alertTemplate, func(fresh client.Object) {
+			fresh.(*o2operator.OpenObserveAlertTemplate).Status = alertTemplate.Status
+		}); err != nil {
 			log.Error(err, "Failed to update status")
 			return ctrl.Result{}, err
 		}

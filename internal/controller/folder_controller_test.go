@@ -2,7 +2,9 @@ package controller
 
 import (
 	"context"
+	"fmt"
 	"net/http"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -87,6 +89,79 @@ func TestFolderAdoptKeepsTheIconSetInTheUI(t *testing.T) {
 	put := o2.find("PUT", "/api/v2/default/folders/dashboards/OLD")
 	if len(put) != 1 || put[0].Body["icon"] != "o2:redis" || put[0].Body["description"] != "team dashboards" {
 		t.Fatalf("the update must send the spec's description and keep the server's icon, got %+v", put)
+	}
+}
+
+// folderAPI lists no folder named Team until the POST, which answers with createBody, then lists it as F1.
+func folderAPI(createBody string) map[string]http.HandlerFunc {
+	var created atomic.Bool
+	return map[string]http.HandlerFunc{
+		"GET /api/v2/default/folders/dashboards/name/Team": func(w http.ResponseWriter, r *http.Request) {
+			if !created.Load() {
+				http.NotFound(w, r)
+				return
+			}
+			fmt.Fprint(w, `{"folderId":"F1","name":"Team"}`)
+		},
+		"POST /api/v2/default/folders/dashboards": func(w http.ResponseWriter, r *http.Request) {
+			created.Store(true)
+			w.WriteHeader(http.StatusCreated)
+			fmt.Fprint(w, createBody)
+		},
+		"GET /api/v2/default/folders/dashboards/F1": answer(`{"folderId":"F1","name":"Team"}`),
+		"PUT /api/v2/default/folders/dashboards/F1": answer(`{}`),
+	}
+}
+
+func TestFolderCreatedWithAnEmptyResponseRecordsItsID(t *testing.T) {
+	k8s, _ := driftFixture(t, folderAPI(""), newFolder(false))
+	got, err := reconcileFolder(t, k8s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ready := meta.FindStatusCondition(got.Status.Conditions, "Ready"); got.Status.FolderID != "F1" || ready == nil || ready.Status != metav1.ConditionTrue {
+		t.Fatalf("an empty create response must be resolved to the new folder's ID: %q %+v", got.Status.FolderID, ready)
+	}
+	got.Generation = 2
+	if err := k8s.Update(context.Background(), got); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = reconcileFolder(t, k8s)
+	if ready := meta.FindStatusCondition(got.Status.Conditions, "Ready"); ready == nil || ready.Status != metav1.ConditionTrue {
+		t.Fatalf("the folder the operator created must stay its own: %+v", ready)
+	}
+}
+
+func TestFolderCreatedDuringAStatusRaceStaysOwned(t *testing.T) {
+	k8s, o2 := driftFixture(t, folderAPI(`{"folderId":"F1","name":"Team"}`), newFolder(false))
+	racy := statusRace(k8s, 1, nil)
+	if _, err := (&FolderReconciler{Client: racy, Scheme: k8s.Scheme()}).Reconcile(context.Background(), ctrl.Request{NamespacedName: folderKey}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := reconcileFolder(t, k8s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ready := meta.FindStatusCondition(got.Status.Conditions, "Ready"); got.Status.FolderID != "F1" || ready == nil || ready.Status != metav1.ConditionTrue {
+		t.Fatalf("the folder the operator created must stay its own: %q %+v", got.Status.FolderID, ready)
+	}
+	if o2.count("POST", "/api/v2/default/folders/dashboards") != 1 {
+		t.Fatal("the folder is created once")
+	}
+}
+
+func TestRecoveredFolderClearsItsConfigErrorWithResyncOff(t *testing.T) {
+	f := newFolder(false)
+	f.Status = o2operator.OpenObserveFolderStatus{FolderID: "F1", Organization: "default", ObservedGeneration: 1,
+		Conditions: []metav1.Condition{{Type: "Ready", Status: metav1.ConditionFalse, Reason: "ConfigError", Message: "not ready",
+			LastTransitionTime: metav1.Now()}}}
+	k8s, _ := driftFixture(t, folderAPI(""), f)
+	got, err := reconcileFolder(t, k8s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ready := meta.FindStatusCondition(got.Status.Conditions, "Ready"); ready == nil || ready.Status != metav1.ConditionTrue {
+		t.Fatalf("a recovered Config must clear the folder's failure, got %+v", ready)
 	}
 }
 
