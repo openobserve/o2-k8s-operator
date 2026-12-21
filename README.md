@@ -48,7 +48,7 @@ The plain-manifest install keeps working in this release and will be deprecated
 in a future one. With [cert-manager](https://cert-manager.io) in the cluster:
 
 ```bash
-kubectl apply -f https://github.com/openobserve/o2-k8s-operator/releases/download/v2.0.1/install.yaml
+kubectl apply -f https://github.com/openobserve/o2-k8s-operator/releases/download/v2.0.2/install.yaml
 kubectl -n o2operator patch configmap openobserve-operator-config --type merge \
   -p '{"data":{"O2_ALLOWED_ENDPOINTS":"https://openobserve.example.com"}}'
 kubectl -n o2operator rollout restart deployment/openobserve-operator

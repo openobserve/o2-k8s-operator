@@ -28,7 +28,7 @@
 #
 # Examples:
 #   ./deploy.sh                                                     # Deploy with defaults
-#   ./deploy.sh --image ghcr.io/openobserve/o2-k8s-operator --tag v2.0.1  # Deploy a specific image
+#   ./deploy.sh --image ghcr.io/openobserve/o2-k8s-operator --tag v2.0.2  # Deploy a specific image
 #   ./deploy.sh --dry-run                                          # Preview deployment
 #   ./deploy.sh --uninstall                                        # Clean uninstall
 
@@ -133,7 +133,7 @@ while [[ $# -gt 0 ]]; do
             echo "    $0"
             echo ""
             echo "  Deploy a specific image:"
-            echo "    $0 --image ghcr.io/openobserve/o2-k8s-operator --tag v2.0.1"
+            echo "    $0 --image ghcr.io/openobserve/o2-k8s-operator --tag v2.0.2"
             echo ""
             echo "  Allow Configs to use one OpenObserve:"
             echo "    $0 --allowed-endpoints https://openobserve.example.com"
