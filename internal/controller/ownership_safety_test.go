@@ -19,6 +19,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	o2operator "github.com/openobserve/o2-k8s-operator/v2/api/v1"
 )
@@ -516,5 +517,255 @@ func TestAlertDeleteDoesNotWaitForItsDestinations(t *testing.T) {
 	}
 	if err := k8s.Get(context.Background(), types.NamespacedName{Name: "a1", Namespace: "ns"}, &o2operator.OpenObserveAlert{}); !apierrors.IsNotFound(err) {
 		t.Fatalf("the finalizer must be removed: %v", err)
+	}
+}
+
+func unavailable(w http.ResponseWriter, _ *http.Request) {
+	http.Error(w, "unavailable", http.StatusServiceUnavailable)
+}
+
+func TestFailedLookupIsRetriedInsteadOfCreating(t *testing.T) {
+	dash := syncedDashboard("")
+	dash.Status = o2operator.OpenObserveDashboardStatus{Organization: "default", AppliedOrg: "default"}
+	alert := syncedAlert("")
+	alert.Status = o2operator.OpenObserveAlertStatus{}
+	fn := &o2operator.OpenObserveFunction{
+		ObjectMeta: metav1.ObjectMeta{Name: "fn", Namespace: "ns", Finalizers: []string{functionFinalizer}},
+		Spec:       o2operator.OpenObserveFunctionSpec{ConfigRef: o2operator.ConfigReference{Name: "o2"}, Name: "fn", Function: "."},
+	}
+	cases := []struct {
+		name, list, create string
+		obj                client.Object
+		r                  func(client.Client) reconcile.Reconciler
+		ready              func(client.Client) *metav1.Condition
+	}{
+		{"dashboard", "GET /api/default/dashboards", "/api/default/dashboards", dash,
+			func(c client.Client) reconcile.Reconciler { return &DashboardReconciler{Client: c, Scheme: c.Scheme()} },
+			func(c client.Client) *metav1.Condition {
+				got := &o2operator.OpenObserveDashboard{}
+				_ = c.Get(context.Background(), client.ObjectKeyFromObject(dash), got)
+				return meta.FindStatusCondition(got.Status.Conditions, "Ready")
+			}},
+		{"alert", "GET /api/v2/default/alerts", "/api/v2/default/alerts", alert,
+			func(c client.Client) reconcile.Reconciler { return &AlertReconciler{Client: c, Scheme: c.Scheme()} },
+			func(c client.Client) *metav1.Condition {
+				got := &o2operator.OpenObserveAlert{}
+				_ = c.Get(context.Background(), client.ObjectKeyFromObject(alert), got)
+				return meta.FindStatusCondition(got.Status.Conditions, "Ready")
+			}},
+		{"function", "GET /api/default/functions", "/api/default/functions", fn,
+			func(c client.Client) reconcile.Reconciler { return &FunctionReconciler{Client: c, Scheme: c.Scheme()} },
+			func(c client.Client) *metav1.Condition {
+				got := &o2operator.OpenObserveFunction{}
+				_ = c.Get(context.Background(), client.ObjectKeyFromObject(fn), got)
+				return meta.FindStatusCondition(got.Status.Conditions, "Ready")
+			}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			k8s, o2 := driftFixture(t, map[string]http.HandlerFunc{
+				"GET /api/organizations": answer(orgsBody),
+				tc.list:                  unavailable,
+				"POST " + tc.create:      answer(`{"id":"NEW","v8":{"dashboardId":"NEW"}}`),
+			}, tc.obj)
+			_, err := tc.r(k8s).Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(tc.obj)})
+			if err == nil {
+				t.Fatal("a failed lookup must be returned for a retry")
+			}
+			if n := o2.count("POST", tc.create); n != 0 {
+				t.Fatalf("a failed lookup is no evidence the name is free, yet %d creates were sent", n)
+			}
+			if ready := tc.ready(k8s); ready == nil || ready.Status != metav1.ConditionFalse || ready.Reason != "LookupFailed" {
+				t.Fatalf("Ready = %+v", ready)
+			}
+		})
+	}
+}
+
+// configErrorReady is a Ready=False ConfigError condition left by a reconcile that ran while the Config was not ready.
+var configErrorReady = []metav1.Condition{{Type: "Ready", Status: metav1.ConditionFalse, Reason: "ConfigError", Message: "not ready",
+	LastTransitionTime: metav1.Now()}}
+
+// recordEndpoint sets the status endpoint of obj to the fixture Config's server, as a sync against it would.
+func recordEndpoint(t *testing.T, k8s client.Client, obj client.Object, set func(server string)) {
+	t.Helper()
+	cfg := &o2operator.OpenObserveConfig{}
+	if err := k8s.Get(context.Background(), types.NamespacedName{Namespace: "ns", Name: "o2"}, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := k8s.Get(context.Background(), client.ObjectKeyFromObject(obj), obj); err != nil {
+		t.Fatal(err)
+	}
+	set(serverOf(cfg))
+	if err := k8s.Status().Update(context.Background(), obj); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRecoveredResourcesClearTheirConfigErrorWithResyncOff(t *testing.T) {
+	dash := syncedDashboard("")
+	dash.Generation, dash.Status.ObservedGeneration, dash.Status.AppliedOrg, dash.Status.Conditions = 1, 1, "default", configErrorReady
+	alert := syncedAlert("")
+	alert.Status.ObservedGeneration, alert.Status.AppliedOrg, alert.Status.FolderID, alert.Status.Conditions = 2, "default", "default", configErrorReady
+	dest := &o2operator.OpenObserveDestination{
+		ObjectMeta: metav1.ObjectMeta{Name: "d1", Namespace: "ns", Generation: 1, Finalizers: []string{destinationFinalizer}},
+		Spec: o2operator.OpenObserveDestinationSpec{ConfigRef: o2operator.ConfigReference{Name: "o2"}, Name: "hook",
+			Type: "http", URL: "https://example.com/hook", Template: "tmpl"},
+		Status: o2operator.OpenObserveDestinationStatus{Organization: "default", ObservedGeneration: 1, Conditions: configErrorReady},
+	}
+	tpl := &o2operator.OpenObserveAlertTemplate{
+		ObjectMeta: metav1.ObjectMeta{Name: "t1", Namespace: "ns", Generation: 1, Finalizers: []string{alertTemplateFinalizer}},
+		Spec: o2operator.OpenObserveAlertTemplateSpec{ConfigRef: o2operator.ConfigReference{Name: "o2"},
+			Name: "t1", Title: "t", Body: "{}", Type: "http"},
+		Status: o2operator.OpenObserveAlertTemplateStatus{Organization: "default", ObservedGeneration: 1, Conditions: configErrorReady},
+	}
+	api := map[string]http.HandlerFunc{
+		"GET /api/organizations":                    answer(orgsBody),
+		"GET /api/default/dashboards/D1":            answer(dashboardEnvelope),
+		"GET /api/default/dashboards":               answer(`{"dashboards":[{"dashboard_id":"D1","folder_id":"default","title":"T"}]}`),
+		"PUT /api/default/dashboards/D1":            answer(`{}`),
+		"GET /api/v2/default/alerts":                answer(`{"list":[{"alert_id":"A1","name":"a1","folder_id":"default"}]}`),
+		"GET /api/v2/default/alerts/A1":             answer(`{"id":"A1","name":"a1"}`),
+		"PUT /api/v2/default/alerts/A1":             answer(`{}`),
+		"GET /api/default/alerts/destinations/hook": answer(`{"name":"hook","type":"http","url":"https://example.com/hook","template":"tmpl"}`),
+		"PUT /api/default/alerts/destinations/hook": answer(`{}`),
+		"GET /api/default/alerts/templates/t1":      answer(`{"name":"t1","body":"{}","type":"http"}`),
+		"PUT /api/default/alerts/templates/t1":      answer(`{}`),
+	}
+	cases := []struct {
+		name     string
+		obj, got client.Object
+		endpoint func(client.Object) func(string)
+		r        func(client.Client) reconcile.Reconciler
+	}{
+		{"dashboard", dash, &o2operator.OpenObserveDashboard{}, func(o client.Object) func(string) { return func(string) {} },
+			func(c client.Client) reconcile.Reconciler { return &DashboardReconciler{Client: c, Scheme: c.Scheme()} }},
+		{"alert", alert, &o2operator.OpenObserveAlert{},
+			func(o client.Object) func(string) {
+				return func(s string) { o.(*o2operator.OpenObserveAlert).Status.Endpoint = s }
+			},
+			func(c client.Client) reconcile.Reconciler { return &AlertReconciler{Client: c, Scheme: c.Scheme()} }},
+		{"destination", dest, &o2operator.OpenObserveDestination{},
+			func(o client.Object) func(string) {
+				return func(s string) { o.(*o2operator.OpenObserveDestination).Status.Endpoint = s }
+			},
+			func(c client.Client) reconcile.Reconciler {
+				return &DestinationReconciler{Client: c, Scheme: c.Scheme()}
+			}},
+		{"alerttemplate", tpl, &o2operator.OpenObserveAlertTemplate{},
+			func(o client.Object) func(string) {
+				return func(s string) { o.(*o2operator.OpenObserveAlertTemplate).Status.Endpoint = s }
+			},
+			func(c client.Client) reconcile.Reconciler {
+				return &AlertTemplateReconciler{Client: c, Scheme: c.Scheme()}
+			}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			k8s, o2 := driftFixture(t, api, tc.obj)
+			synced := tc.obj.DeepCopyObject().(client.Object)
+			recordEndpoint(t, k8s, synced, tc.endpoint(synced))
+			if _, err := tc.r(k8s).Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(tc.obj)}); err != nil {
+				t.Fatal(err)
+			}
+			if err := k8s.Get(context.Background(), client.ObjectKeyFromObject(tc.obj), tc.got); err != nil {
+				t.Fatal(err)
+			}
+			if tc.name == "destination" && methodCount(o2, "PUT") != 0 {
+				t.Fatal("the destination must recover through its in-sync path, not a write")
+			}
+			conds := statusConditions(tc.got)
+			if ready := meta.FindStatusCondition(conds, "Ready"); ready == nil || ready.Status != metav1.ConditionTrue {
+				t.Fatalf("a recovered Config must clear the failure, got %+v", ready)
+			}
+		})
+	}
+}
+
+// statusConditions returns the status conditions of the kinds the recovery test covers.
+func statusConditions(obj client.Object) []metav1.Condition {
+	switch o := obj.(type) {
+	case *o2operator.OpenObserveDashboard:
+		return o.Status.Conditions
+	case *o2operator.OpenObserveAlert:
+		return o.Status.Conditions
+	case *o2operator.OpenObserveDestination:
+		return o.Status.Conditions
+	case *o2operator.OpenObserveAlertTemplate:
+		return o.Status.Conditions
+	}
+	return nil
+}
+
+func TestCreatedDuringAStatusRaceIsDeletedWithItsResource(t *testing.T) {
+	dash := syncedDashboard("")
+	dash.Status = o2operator.OpenObserveDashboardStatus{Organization: "default", AppliedOrg: "default"}
+	alert := syncedAlert("")
+	alert.Status = o2operator.OpenObserveAlertStatus{Organization: "default", AppliedOrg: "default"}
+	tpl := &o2operator.OpenObserveAlertTemplate{
+		ObjectMeta: metav1.ObjectMeta{Name: "t1", Namespace: "ns", Generation: 1, Finalizers: []string{alertTemplateFinalizer}},
+		Spec: o2operator.OpenObserveAlertTemplateSpec{ConfigRef: o2operator.ConfigReference{Name: "o2"},
+			Name: "t1", Title: "t", Body: "{}", Type: "http"},
+	}
+	var tplCreated atomic.Bool
+	cases := []struct {
+		name, deletePath string
+		obj, empty       client.Object
+		api              map[string]http.HandlerFunc
+		r                func(client.Client) reconcile.Reconciler
+	}{
+		{"dashboard", "/api/default/dashboards/NEW", dash,
+			&o2operator.OpenObserveDashboard{ObjectMeta: metav1.ObjectMeta{Name: "d1", Namespace: "ns"}},
+			map[string]http.HandlerFunc{
+				"GET /api/organizations":             answer(orgsBody),
+				"GET /api/default/dashboards":        answer(`{"dashboards":[]}`),
+				"POST /api/default/dashboards":       answer(`{"v8":{"dashboardId":"NEW","title":"T"},"version":8,"hash":"h1"}`),
+				"DELETE /api/default/dashboards/NEW": answer(`{}`),
+			},
+			func(c client.Client) reconcile.Reconciler { return &DashboardReconciler{Client: c, Scheme: c.Scheme()} }},
+		{"alert", "/api/v2/default/alerts/NEW", alert,
+			&o2operator.OpenObserveAlert{ObjectMeta: metav1.ObjectMeta{Name: "a1", Namespace: "ns"}},
+			map[string]http.HandlerFunc{
+				"GET /api/organizations":               answer(orgsBody),
+				"GET /api/v2/default/alerts":           answer(`{"list":[]}`),
+				"POST /api/v2/default/alerts":          answer(`{"id":"NEW"}`),
+				"DELETE /api/v2/default/alerts/NEW":    answer(`{}`),
+				"GET /api/default/alerts/destinations": answer(`[]`),
+			},
+			func(c client.Client) reconcile.Reconciler { return &AlertReconciler{Client: c, Scheme: c.Scheme()} }},
+		{"alerttemplate", "/api/default/alerts/templates/t1", tpl,
+			&o2operator.OpenObserveAlertTemplate{ObjectMeta: metav1.ObjectMeta{Name: "t1", Namespace: "ns"}},
+			map[string]http.HandlerFunc{
+				"GET /api/organizations": answer(orgsBody),
+				"GET /api/default/alerts/templates/t1": func(w http.ResponseWriter, r *http.Request) {
+					if !tplCreated.Load() {
+						http.Error(w, `{"message":"not found"}`, http.StatusNotFound)
+						return
+					}
+					fmt.Fprint(w, `{"name":"t1","body":"{}","type":"http"}`)
+				},
+				"POST /api/default/alerts/templates": func(w http.ResponseWriter, r *http.Request) {
+					tplCreated.Store(true)
+					fmt.Fprint(w, `{"code":200}`)
+				},
+				"DELETE /api/default/alerts/templates/t1": answer(`{}`),
+			},
+			func(c client.Client) reconcile.Reconciler {
+				return &AlertTemplateReconciler{Client: c, Scheme: c.Scheme()}
+			}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			k8s, o2 := driftFixture(t, tc.api, tc.obj)
+			racy := statusRace(k8s, 1, nil)
+			_, _ = tc.r(racy).Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(tc.obj)})
+			if n := methodCount(o2, "POST"); n != 1 {
+				t.Fatalf("want one create, got %d", n)
+			}
+			_ = deleteAndReconcile(t, k8s, tc.empty, tc.r(k8s))
+			if o2.count("DELETE", tc.deletePath) != 1 {
+				t.Fatalf("the object created before a status conflict must stay owned and be deleted with the resource, calls %+v", o2.calls)
+			}
+		})
 	}
 }

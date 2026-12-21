@@ -279,6 +279,72 @@ func TestIdentitySecretWriteForbiddenIsReportedBeforeAnyCreate(t *testing.T) {
 	}
 }
 
+// setIdentityConsent adds or removes the identity consent on the fixture's Config.
+func setIdentityConsent(t *testing.T, k8s client.Client, consent bool) {
+	t.Helper()
+	cfg := &o2operator.OpenObserveConfig{}
+	if err := k8s.Get(context.Background(), types.NamespacedName{Namespace: "ns", Name: "o2"}, cfg); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Annotations = map[string]string{}
+	if consent {
+		cfg.Annotations[identityConsentAnnotation] = "org, identity"
+	}
+	if err := k8s.Update(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestIdentityKindsRecoverWhenConsentIsRestoredWithResyncOff(t *testing.T) {
+	synced := []metav1.Condition{{Type: "Ready", Status: metav1.ConditionTrue, Reason: "Updated", LastTransitionTime: metav1.Now()}}
+	it := newIngestionToken()
+	it.UID, it.Status = "uid-1", o2operator.OpenObserveIngestionTokenStatus{Organization: "default", ObservedGeneration: 1, Conditions: synced}
+	sa := newServiceAccount()
+	sa.UID, sa.Status = "uid-1", o2operator.OpenObserveServiceAccountStatus{Organization: "default", ObservedGeneration: 1, Conditions: synced}
+	role := newRole()
+	role.Status = o2operator.OpenObserveRoleStatus{Organization: "default", ObservedGeneration: 1, Conditions: synced}
+	g := newGroup()
+	g.Status = o2operator.OpenObserveGroupStatus{Organization: "default", ObservedGeneration: 1, ResolvedRoles: []string{"extra"}, Conditions: synced}
+	api := map[string]http.HandlerFunc{
+		"GET /api/organizations":                     answer(orgsBody),
+		"GET /api/default/ingestion-tokens":          answer(`{"data":[{"name":"ship","token":"o2oi_X","enabled":false}]}`),
+		"GET /api/default/service_accounts":          answer(`{"data":[{"email":"ci@example.com","first_name":"CI","role":"service_account","token":"SATOKEN1"}]}`),
+		"GET /api/default/roles":                     answer(`["readers"]`),
+		"GET /api/default/roles/readers/permissions": answer(`[{"object":"stream:_all_default","permission":"AllowList"},{"object":"dashboard:d1","permission":"AllowGet"}]`),
+		"PUT /api/default/roles/readers":             answer(`{"code":200}`),
+		"GET /api/default/groups":                    answer(`["sre"]`),
+		"GET /api/default/groups/sre":                answer(`{"name":"sre","users":[],"roles":["extra"]}`),
+	}
+	cases := []struct {
+		obj, got client.Object
+		r        func(client.Client) reconcile.Reconciler
+	}{
+		{it, &o2operator.OpenObserveIngestionToken{}, func(c client.Client) reconcile.Reconciler {
+			return &IngestionTokenReconciler{Client: c, Scheme: c.Scheme()}
+		}},
+		{sa, &o2operator.OpenObserveServiceAccount{}, func(c client.Client) reconcile.Reconciler {
+			return &ServiceAccountReconciler{Client: c, Scheme: c.Scheme()}
+		}},
+		{role, &o2operator.OpenObserveRole{}, func(c client.Client) reconcile.Reconciler { return &RoleReconciler{Client: c, Scheme: c.Scheme()} }},
+		{g, &o2operator.OpenObserveGroup{}, func(c client.Client) reconcile.Reconciler { return &GroupReconciler{Client: c, Scheme: c.Scheme()} }},
+	}
+	for _, tc := range cases {
+		t.Run(fmt.Sprintf("%T", tc.obj), func(t *testing.T) {
+			k8s, _ := identityFixture(t, false, api, tc.obj)
+			if ready := identityReconcile(t, k8s, tc.r(k8s), tc.got); ready == nil || ready.Reason != "OrgWideNotAllowed" {
+				t.Fatalf("without consent: Ready = %+v", ready)
+			}
+			setIdentityConsent(t, k8s, true)
+			for range 2 {
+				_, _ = tc.r(k8s).Reconcile(context.Background(), ctrl.Request{NamespacedName: entKey})
+			}
+			if ready := identityReconcile(t, k8s, tc.r(k8s), tc.got); ready == nil || ready.Status != metav1.ConditionTrue {
+				t.Fatalf("must recover once consent is restored: Ready = %+v", ready)
+			}
+		})
+	}
+}
+
 func TestServiceAccountSecretWorksAsConfigCredentials(t *testing.T) {
 	sa := newServiceAccount()
 	sa.UID = "uid-1"

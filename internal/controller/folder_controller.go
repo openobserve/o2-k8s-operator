@@ -60,7 +60,7 @@ func (r *FolderReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 		return ctrl.Result{}, r.fail(ctx, folder, reason, err)
 	}
 	needsSync := folder.Status.FolderID == "" || folder.Status.ObservedGeneration != folder.Generation ||
-		resyncDue(folder.Status.LastSyncTime, r.ResyncInterval)
+		!meta.IsStatusConditionTrue(folder.Status.Conditions, "Ready") || resyncDue(folder.Status.LastSyncTime, r.ResyncInterval)
 	if !needsSync {
 		return resyncResult(r.ResyncInterval), nil
 	}
@@ -95,10 +95,10 @@ func (r *FolderReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 	folder.Status.ObservedGeneration = folder.Generation
 	folder.Status.LastSyncTime = &metav1.Time{Time: time.Now()}
 	r.setCondition(folder, "Ready", metav1.ConditionTrue, "Synced", fmt.Sprintf("%s folder %q synced as %s", s.Type, s.Name, saved.FolderID))
-	if err := r.Status().Update(ctx, folder); err != nil {
-		if errors.IsConflict(err) {
-			return ctrl.Result{RequeueAfter: time.Second}, nil
-		}
+	// A lost write of a just-created folder's ID would make the next pass see it as foreign.
+	if err := writeStatusRetrying(ctx, r.Client, folder, func(fresh client.Object) {
+		fresh.(*o2operator.OpenObserveFolder).Status = folder.Status
+	}); err != nil {
 		return ctrl.Result{}, err
 	}
 	log.FromContext(ctx).Info("Folder synced", "type", s.Type, "name", s.Name, "folderID", saved.FolderID)

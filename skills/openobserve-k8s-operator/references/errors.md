@@ -24,6 +24,7 @@ condition (`kubectl describe`).
 |---|---|---|
 | `ConfigNotPermitted` / `does not list namespace '...' in spec.allowedNamespaces` | `configRef` to another namespace's Config | Add the namespace to that Config's `allowedNamespaces` |
 | `OpenObserveConfig '...' is not ready` | The Config is not Ready | Fix the Config first |
+| `LookupFailed` | Looking up a same-name object before the first create failed (Dashboard, Alert, Function, Folder); nothing is created until a lookup succeeds | Fix the server or network error in the message; the operator retries |
 | `Failed to connect to OpenObserve` | Server unreachable at admission (alerts, templates, destinations) | Fix connectivity, re-apply |
 | `spec.name is the object's name in OpenObserve and cannot be changed` | Rename attempted | New resource, delete the old |
 | `UnresolvedCredentials` / `still holds REDACTED_BY_O2_EXPORT from o2 export` | A `FleetConfig`, `Destination` or `Synthetic` from `o2 export` still has a withheld credential; the operator never sends a placeholder | Put the real value (a Secret name for a Synthetic, an `${env:...}` reference in collector yaml) there, or apply the file with `o2 apply`, which keeps the server's values unless an endpoint moved or TLS got weaker (`insecure` or `skipTlsVerify` on, a `tls` block removed, another CA or server name); then put the real credentials in the file |

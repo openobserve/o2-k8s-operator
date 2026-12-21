@@ -238,7 +238,7 @@ func (r *AlertReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	// The controller will reconcile based on ReconcileInterval (default 1 minute)
 	// External deletions will be detected during update (404 error)
 	needsSync := alert.Status.OpenObserveID == "" || alert.Status.Endpoint == "" || alert.Status.ObservedGeneration != alert.Generation ||
-		alert.Status.SloID != sloID || resyncDue(alert.Status.LastSyncTime, r.ResyncInterval)
+		alert.Status.SloID != sloID || !meta.IsStatusConditionTrue(alert.Status.Conditions, "Ready") || resyncDue(alert.Status.LastSyncTime, r.ResyncInterval)
 
 	if !needsSync {
 		// Already in sync - skip unnecessary API calls
@@ -258,7 +258,8 @@ func (r *AlertReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 			log.Info("Checking for existing alert", "alertName", alert.Spec.Name, "organization", org, "folderID", folderID)
 			existing, err := o2Client.FindAlertByNameInFolder(org, folderID, alert.Spec.Name)
 			if err != nil {
-				log.Error(err, "Failed to check for existing alert")
+				// Only a successful lookup proves the name is free; creating on a failed one can duplicate the alert.
+				return r.failSync(ctx, alert, "LookupFailed", err)
 			}
 
 			if existing != nil {
@@ -387,20 +388,10 @@ func (r *AlertReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		r.checkDroppedFields(ctx, o2Client, org, alert)
 		alert.Status.SloID = sloID
 
-		// Fetch fresh resource before updating status to avoid conflicts
-		fresh := &o2operator.OpenObserveAlert{}
-		if err := r.Get(ctx, types.NamespacedName{Name: alert.Name, Namespace: alert.Namespace}, fresh); err != nil {
-			log.Error(err, "Failed to fetch fresh resource")
-			return ctrl.Result{}, err
-		}
-
-		// Update status on fresh resource
-		fresh.Status = alert.Status
-		if err := r.Status().Update(ctx, fresh); err != nil {
-			if errors.IsConflict(err) {
-				log.Info("Conflict updating status, will retry")
-				return ctrl.Result{RequeueAfter: time.Second}, nil
-			}
+		// A lost write of a just-created alert's ID would leave it unowned, so a conflict is retried on a fresh read.
+		if err := writeStatusRetrying(ctx, r.Client, alert, func(fresh client.Object) {
+			fresh.(*o2operator.OpenObserveAlert).Status = alert.Status
+		}); err != nil {
 			log.Error(err, "Failed to update status")
 			return ctrl.Result{}, err
 		}
