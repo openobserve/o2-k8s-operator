@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-21
+
+The operator is open source under the Apache License 2.0 and now works with
+the open-source edition of OpenObserve as well as Enterprise and Cloud. It is
+installed with a Helm chart, and lives in its own repository.
+
 ### Ownership, adoption and deletion safety
 
 - **A `Pipeline` updates and deletes only the pipeline whose ID it recorded.** Sync matched by name and took the
@@ -184,6 +190,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `FleetConfig` validates each yaml change and publishes it as the next immutable version (`ValidationFailed`,
   `ConfigInUse`); `Fleet` sets its overrides and, from `fleetConfigRef`, the version it runs; `FleetToken` writes its
   token to an owned Secret, rotates by revoking and issuing anew, and revokes on delete.
+
 ### Identity kinds (opt-in)
 
 - New kinds `IngestionToken`, `OpenObserveServiceAccount`, `OpenObserveRole` and `OpenObserveGroup`, off by default:
@@ -244,12 +251,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   while both versions set the field, so `spec.org` (on every kind that has it), and `FleetConfig`'s `configId` and
   `description` and `IngestionToken`'s `description` could be changed by removing them first. `spec` now refuses
   adding or removing them after creation (`spec.org cannot be added or removed; ...`).
-
-## [2.0.0] - UNRELEASED
-
-The operator is open source under the Apache License 2.0 and now works with
-the open-source edition of OpenObserve as well as Enterprise and Cloud. It is
-installed with a Helm chart, and lives in its own repository.
 
 ### Repository split
 
