@@ -30,9 +30,14 @@ spec:
       schema:
         openAPIV3Schema:
           type: object
+          required:
+            - spec
           properties:
             spec:
               type: object
+              x-kubernetes-validations:
+                - rule: has(self.org) == has(oldSelf.org)
+                  message: spec.org cannot be added or removed; create a new AlertCalibrationConfig instead
               required:
                 - configRef
               properties:
@@ -174,6 +179,8 @@ spec:
       schema:
         openAPIV3Schema:
           type: object
+          required:
+            - spec
           properties:
             spec:
               type: object
@@ -589,6 +596,8 @@ spec:
       schema:
         openAPIV3Schema:
           type: object
+          required:
+            - spec
           properties:
             spec:
               type: object
@@ -711,9 +720,14 @@ spec:
       schema:
         openAPIV3Schema:
           type: object
+          required:
+            - spec
           properties:
             spec:
               type: object
+              x-kubernetes-validations:
+                - rule: has(self.org) == has(oldSelf.org)
+                  message: spec.org cannot be added or removed; create a new AnomalyAlert instead
               required:
                 - configRef
                 - name
@@ -1004,9 +1018,14 @@ spec:
       schema:
         openAPIV3Schema:
           type: object
+          required:
+            - spec
           properties:
             spec:
               type: object
+              x-kubernetes-validations:
+                - rule: has(self.org) == has(oldSelf.org)
+                  message: spec.org cannot be added or removed; create a new CompositeAlert instead
               required:
                 - configRef
                 - name
@@ -1232,6 +1251,8 @@ spec:
       schema:
         openAPIV3Schema:
           type: object
+          required:
+            - spec
           properties:
             spec:
               type: object
@@ -1342,6 +1363,8 @@ spec:
       schema:
         openAPIV3Schema:
           type: object
+          required:
+            - spec
           properties:
             spec:
               type: object
@@ -1469,6 +1492,8 @@ spec:
       schema:
         openAPIV3Schema:
           type: object
+          required:
+            - spec
           properties:
             spec:
               type: object
@@ -1643,9 +1668,14 @@ spec:
       schema:
         openAPIV3Schema:
           type: object
+          required:
+            - spec
           properties:
             spec:
               type: object
+              x-kubernetes-validations:
+                - rule: has(self.org) == has(oldSelf.org)
+                  message: spec.org cannot be added or removed; create a new Downtime instead
               required:
                 - configRef
                 - name
@@ -1915,9 +1945,18 @@ spec:
       schema:
         openAPIV3Schema:
           type: object
+          required:
+            - spec
           properties:
             spec:
               type: object
+              x-kubernetes-validations:
+                - rule: has(self.org) == has(oldSelf.org)
+                  message: spec.org cannot be added or removed; create a new FleetConfig instead
+                - rule: has(self.configId) == has(oldSelf.configId)
+                  message: spec.configId cannot be added or removed; create a new FleetConfig
+                - rule: has(self.description) == has(oldSelf.description)
+                  message: spec.description cannot be added or removed; OpenObserve fixes it at creation, so create a new FleetConfig
               required:
                 - configRef
                 - yaml
@@ -2053,9 +2092,14 @@ spec:
       schema:
         openAPIV3Schema:
           type: object
+          required:
+            - spec
           properties:
             spec:
               type: object
+              x-kubernetes-validations:
+                - rule: has(self.org) == has(oldSelf.org)
+                  message: spec.org cannot be added or removed; create a new Fleet instead
               required:
                 - configRef
                 - name
@@ -2251,9 +2295,14 @@ spec:
       schema:
         openAPIV3Schema:
           type: object
+          required:
+            - spec
           properties:
             spec:
               type: object
+              x-kubernetes-validations:
+                - rule: has(self.org) == has(oldSelf.org)
+                  message: spec.org cannot be added or removed; create a new FleetSettings instead
               required:
                 - configRef
               properties:
@@ -2446,9 +2495,14 @@ spec:
       schema:
         openAPIV3Schema:
           type: object
+          required:
+            - spec
           properties:
             spec:
               type: object
+              x-kubernetes-validations:
+                - rule: has(self.org) == has(oldSelf.org)
+                  message: spec.org cannot be added or removed; create a new FleetToken instead
               required:
                 - configRef
                 - name
@@ -2618,9 +2672,14 @@ spec:
       schema:
         openAPIV3Schema:
           type: object
+          required:
+            - spec
           properties:
             spec:
               type: object
+              x-kubernetes-validations:
+                - rule: has(self.org) == has(oldSelf.org)
+                  message: spec.org cannot be added or removed; create a new Folder instead
               required:
                 - configRef
                 - type
@@ -2750,6 +2809,8 @@ spec:
       schema:
         openAPIV3Schema:
           type: object
+          required:
+            - spec
           properties:
             spec:
               type: object
@@ -2937,9 +2998,14 @@ spec:
       schema:
         openAPIV3Schema:
           type: object
+          required:
+            - spec
           properties:
             spec:
               type: object
+              x-kubernetes-validations:
+                - rule: has(self.org) == has(oldSelf.org)
+                  message: spec.org cannot be added or removed; create a new IncidentIntegration instead
               required:
                 - configRef
                 - name
@@ -3112,9 +3178,16 @@ spec:
       schema:
         openAPIV3Schema:
           type: object
+          required:
+            - spec
           properties:
             spec:
               type: object
+              x-kubernetes-validations:
+                - rule: has(self.org) == has(oldSelf.org)
+                  message: spec.org cannot be added or removed; create a new IngestionToken instead
+                - rule: has(self.description) == has(oldSelf.description)
+                  message: spec.description cannot be added or removed; OpenObserve cannot change a token's description
               required:
                 - configRef
                 - name
@@ -3260,9 +3333,14 @@ spec:
       schema:
         openAPIV3Schema:
           type: object
+          required:
+            - spec
           properties:
             spec:
               type: object
+              x-kubernetes-validations:
+                - rule: has(self.org) == has(oldSelf.org)
+                  message: spec.org cannot be added or removed; create a new OncallOwnershipRule instead
               required:
                 - configRef
                 - dimensions
@@ -3384,9 +3462,14 @@ spec:
       schema:
         openAPIV3Schema:
           type: object
+          required:
+            - spec
           properties:
             spec:
               type: object
+              x-kubernetes-validations:
+                - rule: has(self.org) == has(oldSelf.org)
+                  message: spec.org cannot be added or removed; create a new OncallRoutingConfig instead
               required:
                 - configRef
               properties:
@@ -3515,9 +3598,14 @@ spec:
       schema:
         openAPIV3Schema:
           type: object
+          required:
+            - spec
           properties:
             spec:
               type: object
+              x-kubernetes-validations:
+                - rule: has(self.org) == has(oldSelf.org)
+                  message: spec.org cannot be added or removed; create a new OncallTeam instead
               required:
                 - configRef
                 - name
@@ -3923,9 +4011,14 @@ spec:
       schema:
         openAPIV3Schema:
           type: object
+          required:
+            - spec
           properties:
             spec:
               type: object
+              x-kubernetes-validations:
+                - rule: has(self.org) == has(oldSelf.org)
+                  message: spec.org cannot be added or removed; create a new OpenObserveGroup instead
               required:
                 - configRef
                 - name
@@ -4055,9 +4148,14 @@ spec:
       schema:
         openAPIV3Schema:
           type: object
+          required:
+            - spec
           properties:
             spec:
               type: object
+              x-kubernetes-validations:
+                - rule: has(self.org) == has(oldSelf.org)
+                  message: spec.org cannot be added or removed; create a new OpenObserveRole instead
               required:
                 - configRef
                 - name
@@ -4201,9 +4299,14 @@ spec:
       schema:
         openAPIV3Schema:
           type: object
+          required:
+            - spec
           properties:
             spec:
               type: object
+              x-kubernetes-validations:
+                - rule: has(self.org) == has(oldSelf.org)
+                  message: spec.org cannot be added or removed; create a new OpenObserveServiceAccount instead
               required:
                 - configRef
                 - email
@@ -4353,9 +4456,14 @@ spec:
       schema:
         openAPIV3Schema:
           type: object
+          required:
+            - spec
           properties:
             spec:
               type: object
+              x-kubernetes-validations:
+                - rule: has(self.org) == has(oldSelf.org)
+                  message: spec.org cannot be added or removed; create a new OrgSettings instead
               required:
                 - configRef
               properties:
@@ -4542,6 +4650,8 @@ spec:
       schema:
         openAPIV3Schema:
           type: object
+          required:
+            - spec
           properties:
             spec:
               type: object
@@ -4814,6 +4924,8 @@ spec:
       schema:
         openAPIV3Schema:
           type: object
+          required:
+            - spec
           description: Syncs the PrometheusRule objects it selects into OpenObserve alerts. The PrometheusRules are read, never written.
           properties:
             spec:
@@ -5080,9 +5192,14 @@ spec:
       schema:
         openAPIV3Schema:
           type: object
+          required:
+            - spec
           properties:
             spec:
               type: object
+              x-kubernetes-validations:
+                - rule: has(self.org) == has(oldSelf.org)
+                  message: spec.org cannot be added or removed; create a new RegexPattern instead
               required:
                 - configRef
                 - name
@@ -5206,9 +5323,14 @@ spec:
       schema:
         openAPIV3Schema:
           type: object
+          required:
+            - spec
           properties:
             spec:
               type: object
+              x-kubernetes-validations:
+                - rule: has(self.org) == has(oldSelf.org)
+                  message: spec.org cannot be added or removed; create a new SavedView instead
               required:
                 - configRef
                 - name
@@ -5334,9 +5456,14 @@ spec:
       schema:
         openAPIV3Schema:
           type: object
+          required:
+            - spec
           properties:
             spec:
               type: object
+              x-kubernetes-validations:
+                - rule: has(self.org) == has(oldSelf.org)
+                  message: spec.org cannot be added or removed; create a new SLO instead
               required:
                 - configRef
                 - name
@@ -5686,9 +5813,14 @@ spec:
       schema:
         openAPIV3Schema:
           type: object
+          required:
+            - spec
           properties:
             spec:
               type: object
+              x-kubernetes-validations:
+                - rule: has(self.org) == has(oldSelf.org)
+                  message: spec.org cannot be added or removed; create a new StreamPatternAssociation instead
               required:
                 - configRef
                 - streamName
@@ -5854,9 +5986,14 @@ spec:
       schema:
         openAPIV3Schema:
           type: object
+          required:
+            - spec
           properties:
             spec:
               type: object
+              x-kubernetes-validations:
+                - rule: has(self.org) == has(oldSelf.org)
+                  message: spec.org cannot be added or removed; create a new Stream instead
               required:
                 - configRef
                 - name
@@ -6073,9 +6210,14 @@ spec:
       schema:
         openAPIV3Schema:
           type: object
+          required:
+            - spec
           properties:
             spec:
               type: object
+              x-kubernetes-validations:
+                - rule: has(self.org) == has(oldSelf.org)
+                  message: spec.org cannot be added or removed; create a new Synthetic instead
               required:
                 - configRef
                 - name
