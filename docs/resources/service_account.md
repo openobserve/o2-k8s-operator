@@ -23,8 +23,11 @@ OpenObserve identity that signs in with a token.
 - With `spec.tokenSecretRef` the operator writes the lowercased email (key
   `username`) and the token (key `token`) to a Secret it creates and owns. With
   the default keys that Secret is a ready credentials Secret for a `Config` with
-  `credentialsSecretRef.key: token`. Writing Secrets needs the opt-in grant;
+  `credentialsSecretRef.key: token`. Changing `usernameKey` rewrites the
+  Secret with the stored token. Writing Secrets needs the opt-in grant;
   without it the resource reports `SecretWriteForbidden` and creates nothing.
+  An immutable Secret stops the resource with reason `SecretImmutable` before
+  any token is issued or rotated.
 - Raise `spec.rotateToken` to issue a new token; the old one stops working at
   once and the Secret is updated.
 - The `Config`'s own account is refused (`SelfReference`), in the webhook, in

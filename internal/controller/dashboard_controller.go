@@ -242,20 +242,17 @@ func (r *DashboardReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 			if existing != nil {
 				// Dashboard already exists - adopt it and update
 				log.Info("Found existing dashboard, adopting it", "dashboardID", existing.DashboardID, "title", dashboard.Spec.Title)
+				log.Info("Updating adopted dashboard", "dashboardID", existing.DashboardID, "organization", org)
+				// The ID is recorded only once the update lands, so a failed adoption never deletes a dashboard it did not manage.
+				if err := o2Client.UpdateDashboard(ctx, org, existing.DashboardID, folderID, existing.Hash, dashboard); err != nil {
+					return r.failSync(ctx, dashboard, "UpdateFailed", err)
+				}
 				dashboard.Status.DashboardID = existing.DashboardID
 				dashboard.Status.FolderID = folderID
 				dashboard.Status.LastSyncTime = &metav1.Time{Time: metav1.Now().Time}
 				dashboard.Status.ObservedGeneration = dashboard.Generation
 				r.setCondition(dashboard, "Ready", metav1.ConditionTrue, "Synced", "Adopted existing dashboard in OpenObserve")
 				r.setCondition(dashboard, "Synced", metav1.ConditionTrue, "Adopted", fmt.Sprintf("Adopted dashboard with ID: %s", existing.DashboardID))
-
-				// Now update the dashboard with current spec
-				log.Info("Updating adopted dashboard", "dashboardID", existing.DashboardID, "organization", org)
-				if err := o2Client.UpdateDashboard(ctx, org, existing.DashboardID, folderID, existing.Hash, dashboard); err != nil {
-					log.Error(err, "Failed to update adopted dashboard")
-					r.setCondition(dashboard, "Ready", metav1.ConditionFalse, "UpdateFailed", err.Error())
-					dashboard.Status.LastSyncTime = &metav1.Time{Time: metav1.Now().Time}
-				}
 			} else {
 				// Create new dashboard
 				log.Info("Creating dashboard in OpenObserve", "dashboard", dashboard.Name, "organization", org, "folder", folderName)

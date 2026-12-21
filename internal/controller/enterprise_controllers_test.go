@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -242,6 +243,39 @@ func TestFinishedDowntimeIsNotCreatedAgain(t *testing.T) {
 	}
 	if o2.count("POST", "/api/v2/default/downtimes") != 0 {
 		t.Fatal("an ended downtime the server's retention removed must not come back")
+	}
+}
+
+func TestDowntimeFollowsAReplacedAlert(t *testing.T) {
+	for _, tc := range []struct {
+		name, stored string
+		puts         int
+	}{
+		{"alert replaced since the last sync", "A0", 1},
+		{"alert unchanged", "A1", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newDowntime()
+			d.Status = o2operator.OpenObserveDowntimeStatus{DowntimeID: "DT1", Organization: "default", ObservedGeneration: 1,
+				State: "scheduled", LastSyncTime: &metav1.Time{Time: time.Now()}}
+			stored := fmt.Sprintf(`{"id":"DT1","status":"scheduled","folder_id":"DF","version":1,
+				"targets":[{"module":"alerts","folders":{"kind":"some","folder_ids":["AF"]},"ids":[%q],"incident_mode":"none"}]}`, tc.stored)
+			k8s, o2 := driftFixture(t, map[string]http.HandlerFunc{
+				"GET /api/organizations":                       answer(orgsBody),
+				"GET /api/v2/default/folders/downtimes":        answer(`{"list":[{"folderId":"DF","name":"ops"}]}`),
+				"GET /api/v2/default/folders/alerts/name/team": answer(`{"folderId":"AF","name":"team"}`),
+				"GET /api/v2/default/downtimes/DT1":            answer(stored),
+				"PUT /api/v2/default/downtimes/DT1":            answer(`{}`),
+			}, d, syncedAlert(""))
+			reconcileOnce(t, k8s, &DowntimeReconciler{Client: k8s, Scheme: k8s.Scheme()}, &o2operator.OpenObserveDowntime{})
+			put := o2.find("PUT", "/api/v2/default/downtimes/DT1")
+			if len(put) != tc.puts {
+				t.Fatalf("PUTs = %d, want %d", len(put), tc.puts)
+			}
+			if tc.puts == 1 && put[0].Body["targets"].([]interface{})[0].(map[string]interface{})["ids"].([]interface{})[0] != "A1" {
+				t.Fatalf("update body = %v", put[0].Body)
+			}
+		})
 	}
 }
 
@@ -554,6 +588,74 @@ func TestIncidentIntegrationWithoutSecretWritesCreatesNothing(t *testing.T) {
 	}
 	if o2.count("POST", "/api/v2/default/incidents/integrations") != 0 {
 		t.Fatal("no integration may be created while its token could not be stored")
+	}
+}
+
+// syncedIntegration is an integration synced as I1 at generation 1, now at generation 2, with its owned token Secret.
+func syncedIntegration(data map[string][]byte) (*o2operator.OpenObserveIncidentIntegration, *corev1.Secret) {
+	ii := newIntegration()
+	ii.UID, ii.Generation = "uid-1", 2
+	ii.Status = o2operator.OpenObserveIncidentIntegrationStatus{IntegrationID: "I1", Organization: "default", ObservedGeneration: 1, TokenSecret: "grafana-token"}
+	yes := true
+	owned := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "grafana-token", Namespace: "ns", Annotations: map[string]string{"openobserve.ai/integration-id": "I1"},
+		OwnerReferences: []metav1.OwnerReference{{APIVersion: "openobserve.ai/v1alpha1", Kind: "IncidentIntegration", Name: "e1", UID: "uid-1", Controller: &yes}}},
+		Data: data}
+	return ii, owned
+}
+
+var syncedIntegrationAPI = map[string]http.HandlerFunc{
+	"GET /api/organizations":                                 answer(orgsBody),
+	"PATCH /api/v2/default/incidents/integrations/I1/enable": answer(`{}`),
+	"PATCH /api/v2/default/incidents/integrations/I1":        answer(`{}`),
+	"GET /api/v2/default/incidents/integrations/I1/senders":  answer(`{"senders":[]}`),
+	"POST /api/v2/default/incidents/integrations/I1/rotate":  answer(`{"token":"o2iat_two"}`),
+}
+
+func TestIncidentTokenIsNotRotatedIntoAnImmutableSecret(t *testing.T) {
+	ii, owned := syncedIntegration(map[string][]byte{"token": []byte("old"), "url": []byte("/api/v2/default/incidents/events/old")})
+	ii.Spec.RotateToken = 1
+	immutable := true
+	owned.Immutable = &immutable
+	k8s, o2 := driftFixture(t, syncedIntegrationAPI, ii, owned)
+	ready := reconcileOnce(t, k8s, &IncidentIntegrationReconciler{Client: k8s, Scheme: k8s.Scheme()}, &o2operator.OpenObserveIncidentIntegration{})
+	if ready == nil || ready.Reason != "SecretImmutable" {
+		t.Fatalf("Ready = %+v", ready)
+	}
+	if o2.count("POST", "/api/v2/default/incidents/integrations/I1/rotate") != 0 {
+		t.Fatal("a token whose Secret is immutable must not be rotated")
+	}
+}
+
+func TestIncidentURLKeyChangeRewritesThePathWithoutRotating(t *testing.T) {
+	ii, owned := syncedIntegration(map[string][]byte{"token": []byte("tok"), "url": []byte("/api/v2/default/incidents/events/tok")})
+	ii.Spec.TokenSecretRef.URLKey = "path"
+	k8s, o2 := driftFixture(t, syncedIntegrationAPI, ii, owned)
+	if ready := reconcileOnce(t, k8s, &IncidentIntegrationReconciler{Client: k8s, Scheme: k8s.Scheme()}, &o2operator.OpenObserveIncidentIntegration{}); ready == nil || ready.Status != metav1.ConditionTrue {
+		t.Fatalf("Ready = %+v", ready)
+	}
+	sec := &corev1.Secret{}
+	_ = k8s.Get(context.Background(), types.NamespacedName{Namespace: "ns", Name: "grafana-token"}, sec)
+	if string(sec.Data["path"]) != "/api/v2/default/incidents/events/tok" || string(sec.Data["token"]) != "tok" {
+		t.Fatalf("secret data = %q", sec.Data)
+	}
+	if o2.count("POST", "/api/v2/default/incidents/integrations/I1/rotate")+o2.count("GET", "/api/v2/default/incidents/integrations") != 0 {
+		t.Fatal("a key change must reuse the stored token, not rotate or list")
+	}
+}
+
+func TestIncidentTokenAndURLKeysMustDiffer(t *testing.T) {
+	ii := newIntegration()
+	ii.Spec.TokenSecretRef.URLKey = "token"
+	k8s, o2 := driftFixture(t, map[string]http.HandlerFunc{
+		"GET /api/organizations":                      answer(orgsBody),
+		"POST /api/v2/default/incidents/integrations": answer(`{"id":"I1","name":"grafana","token":"o2iat_one"}`),
+	}, ii)
+	ready := reconcileOnce(t, k8s, &IncidentIntegrationReconciler{Client: k8s, Scheme: k8s.Scheme()}, &o2operator.OpenObserveIncidentIntegration{})
+	if ready == nil || ready.Status != metav1.ConditionFalse || !strings.Contains(ready.Message, "must differ") {
+		t.Fatalf("Ready = %+v", ready)
+	}
+	if o2.count("POST", "/api/v2/default/incidents/integrations") != 0 {
+		t.Fatal("no token may be issued whose Secret keys collide")
 	}
 }
 

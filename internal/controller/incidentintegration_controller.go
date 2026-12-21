@@ -89,6 +89,9 @@ func (r *IncidentIntegrationReconciler) Reconcile(ctx context.Context, req ctrl.
 func (r *IncidentIntegrationReconciler) write(ctx context.Context, ii *o2operator.OpenObserveIncidentIntegration, o2 *openobserve.Client, org string) (string, string, error) {
 	s := ii.Spec
 	enabled := s.Enabled == nil || *s.Enabled
+	if ref := s.TokenSecretRef; ref != nil && orDefault(ref.TokenKey, "token") == orDefault(ref.URLKey, "url") {
+		return "", "", &blocked{"InvalidSpec", "spec.tokenSecretRef: tokenKey and urlKey must differ, or the events path overwrites the token"}
+	}
 	if err := r.checkSecret(ctx, ii); err != nil {
 		return "", "", err
 	}
@@ -154,7 +157,14 @@ func (r *IncidentIntegrationReconciler) write(ctx context.Context, ii *o2operato
 			ii.Status.TokenRotation = s.RotateToken
 		}
 	}
-	if token == "" && s.TokenSecretRef != nil && !r.secretCurrent(ctx, ii, id) {
+	if token == "" && s.TokenSecretRef != nil {
+		stored, current := r.storedToken(ctx, ii, org, id)
+		if current {
+			return id, action, nil
+		}
+		token = stored
+	}
+	if token == "" && s.TokenSecretRef != nil {
 		// The token is only readable from the list, which creates the org's default integration when it has none.
 		list, err := o2.ListIncidentIntegrations(ctx, org)
 		if err != nil {
@@ -196,7 +206,21 @@ func (r *IncidentIntegrationReconciler) checkSecret(ctx context.Context, ii *o2o
 	if !metav1.IsControlledBy(sec, ii) {
 		return &blocked{"SecretNotOwned", fmt.Sprintf("Secret %s exists and was not created for this IncidentIntegration; the operator writes tokens only to Secrets it owns", ref.Name)}
 	}
-	return secretWriteError(ref.Name, r.Update(ctx, sec, client.DryRunAll))
+	if err := secretImmutableError(sec); err != nil {
+		return err
+	}
+	// The probe changes the data, so admission that guards Secret contents answers as it would for the real write.
+	probe := sec.DeepCopy()
+	probe.Data = map[string][]byte{orDefault(ref.TokenKey, "token"): []byte("probe")}
+	return secretWriteError(ref.Name, r.Update(ctx, probe, client.DryRunAll))
+}
+
+// secretImmutableError refuses an immutable token Secret, before a token is issued or rotated that could not be stored.
+func secretImmutableError(sec *corev1.Secret) error {
+	if sec.Immutable != nil && *sec.Immutable {
+		return &blocked{"SecretImmutable", fmt.Sprintf("Secret %s is immutable, so no token is issued or rotated until it can be stored; delete the Secret to let the operator recreate it", sec.Name)}
+	}
+	return nil
 }
 
 // secretWriteError reports a Secret write the operator's RBAC forbids, which is off unless the cluster opts in.
@@ -208,15 +232,21 @@ func secretWriteError(name string, err error) error {
 	return err
 }
 
-// secretCurrent reports whether the token Secret holds a token for integration id.
-func (r *IncidentIntegrationReconciler) secretCurrent(ctx context.Context, ii *o2operator.OpenObserveIncidentIntegration, id string) bool {
+// storedToken returns the token the owned Secret holds for integration id, and whether the Secret already has every key the spec names.
+func (r *IncidentIntegrationReconciler) storedToken(ctx context.Context, ii *o2operator.OpenObserveIncidentIntegration, org, id string) (string, bool) {
 	ref := ii.Spec.TokenSecretRef
 	sec := &corev1.Secret{}
 	if err := r.Get(ctx, types.NamespacedName{Namespace: ii.Namespace, Name: ref.Name}, sec); err != nil {
-		return false
+		return "", false
 	}
-	return ii.Status.TokenSecret == ref.Name && metav1.IsControlledBy(sec, ii) && sec.Annotations["openobserve.ai/integration-id"] == id &&
-		len(sec.Data[orDefault(ref.TokenKey, "token")]) > 0
+	if ii.Status.TokenSecret != ref.Name || !metav1.IsControlledBy(sec, ii) || sec.Annotations["openobserve.ai/integration-id"] != id {
+		return "", false
+	}
+	token := string(sec.Data[orDefault(ref.TokenKey, "token")])
+	if token == "" {
+		return "", false
+	}
+	return token, string(sec.Data[orDefault(ref.URLKey, "url")]) == openobserve.IncidentEventsPath(org, token)
 }
 
 // writeSecret stores the token and the events path in the Secret the spec names, creating it owned by the resource.

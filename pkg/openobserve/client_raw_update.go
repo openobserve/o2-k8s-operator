@@ -36,6 +36,9 @@ func (c *Client) UpdatePipelineRaw(ctx context.Context, org, pipelineID string, 
 	if err := json.Unmarshal(rawJSON, &body); err != nil {
 		return fmt.Errorf("pipeline body is not a JSON object: %w", err)
 	}
+	if body == nil {
+		return fmt.Errorf("pipeline body is not a JSON object: got null")
+	}
 	body["pipeline_id"] = pipelineID
 	if version != nil {
 		body["version"] = *version
@@ -52,6 +55,9 @@ func (c *Client) UpdateDashboardRaw(ctx context.Context, org, dashboardID, folde
 	var body map[string]interface{}
 	if err := json.Unmarshal(rawJSON, &body); err != nil {
 		return fmt.Errorf("dashboard body is not a JSON object: %w", err)
+	}
+	if body == nil {
+		return fmt.Errorf("dashboard body is not a JSON object: got null")
 	}
 	body["dashboardId"] = dashboardID
 	payload, err := json.Marshal(body)

@@ -160,4 +160,8 @@ func TestSmallEnterpriseSpecErrors(t *testing.T) {
 	checkErrors(t, "default integration", incidentIntegrationSpecErrors(&v1.OpenObserveIncidentIntegrationSpec{Name: "default"}), "built-in")
 	checkErrors(t, "integration config destinations", incidentIntegrationSpecErrors(&v1.OpenObserveIncidentIntegrationSpec{Name: "g",
 		Config: &runtime.RawExtension{Raw: []byte(`{"destinations":["a"]}`)}}), "spec.destinations instead")
+	checkErrors(t, "integration key collision", incidentIntegrationSpecErrors(&v1.OpenObserveIncidentIntegrationSpec{Name: "g",
+		TokenSecretRef: &v1.IncidentTokenSecretRef{Name: "s", URLKey: "token"}}), "tokenKey and urlKey must differ")
+	checkErrors(t, "integration distinct keys", incidentIntegrationSpecErrors(&v1.OpenObserveIncidentIntegrationSpec{Name: "g",
+		TokenSecretRef: &v1.IncidentTokenSecretRef{Name: "s", URLKey: "path"}}), "")
 }

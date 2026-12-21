@@ -64,7 +64,8 @@ func (r *DowntimeReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	if err != nil {
 		return ctrl.Result{}, r.fail(ctx, d, reason, err)
 	}
-	if d.Status.DowntimeID != "" && d.Status.ObservedGeneration == d.Generation && !resyncDue(d.Status.LastSyncTime, r.ResyncInterval) {
+	if d.Status.DowntimeID != "" && d.Status.ObservedGeneration == d.Generation && !resyncDue(d.Status.LastSyncTime, r.ResyncInterval) &&
+		r.alertRefsCurrent(ctx, d, o2, org) {
 		return resyncResult(r.ResyncInterval), nil
 	}
 	// A first sync checks the feature before targets and folder, which would otherwise be looked up or created where it is missing.
@@ -142,6 +143,37 @@ func (r *DowntimeReconciler) targets(ctx context.Context, d *o2operator.OpenObse
 		out = append(out, target)
 	}
 	return out, nil
+}
+
+// alertRefsCurrent reports whether the stored downtime still covers the IDs its alertRefs resolve to; a replaced Alert gets a new ID.
+func (r *DowntimeReconciler) alertRefsCurrent(ctx context.Context, d *o2operator.OpenObserveDowntime, o2 *openobserve.Client, org string) bool {
+	var want []string
+	for _, t := range d.Spec.Targets {
+		for _, ref := range t.AlertRefs {
+			id, err := alertRefID(ctx, r.Client, d.Namespace, ref, org)
+			if err != nil {
+				return false
+			}
+			want = append(want, id)
+		}
+	}
+	if len(want) == 0 {
+		return true
+	}
+	current, err := o2.GetDowntime(ctx, org, d.Status.DowntimeID)
+	if err != nil || current == nil {
+		return false
+	}
+	var stored []string
+	for _, t := range current.Targets {
+		stored = append(stored, t.IDs...)
+	}
+	for _, id := range want {
+		if !containsString(stored, id) {
+			return false
+		}
+	}
+	return true
 }
 
 // write creates, adopts, moves or updates the downtime and returns its ID, the action taken and the server's status.

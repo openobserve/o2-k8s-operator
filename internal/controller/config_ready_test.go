@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -176,5 +177,51 @@ func TestNeverSyncedResourcesDeleteWithoutCallingOpenObserve(t *testing.T) {
 	}
 	if err := k8s.Get(ctx, types.NamespacedName{Name: "dest", Namespace: "ns"}, &o2operator.OpenObserveDestination{}); err == nil {
 		t.Fatal("destination still present: finalizer not removed")
+	}
+}
+
+func TestConfigReadyForAnEarlierGenerationDoesNotAuthorizeWrites(t *testing.T) {
+	fn := &o2operator.OpenObserveFunction{
+		ObjectMeta: metav1.ObjectMeta{Name: "fn", Namespace: "ns"},
+		Spec:       o2operator.OpenObserveFunctionSpec{ConfigRef: o2operator.ConfigReference{Name: "o2"}, Name: "fn", Function: "."},
+	}
+	k8s, calls := configFixture(t, metav1.ConditionTrue, fn)
+	ctx := context.Background()
+	cfgKey := types.NamespacedName{Name: "o2", Namespace: "ns"}
+	config := &o2operator.OpenObserveConfig{}
+	if err := k8s.Get(ctx, cfgKey, config); err != nil {
+		t.Fatal(err)
+	}
+	// Validated a moment ago at generation 1; the spec has since moved to generation 2.
+	config.Generation = 2
+	config.Status.ObservedGeneration = 1
+	config.Status.Conditions[0].ObservedGeneration = 1
+	config.Status.LastValidationTime = &metav1.Time{Time: time.Now()}
+	if err := k8s.Update(ctx, config); err != nil {
+		t.Fatal(err)
+	}
+	if err := k8s.Status().Update(ctx, config); err != nil {
+		t.Fatal(err)
+	}
+	if err := k8s.Get(ctx, cfgKey, config); err != nil || config.Generation != 2 {
+		t.Fatalf("fixture: generation = %d, err = %v", config.Generation, err)
+	}
+
+	r := &FunctionReconciler{Client: k8s, Scheme: k8s.Scheme()}
+	_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Name: "fn", Namespace: "ns"}})
+	if err == nil || !strings.Contains(err.Error(), "is not ready") || atomic.LoadInt32(calls) != 0 {
+		t.Fatalf("a Ready condition from generation 1 must not authorize writes at generation 2: err = %v, calls = %d", err, atomic.LoadInt32(calls))
+	}
+
+	cr := &OpenObserveConfigReconciler{Client: k8s, Scheme: k8s.Scheme()}
+	if _, err := cr.Reconcile(ctx, ctrl.Request{NamespacedName: cfgKey}); err != nil {
+		t.Fatalf("config reconcile: %v", err)
+	}
+	if atomic.LoadInt32(calls) == 0 {
+		t.Fatal("a changed Config must be validated at once, not after the cooldown")
+	}
+	_ = k8s.Get(ctx, cfgKey, config)
+	if ready := meta.FindStatusCondition(config.Status.Conditions, "Ready"); ready == nil || ready.ObservedGeneration != 2 {
+		t.Fatalf("Ready must describe generation 2 after validation, got %+v", ready)
 	}
 }

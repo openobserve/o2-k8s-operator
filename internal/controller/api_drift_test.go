@@ -314,6 +314,40 @@ func TestDashboardReadErrorDoesNotRecreate(t *testing.T) {
 	}
 }
 
+func TestDashboardAdoptionThatFailsToUpdateIsRetried(t *testing.T) {
+	d := syncedDashboard("")
+	d.Status = o2operator.OpenObserveDashboardStatus{Organization: "default", AppliedOrg: "default"}
+	handlers := map[string]http.HandlerFunc{
+		"GET /api/organizations":         answer(orgsBody),
+		"GET /api/default/dashboards":    answer(`{"dashboards":[{"dashboard_id":"D1","folder_id":"default","title":"T","hash":"h1"}]}`),
+		"GET /api/default/dashboards/D1": answer(dashboardEnvelope),
+		"PUT /api/default/dashboards/D1": func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, `{"code":409,"message":"conflict"}`, http.StatusConflict)
+		},
+	}
+	k8s, o2 := driftFixture(t, handlers, d)
+	r := &DashboardReconciler{Client: k8s, Scheme: k8s.Scheme()}
+	key := types.NamespacedName{Name: "d1", Namespace: "ns"}
+	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: key}); err == nil {
+		t.Fatal("a failed adoption update must be returned for a retry")
+	}
+	if n := o2.count("PUT", "/api/default/dashboards/D1"); n != 1 {
+		t.Fatalf("expected one adoption PUT, got %d", n)
+	}
+	got := &o2operator.OpenObserveDashboard{}
+	_ = k8s.Get(context.Background(), key, got)
+	if got.Status.ObservedGeneration == got.Generation || meta.IsStatusConditionTrue(got.Status.Conditions, "Synced") {
+		t.Fatalf("a failed adoption must not mark the generation synced: status = %+v", got.Status)
+	}
+	if ready := meta.FindStatusCondition(got.Status.Conditions, "Ready"); ready == nil || ready.Status != metav1.ConditionFalse {
+		t.Fatalf("expected Ready=False, got %+v", ready)
+	}
+	_, _ = r.Reconcile(context.Background(), ctrl.Request{NamespacedName: key})
+	if n := o2.count("PUT", "/api/default/dashboards/D1"); n != 2 {
+		t.Fatalf("the next pass must try the update again, got %d PUTs", n)
+	}
+}
+
 func TestSyncOrg(t *testing.T) {
 	cases := []struct {
 		name                                  string
