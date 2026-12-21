@@ -178,6 +178,7 @@ Opt-in identity kinds, off unless a cluster admin enables them and the `Config`'
 - [Alerts](docs/guides/alerts.md), [Dashboards](docs/guides/dashboards.md),
   [Pipelines](docs/guides/pipelines.md), [Prometheus rules](docs/guides/prometheus-rules.md)
 - [Upgrading](docs/guides/upgrading.md) and [Troubleshooting](docs/guides/troubleshooting.md)
+- [Support matrix](docs/guides/support-matrix.md): what o2-terraform, this operator and o2-cli each manage
 - [Claude skill](skills/openobserve-k8s-operator/): writing these resources correctly
 
 ## Security
