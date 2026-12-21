@@ -19,7 +19,10 @@ The webhook checks that functions and pipeline destinations named by nodes
 exist, and that no other real-time pipeline, in OpenObserve or in the cluster,
 reads the same source stream. See the [Pipelines guide](../guides/pipelines.md).
 
-`spec.name` is immutable.
+`spec.name` is immutable. Updates go to the pipeline whose ID the status
+records. Without one, a single pipeline with the same name is adopted; when
+OpenObserve holds several with the name, nothing is written and the resource
+reports `Ready=False` with reason `AmbiguousName`.
 
 Short names: `o2pipeline`. Scope: Namespaced.
 

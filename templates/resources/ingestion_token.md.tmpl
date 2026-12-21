@@ -21,6 +21,9 @@ lets collectors and SDKs send data into the organization.
   name can never be used again: a token with the name, enabled or not, is
   reported as `IngestionTokenExists` until `spec.adopt: true`. Adopting a token
   with `enabled: true` enables it again. Cycle a credential with a new name.
+- While the `Config` is not `Ready`, deletion waits and retries. Only a deleted
+  `Config` or credentials Secret lets the resource go without disabling the
+  token; it then raises a `Warning` event `TokenNotDisabled`.
 - The organization's built-in `default` token is refused with `DefaultToken`
   unless `spec.adopt: true`.
 - `name` and `description` cannot change (OpenObserve has no call for it);

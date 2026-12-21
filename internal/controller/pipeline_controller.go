@@ -231,18 +231,19 @@ func (r *PipelineReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 			return ctrl.Result{}, err
 		}
 
+		existing, ambiguous := pipelineToSync(listResp.List, pipeline.Status.OpenObservePipelineID, pipeline.Spec.Name)
+		if ambiguous > 0 {
+			msg := fmt.Sprintf("%d pipelines in OpenObserve are named %q and none is recorded as this resource's; delete or rename all but one", ambiguous, pipeline.Spec.Name)
+			r.setCondition(pipeline, "Ready", metav1.ConditionFalse, "AmbiguousName", msg)
+			if updateErr := r.Status().Update(ctx, pipeline); updateErr != nil && !errors.IsConflict(updateErr) {
+				log.Error(updateErr, "Failed to update status")
+			}
+			return ctrl.Result{RequeueAfter: 5 * time.Minute}, nil
+		}
 		existingPipelineID := ""
 		var existingVersion *int64
-		for _, p := range listResp.List {
-			if p.Name == pipeline.Spec.Name {
-				// Use pipeline_id field (numeric ID)
-				existingPipelineID = p.PipelineID
-				if existingPipelineID == "" {
-					existingPipelineID = p.ID // Fallback to id field
-				}
-				existingVersion = p.Version
-				break
-			}
+		if existing != nil {
+			existingPipelineID, existingVersion = pipelineServerID(*existing), existing.Version
 		}
 
 		var resp *openobserve.PipelineResponse
@@ -361,17 +362,39 @@ func (r *PipelineReconciler) createClientFromConfig(ctx context.Context, config 
 	return newClientFromConfig(ctx, r.Client, config)
 }
 
+// pipelineServerID is the ID a pipeline is updated and deleted by: pipeline_id, else id.
+func pipelineServerID(p openobserve.PipelineListItem) string {
+	if p.PipelineID != "" {
+		return p.PipelineID
+	}
+	return p.ID
+}
+
+// pipelineToSync finds the pipeline to update: the recorded ID first, else the only one with the name; ambiguous counts same-name pipelines.
+func pipelineToSync(list []openobserve.PipelineListItem, statusID, name string) (found *openobserve.PipelineListItem, ambiguous int) {
+	var named []int
+	for i, p := range list {
+		if statusID != "" && (p.PipelineID == statusID || p.ID == statusID) {
+			return &list[i], 0
+		}
+		if p.Name == name {
+			named = append(named, i)
+		}
+	}
+	switch len(named) {
+	case 0:
+		return nil, 0
+	case 1:
+		return &list[named[0]], 0
+	}
+	return nil, len(named)
+}
+
 // pipelineIDToDelete returns the server ID of this resource's pipeline, or "" when it cannot be told apart
 func pipelineIDToDelete(list []openobserve.PipelineListItem, statusID, name string) string {
-	idOf := func(p openobserve.PipelineListItem) string {
-		if p.PipelineID != "" {
-			return p.PipelineID
-		}
-		return p.ID
-	}
 	for _, p := range list {
 		if statusID != "" && (p.PipelineID == statusID || p.ID == statusID) {
-			return idOf(p)
+			return pipelineServerID(p)
 		}
 	}
 	// Older releases stored the name when create returned no ID; names are not unique, so only a single match counts.
@@ -381,7 +404,7 @@ func pipelineIDToDelete(list []openobserve.PipelineListItem, statusID, name stri
 	var found []string
 	for _, p := range list {
 		if p.Name == name {
-			found = append(found, idOf(p))
+			found = append(found, pipelineServerID(p))
 		}
 	}
 	if len(found) == 1 {

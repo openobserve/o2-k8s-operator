@@ -279,7 +279,8 @@ func (r *AlertTemplateReconciler) createClientFromConfig(ctx context.Context, co
 func (r *AlertTemplateReconciler) deleteExternalAlertTemplate(ctx context.Context, alertTemplate *o2operator.OpenObserveAlertTemplate) error {
 	log := log.FromContext(ctx)
 
-	if alertTemplate.Status.LastSyncTime == nil {
+	// ObservedGeneration is set only by a successful write; LastSyncTime also records rejected ones.
+	if alertTemplate.Status.ObservedGeneration == 0 {
 		log.Info("Alert template was never synced to OpenObserve, skipping external deletion")
 		return nil
 	}

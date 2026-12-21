@@ -10,6 +10,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -141,6 +142,25 @@ func readyCondition(conds *[]metav1.Condition, generation int64, status metav1.C
 		meta.SetStatusCondition(conds, metav1.Condition{Type: t, Status: status, ObservedGeneration: generation,
 			LastTransitionTime: metav1.Now(), Reason: reason, Message: strings.TrimSpace(message)})
 	}
+}
+
+// writeStatusRetrying writes a status that records a remote write, copying it onto a fresh read when a concurrent edit conflicts.
+func writeStatusRetrying(ctx context.Context, c client.Client, obj client.Object, copyStatus func(fresh client.Object)) error {
+	err := c.Status().Update(ctx, obj)
+	if !errors.IsConflict(err) {
+		return err
+	}
+	return retry.RetryOnConflict(retry.DefaultBackoff, func() error {
+		fresh := obj.DeepCopyObject().(client.Object)
+		if err := c.Get(ctx, client.ObjectKeyFromObject(obj), fresh); err != nil {
+			return err
+		}
+		if fresh.GetUID() != obj.GetUID() {
+			return fmt.Errorf("%s was replaced while its status was written", obj.GetName())
+		}
+		copyStatus(fresh)
+		return c.Status().Update(ctx, fresh)
+	})
 }
 
 // requestsFor maps referencing objects to reconcile requests, logging a failed list instead of dropping it silently.

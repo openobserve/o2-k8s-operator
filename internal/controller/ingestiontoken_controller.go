@@ -145,7 +145,9 @@ func (r *IngestionTokenReconciler) finalize(ctx context.Context, it *o2operator.
 		return ctrl.Result{}, nil
 	}
 	if it.Status.Organization != "" {
-		reason, err := remoteDelete(ctx, r.Client, it.Spec.ConfigRef, it.Namespace, it.Spec.Org, "ingestion token", func(o2 *openobserve.Client) error {
+		reached := false
+		reason, err := remoteRevoke(ctx, r.Client, it.Spec.ConfigRef, it.Namespace, it.Spec.Org, "ingestion token", func(o2 *openobserve.Client, _ string) error {
+			reached = true
 			tok, err := o2.GetIngestionToken(ctx, it.Status.Organization, it.Spec.Name)
 			if err != nil || tok == nil || !tok.Enabled {
 				return err
@@ -156,10 +158,15 @@ func (r *IngestionTokenReconciler) finalize(ctx context.Context, it *o2operator.
 			return ctrl.Result{RequeueAfter: enterpriseRetry}, identityFail(ctx, r.Client, it, reason, err)
 		}
 		msg := fmt.Sprintf("ingestion token %q %s; its name stays taken", it.Spec.Name, ingestionTokenNoDelete)
-		if r.Recorder != nil {
-			r.Recorder.Event(it, "Normal", "TokenDisabled", msg)
+		eventType, eventReason, condReason := "Normal", "TokenDisabled", "Disabled"
+		if !reached {
+			msg = fmt.Sprintf("ingestion token %q was not disabled: its Config or credentials Secret is gone; disable it in OpenObserve", it.Spec.Name)
+			eventType, eventReason, condReason = "Warning", "TokenNotDisabled", "NotDisabled"
 		}
-		readyCondition(&it.Status.Conditions, it.Generation, metav1.ConditionFalse, "Disabled", msg)
+		if r.Recorder != nil {
+			r.Recorder.Event(it, eventType, eventReason, msg)
+		}
+		readyCondition(&it.Status.Conditions, it.Generation, metav1.ConditionFalse, condReason, msg)
 		if err := r.Status().Update(ctx, it); err != nil && !errors.IsConflict(err) && !errors.IsNotFound(err) {
 			return ctrl.Result{}, err
 		}

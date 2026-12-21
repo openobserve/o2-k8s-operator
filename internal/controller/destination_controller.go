@@ -412,9 +412,8 @@ func (r *DestinationReconciler) createClientFromConfig(ctx context.Context, conf
 func (r *DestinationReconciler) deleteExternalDestination(ctx context.Context, destination *o2operator.OpenObserveDestination) error {
 	log := log.FromContext(ctx)
 
-	// Never synced (for example its config was never ready): there is nothing of ours in
-	// OpenObserve, and deleting by name could remove a destination this resource never managed
-	if destination.Status.LastSyncTime == nil {
+	// Only a successful write sets ObservedGeneration; deleting by name otherwise could remove a destination this resource never managed.
+	if destination.Status.ObservedGeneration == 0 {
 		log.Info("Destination was never synced to OpenObserve, skipping external deletion")
 		return nil
 	}

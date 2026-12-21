@@ -59,12 +59,14 @@ func (r *StreamReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 	if err != nil {
 		return ctrl.Result{}, r.fail(ctx, stream, reason, err)
 	}
-	managed := stream.Status.EffectiveName != ""
-	if managed && stream.Status.ObservedGeneration == stream.Generation && !resyncDue(stream.Status.LastSyncTime, r.ResyncInterval) {
+	s := stream.Spec
+	// Ownership is the organization and name the operator recorded; a changed target is another stream until adopted.
+	managed := stream.Status.EffectiveName == s.Name && stream.Status.Organization == org
+	if managed && meta.IsStatusConditionTrue(stream.Status.Conditions, "Ready") && stream.Status.ObservedGeneration == stream.Generation &&
+		!resyncDue(stream.Status.LastSyncTime, r.ResyncInterval) {
 		return resyncResult(r.ResyncInterval), nil
 	}
 
-	s := stream.Spec
 	current, err := c.GetStreamDetails(ctx, org, s.StreamType, s.Name)
 	if err != nil {
 		return ctrl.Result{}, r.fail(ctx, stream, "LookupFailed", err)
@@ -74,8 +76,8 @@ func (r *StreamReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 		r.setCondition(stream, metav1.ConditionFalse, "StreamExists", msg)
 		return ctrl.Result{RequeueAfter: 5 * streamRetry}, r.Status().Update(ctx, stream)
 	}
-	stream.Status.Organization = org
-	stream.Status.Adopted = stream.Status.Adopted || (current != nil && !managed)
+	// The status keeps naming the previous target until this one is taken, so its finalizer never reaches another stream.
+	adopted := (managed && stream.Status.Adopted) || (current != nil && !managed)
 	if current == nil {
 		// OpenObserve creates a stream on its first ingest; the settings API needs it to exist, so create it empty first.
 		err := c.CreateEmptyStream(ctx, org, s.StreamType, s.Name)
@@ -88,12 +90,10 @@ func (r *StreamReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 			r.setCondition(stream, metav1.ConditionFalse, "StreamExists", msg)
 			return ctrl.Result{RequeueAfter: 5 * streamRetry}, r.Status().Update(ctx, stream)
 		case !managed:
-			stream.Status.Adopted = true
+			adopted = true
 		}
 		// Recorded at once so a failure below cannot make the operator's own stream look like a foreign one.
-		if stream.Status.EffectiveName == "" {
-			stream.Status.EffectiveName = s.Name
-		}
+		stream.Status.EffectiveName, stream.Status.Organization, stream.Status.Adopted = s.Name, org, adopted
 		if current, err = c.GetStreamDetails(ctx, org, s.StreamType, s.Name); err != nil || current == nil {
 			if err == nil {
 				err = fmt.Errorf("stream %s was created but cannot be read back yet", s.Name)
@@ -101,7 +101,7 @@ func (r *StreamReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 			return ctrl.Result{}, r.fail(ctx, stream, "LookupFailed", err)
 		}
 	}
-	stream.Status.EffectiveName = current.Name
+	stream.Status.EffectiveName, stream.Status.Organization, stream.Status.Adopted = current.Name, org, adopted
 
 	update, changed := openobserve.StreamSettingsDelta(&stream.Spec, &current.Settings)
 	if len(changed) > 0 {
@@ -117,10 +117,9 @@ func (r *StreamReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 		msg = fmt.Sprintf("%s stream %q synced; updated %s", s.StreamType, current.Name, strings.Join(changed, ", "))
 	}
 	r.setCondition(stream, metav1.ConditionTrue, "Synced", msg)
-	if err := r.Status().Update(ctx, stream); err != nil {
-		if errors.IsConflict(err) {
-			return ctrl.Result{RequeueAfter: time.Second}, nil
-		}
+	if err := writeStatusRetrying(ctx, r.Client, stream, func(fresh client.Object) {
+		fresh.(*o2operator.OpenObserveStream).Status = stream.Status
+	}); err != nil {
 		return ctrl.Result{}, err
 	}
 	log.FromContext(ctx).Info("Stream synced", "type", s.StreamType, "name", current.Name, "changed", changed)

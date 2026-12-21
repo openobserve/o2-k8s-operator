@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Ownership, adoption and deletion safety
+
+- **A `Pipeline` updates and deletes only the pipeline whose ID it recorded.** Sync matched by name and took the
+  first same-name pipeline, replacing the recorded ID, so deleting the resource then deleted another pipeline. The
+  recorded ID now wins; without one a single same-name pipeline is adopted, and several are refused with
+  `AmbiguousName`.
+- **A `Stream` owns the organization and name in its status.** When the `Config`'s organization changed, an existing
+  stream of the same name in the new organization was treated as owned, its settings were overwritten and
+  `deletionPolicy: Delete` deleted it and its data. It now reports `StreamExists` until `spec.adopt: true`, and the
+  status keeps naming the old stream. A stream created while a concurrent edit conflicts with the status write keeps
+  its ownership (the write is retried on a fresh read), and a stream whose `Config` recovers clears its failure even
+  with `RESYNC_INTERVAL_SECONDS=0`.
+- **A rejected write no longer grants deletion.** `AlertTemplate` and `Destination` deleted the same-name server object
+  on removal once any sync had been attempted, even one OpenObserve refused; they now delete only after a successful
+  create or update.
+- **Credentials are not released while their `Config` is unready.** Deleting an `IngestionToken`,
+  `OpenObserveServiceAccount` or `FleetToken` while its `Config` was `Ready=False` removed the finalizer and reported
+  `TokenDisabled` without calling OpenObserve, leaving the credential working. Deletion now waits; only a deleted
+  `Config` or credentials Secret releases it, with a `Warning` event `TokenNotDisabled` for an ingestion token.
+- **A `FleetToken` keeps the token it issued.** A status write lost to a concurrent edit left the issued token
+  unrecorded, the retry hit `TokenNameTaken` and deletion revoked nothing. The write is retried on a fresh read, a
+  lost status is recovered from the owned Secret, and deletion also revokes the token that Secret names.
+- **A `PrometheusRuleBinding` keeps its alerts until an organization change can complete.** The old organization's
+  alerts were deleted before discovery, so a missing PrometheusRule CRD or unreadable rules removed them while
+  reporting that nothing changed. They are now deleted only after the new organization's rules are collected. An
+  alert of a removed rule whose delete fails is reported in `status.failures` and as `PartiallySynced`, not `Synced`.
+- **A service account the `Config` signs in with is never deleted.** The `SelfReference` check now also runs on
+  delete; the finalizer stays until the `Config` uses another account.
+- **A `Function` whose test failed is never published on retry.** A failed test result suppressed the test on the
+  next attempt, which stored the function and reported `Ready=True`. The test now runs for each new generation and
+  after a failure, and the function is stored only once the current generation's test passed (or cannot run).
+- **Deleting an `Alert` no longer waits for its destinations.** The finalizer refused to delete once a destination was
+  gone, so an alert deleted together with its destination stayed `Terminating`; it is deleted by its stored ID.
+
 ### Exported credentials and token Secrets
 
 - **A spec that still holds `REDACTED_BY_O2_EXPORT` is never synced.** `o2 export` withholds credentials of

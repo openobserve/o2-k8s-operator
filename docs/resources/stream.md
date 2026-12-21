@@ -24,6 +24,10 @@ original-data and log-pattern switches.
   over silently: the resource reports `Ready=False` with reason `StreamExists`
   until `spec.adopt: true` is set. An adopted stream is changed only in the
   settings its spec sets.
+- The stream the resource owns is the organization and name in its status. If
+  the `Config`'s organization changes, a stream that already exists in the new
+  organization is reported as `StreamExists` too, and the status keeps naming
+  the old stream, so `deletionPolicy: Delete` never reaches the other one.
 - `spec.deletionPolicy` decides what deleting the resource does: `Retain`
   (default) leaves the stream, its settings and its data in OpenObserve;
   `Delete` deletes the stream and all its data. OpenObserve deletes streams in

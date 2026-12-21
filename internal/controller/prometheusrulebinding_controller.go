@@ -90,6 +90,8 @@ type bindingSync struct {
 	alerting  int
 	recording int
 	managed   int
+	// pruneFailed counts the failures that are alerts of removed rules left undeleted.
+	pruneFailed int
 	// pruneSafe is false when any selected object could not be read, so absence proves nothing.
 	pruneSafe bool
 }
@@ -124,13 +126,6 @@ func (r *PrometheusRuleBindingReconciler) Reconcile(ctx context.Context, req ctr
 		r.setReady(binding, metav1.ConditionFalse, credentialsReason(err, "ConnectFailed"), err.Error())
 		return r.finish(ctx, binding, nil, err)
 	}
-	if previousOrg != "" && previousOrg != s.org {
-		if err := r.deleteOwned(ctx, s.o2, previousOrg, binding); err != nil {
-			binding.Status.Organization = previousOrg
-			r.setReady(binding, metav1.ConditionFalse, "OrgChangeFailed", err.Error())
-			return r.finish(ctx, binding, nil, err)
-		}
-	}
 	served, err := PrometheusRulesServed(r.Discovery)
 	if err != nil {
 		r.setReady(binding, metav1.ConditionFalse, "DiscoveryFailed", err.Error())
@@ -155,6 +150,14 @@ func (r *PrometheusRuleBindingReconciler) Reconcile(ctx context.Context, req ctr
 		r.setReady(binding, metav1.ConditionFalse, "RulesUnavailable", err.Error())
 		return r.finish(ctx, binding, nil, err)
 	}
+	// The old organization's alerts go only once the new one's desired set is known, so a failed read changes nothing.
+	if previousOrg != "" && previousOrg != s.org {
+		if err := r.deleteOwned(ctx, s.o2, previousOrg, binding); err != nil {
+			r.setReady(binding, metav1.ConditionFalse, "OrgChangeFailed", err.Error())
+			return r.finish(ctx, binding, nil, err)
+		}
+	}
+	binding.Status.Organization = s.org
 	if err := r.apply(ctx, s); err != nil {
 		if stderrors.Is(err, errServerUnsupported) {
 			r.setReady(binding, metav1.ConditionFalse, "ServerUnsupported", err.Error())
@@ -164,8 +167,11 @@ func (r *PrometheusRuleBindingReconciler) Reconcile(ctx context.Context, req ctr
 		return r.finish(ctx, binding, s, err)
 	}
 	if len(s.failures) > 0 {
-		r.setReady(binding, metav1.ConditionFalse, "PartiallySynced",
-			fmt.Sprintf("%d of %d alerting rules could not be applied", len(s.failures), s.alerting))
+		msg := fmt.Sprintf("%d of %d alerting rules could not be applied", len(s.failures)-s.pruneFailed, s.alerting)
+		if s.pruneFailed > 0 {
+			msg += fmt.Sprintf("; %d alerts of removed rules could not be deleted", s.pruneFailed)
+		}
+		r.setReady(binding, metav1.ConditionFalse, "PartiallySynced", msg)
 	} else {
 		r.setReady(binding, metav1.ConditionTrue, "Synced", fmt.Sprintf("%d alerting rules synced", s.alerting))
 	}
@@ -226,7 +232,6 @@ func (r *PrometheusRuleBindingReconciler) connect(ctx context.Context, binding *
 	if err != nil {
 		return nil, fmt.Errorf("resolve organization %q: %w", orgName, err)
 	}
-	binding.Status.Organization = org
 	return &bindingSync{
 		binding:   binding,
 		o2:        o2,
@@ -539,7 +544,11 @@ func (r *PrometheusRuleBindingReconciler) prune(ctx context.Context, s *bindingS
 			s.managed += len(alerts)
 			continue
 		}
-		r.deleteAlerts(ctx, s, alerts, "rule removed")
+		for _, a := range r.deleteAlerts(ctx, s, alerts, "rule removed") {
+			s.failures = append(s.failures, promrule.Issue{Source: promrule.Source{Name: "(removed rule)"}, Alert: a.Name, Key: key,
+				Message: fmt.Sprintf("its rule was removed but deleting alert %s failed; retrying", a.AlertID)})
+			s.pruneFailed++
+		}
 	}
 }
 
@@ -609,15 +618,19 @@ func (r *PrometheusRuleBindingReconciler) reportDuplicates(s *bindingSync, d *pr
 	s.managed += len(copies)
 }
 
-func (r *PrometheusRuleBindingReconciler) deleteAlerts(ctx context.Context, s *bindingSync, alerts []openobserve.TaggedAlert, why string) {
+// deleteAlerts deletes alerts and returns the ones it could not delete.
+func (r *PrometheusRuleBindingReconciler) deleteAlerts(ctx context.Context, s *bindingSync, alerts []openobserve.TaggedAlert, why string) []openobserve.TaggedAlert {
+	var failed []openobserve.TaggedAlert
 	for _, a := range alerts {
 		if err := s.o2.DeleteAlertWithFolder(ctx, s.org, a.AlertID, a.FolderID); err != nil {
 			s.managed++
+			failed = append(failed, a)
 			r.Recorder.Eventf(s.binding, corev1.EventTypeWarning, "DeleteFailed", "Failed to delete alert %q (%s): %v", a.Name, why, err)
 			continue
 		}
 		r.Recorder.Eventf(s.binding, corev1.EventTypeNormal, "AlertDeleted", "Deleted alert %q (%s)", a.Name, why)
 	}
+	return failed
 }
 
 // finalize deletes every alert this binding owns, then releases the binding.
@@ -633,7 +646,8 @@ func (r *PrometheusRuleBindingReconciler) finalize(ctx context.Context, binding 
 	case err != nil:
 		return fmt.Errorf("clean up alerts of deleted binding: %w", err)
 	default:
-		if err := r.deleteOwned(ctx, s.o2, s.org, binding); err != nil {
+		// The alerts live where they were last applied, which a changed Config org does not move.
+		if err := r.deleteOwned(ctx, s.o2, firstNonEmpty(binding.Status.Organization, s.org), binding); err != nil {
 			return err
 		}
 	}

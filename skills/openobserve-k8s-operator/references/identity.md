@@ -23,6 +23,8 @@ Whoever may create these kinds in a namespace can mint credentials with the
   deleted: OpenObserve has no delete API") and the name stays taken forever: a
   new resource with it reports `IngestionTokenExists` until `spec.adopt: true`
   (adopting with `enabled: true` re-enables it). Cycle with a new name.
+- Deletion waits while the `Config` is not `Ready`; only a deleted `Config` or
+  credentials Secret lets it go undisabled (`Warning` event `TokenNotDisabled`).
 - `name` and `description` are immutable; `enabled` changes in place. The
   built-in `default` token needs `adopt` (`DefaultToken`).
 
@@ -31,10 +33,12 @@ Whoever may create these kinds in a namespace can mint credentials with the
 - The Secret holds `username` (lowercased email) and `token`: with the default
   keys it is a ready `Config` credentials Secret (`credentialsSecretRef.key: token`).
 - `rotateToken` is a counter: raise it to rotate; the old token stops at once.
-- The `Config`'s own account is refused (`SelfReference`). `email` is immutable.
+- The `Config`'s own account is refused (`SelfReference`), on delete too: the
+  finalizer stays until the `Config` uses another account. `email` is immutable.
 - `customRoles` needs Enterprise with OpenFGA (`EnterpriseRequired` on OSS,
   checked before anything is created; `FeatureDisabled` without OpenFGA).
-- Delete removes the account and revokes the token.
+- Delete removes the account and revokes the token; it waits while the
+  `Config` is not `Ready`.
 
 ## OpenObserveRole and OpenObserveGroup
 
