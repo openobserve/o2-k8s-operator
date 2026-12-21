@@ -22,6 +22,11 @@ lets collectors and SDKs send data into the organization.
   name can never be used again: a token with the name, enabled or not, is
   reported as `IngestionTokenExists` until `spec.adopt: true`. Adopting a token
   with `enabled: true` enables it again. Cycle a credential with a new name.
+- The resource owns the token in the organization its status records. When the
+  effective organization changes (`spec.org` or the `Config`'s), a same-name
+  token there is `IngestionTokenExists` until `spec.adopt: true`. A token whose
+  status write was lost is still recognised, and disabled on delete, when the
+  owned Secret holds its value.
 - While the `Config` is not `Ready`, deletion waits and retries. Only a deleted
   `Config` or credentials Secret lets the resource go without disabling the
   token; it then raises a `Warning` event `TokenNotDisabled`.

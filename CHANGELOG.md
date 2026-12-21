@@ -46,6 +46,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A `FleetToken` keeps the token it issued.** A status write lost to a concurrent edit left the issued token
   unrecorded, the retry hit `TokenNameTaken` and deletion revoked nothing. The write is retried on a fresh read, a
   lost status is recovered from the owned Secret, and deletion also revokes the token that Secret names.
+- **An `IngestionToken` keeps the token it issued.** A status write lost to a concurrent edit left the token
+  unrecorded, the retry reported `IngestionTokenExists` and deletion disabled nothing. The write is retried on a
+  fresh read, and a token whose value the owned Secret holds is recognised as owned, also on delete.
+- **An `IngestionToken` whose organization changes needs `spec.adopt: true` for a same-name token there.** A
+  previously managed token skipped the adoption check, so an unrelated token in the new organization was enabled or
+  disabled.
+- **A rotated token is recorded only once its Secret holds it.** `OpenObserveServiceAccount` and
+  `IncidentIntegration` recorded the rotation before the Secret write, so a failed write left the revoked token
+  (and URL) in the Secret behind `Ready=True`. The retry now rotates again and delivers the new token.
+- **A `FleetToken` never revokes its token into an immutable Secret.** The preflight accepted an immutable Secret,
+  then revoked the working token and issued one it could not store. It now reports `SecretImmutable` first, and the
+  dry-run probe carries changed data.
+- **Email `Destination` admission no longer creates destinations in OpenObserve.** Recipient and SMTP checks
+  POSTed test destinations, even for `kubectl apply --dry-run=server`, although the webhook declares
+  `sideEffects: None`. OpenObserve's own checks now surface in `Ready` when the destination is created.
+- **`deploy.sh --uninstall` honours `--namespace` and refuses `--dry-run`.** Uninstall deleted the manifests of the
+  default `o2operator` namespace, and `--dry-run` did not stop its deletes and finalizer patches.
 - **A `PrometheusRuleBinding` keeps its alerts until an organization change can complete.** The old organization's
   alerts were deleted before discovery, so a missing PrometheusRule CRD or unreadable rules removed them while
   reporting that nothing changed. They are now deleted only after the new organization's rules are collected. An

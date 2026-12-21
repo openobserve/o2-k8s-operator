@@ -58,10 +58,10 @@ func (r *FleetTokenReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	if err != nil {
 		return orgFail(ctx, r.Client, ft, reason, err)
 	}
-	if err := orgTokenSecretCheck(ctx, r.Client, ft, ft.Spec.TokenSecretRef.Name, "FleetToken"); err != nil {
+	key := orDefault(ft.Spec.TokenSecretRef.TokenKey, "token")
+	if err := orgTokenSecretCheck(ctx, r.Client, ft, ft.Spec.TokenSecretRef.Name, key, "FleetToken"); err != nil {
 		return orgFail(ctx, r.Client, ft, "SecretCheckFailed", err)
 	}
-	key := orDefault(ft.Spec.TokenSecretRef.TokenKey, "token")
 	if ft.Status.TokenID != "" && ft.Status.ObservedGeneration == ft.Generation && ft.Spec.RotateToken <= ft.Status.TokenRotation &&
 		!resyncDue(ft.Status.LastSyncTime, r.ResyncInterval) &&
 		orgTokenSecretHolds(ctx, r.Client, ft, ft.Spec.TokenSecretRef.Name, key, fleetTokenIDAnnotation, ft.Status.TokenID) {

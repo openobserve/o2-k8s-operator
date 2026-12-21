@@ -121,7 +121,8 @@ The message names the problem. Common causes:
 - **`FUNCTION TEST FAILED`**: with `spec.test.enabled: true`, the function is
   run on `spec.test.events` by OpenObserve and must succeed.
 - **Email destination errors**: recipients must be users of the organization,
-  and SMTP must be configured in OpenObserve.
+  and SMTP must be configured in OpenObserve. The webhook never writes to
+  OpenObserve, so these are reported in the `Destination`'s `Ready` condition.
 - **`Alert template '...' does not exist in organization '...'`**: create the
   template first.
 

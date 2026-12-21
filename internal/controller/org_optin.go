@@ -502,8 +502,8 @@ func orgDriftCondition(conds *[]metav1.Condition, generation int64, drifted []st
 	meta.SetStatusCondition(conds, c)
 }
 
-// orgTokenSecretCheck refuses a Secret the operator did not create, and probes the write with a dry run before a token exists.
-func orgTokenSecretCheck(ctx context.Context, c client.Client, owner metav1.Object, name, kind string) error {
+// orgTokenSecretCheck refuses a Secret the operator did not create or cannot change, probing a data write by dry run before a token is issued.
+func orgTokenSecretCheck(ctx context.Context, c client.Client, owner metav1.Object, name, key, kind string) error {
 	sec := &corev1.Secret{}
 	err := c.Get(ctx, types.NamespacedName{Namespace: owner.GetNamespace(), Name: name}, sec)
 	if errors.IsNotFound(err) {
@@ -516,7 +516,13 @@ func orgTokenSecretCheck(ctx context.Context, c client.Client, owner metav1.Obje
 	if !metav1.IsControlledBy(sec, owner) {
 		return &blocked{"SecretNotOwned", fmt.Sprintf("Secret %s exists and was not created for this %s; the operator writes tokens only to Secrets it owns", name, kind)}
 	}
-	return secretWriteError(name, c.Update(ctx, sec, client.DryRunAll))
+	if err := secretImmutableError(sec); err != nil {
+		return err
+	}
+	// An unchanged update passes checks that refuse new data, so the probe carries a changed value.
+	probe := sec.DeepCopy()
+	probe.Data = map[string][]byte{key: []byte("probe")}
+	return secretWriteError(name, c.Update(ctx, probe, client.DryRunAll))
 }
 
 // orgTokenSecretHolds reports whether the owned Secret holds a token for the token ID under the annotation.

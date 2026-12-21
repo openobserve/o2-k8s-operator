@@ -191,7 +191,7 @@ git clone https://github.com/openobserve/o2-k8s-operator && cd o2-k8s-operator
 | `--skip-certs` | off | Do not generate the certificate or Secret; see below |
 | `--allowed-endpoints "<url>,<url>"` | the value already in the cluster, else empty | Writes `O2_ALLOWED_ENDPOINTS`. Required on a first install |
 | `--allow-insecure-endpoints` | the value already in the cluster, else off | Writes `O2_ALLOW_INSECURE_ENDPOINTS=true` |
-| `--dry-run` | off | Runs every `kubectl apply` with `--dry-run=client`; no certificates are generated |
+| `--dry-run` | off | Runs every `kubectl apply` with `--dry-run=client`; no certificates are generated. Refused with `--uninstall` |
 | `--uninstall` | off | Removes the operator; see below |
 | `-h`, `--help` | | Prints usage |
 
@@ -218,8 +218,8 @@ placeholder. Use it only when cert-manager manages the certificate: apply
 `caBundle`. That file names the `o2operator` namespace, so this combination
 works only in the default namespace.
 
-`./deploy.sh --uninstall` (with `--namespace` if you used one) deletes the
-webhook configuration, scales the operator to zero, clears finalizers on
+`./deploy.sh --uninstall` (with `--namespace` if you used one; every manifest it
+deletes is rewritten for that namespace) deletes the webhook configuration, scales the operator to zero, clears finalizers on
 resources being deleted, deletes the Deployment, ConfigMap and RBAC, every
 custom resource, the CRDs and the namespace. Because the operator is stopped
 first, the objects the resources created stay in OpenObserve; to remove those

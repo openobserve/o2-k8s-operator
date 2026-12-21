@@ -1,11 +1,8 @@
 package webhook
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/mail"
 	"net/url"
@@ -195,37 +192,7 @@ func (v *DestinationValidator) performComprehensiveValidation(ctx context.Contex
 				}
 			}
 
-			// Validate that email recipients are part of the organization
-			// This check requires OpenObserve API connection
-			if o2Client != nil && orgIdentifier != "" {
-				log.Info("Validating email recipients are part of organization",
-					"org", org, "recipients", destination.Spec.Emails)
-
-				// Try to create a test destination to validate recipients
-				// OpenObserve will return an error if recipients are not part of the org
-				testErr := v.validateEmailRecipients(ctx, o2Client, orgIdentifier, destination.Spec.Emails)
-				if testErr != nil {
-					if strings.Contains(testErr.Error(), "recipients must be part of this org") ||
-						strings.Contains(testErr.Error(), "Email destination recipients must be part of this org") {
-						errors = append(errors, fmt.Sprintf("Email destination recipients must be registered users in the organization '%s'. The email addresses %v are not valid users in this organization",
-							org, destination.Spec.Emails))
-					} else if strings.Contains(testErr.Error(), "401") {
-						// Authentication issue, skip this validation
-						log.V(1).Info("Skipping recipient validation due to authentication issue", "error", testErr)
-					} else {
-						// Log the error but still try to validate what we can
-						log.V(1).Info("Could not fully validate email recipients", "error", testErr)
-						// If we got another error, it might still be recipient-related
-						if strings.Contains(testErr.Error(), "400") {
-							errors = append(errors, fmt.Sprintf("Email recipient validation failed: %v", testErr))
-						}
-					}
-				}
-			} else {
-				// Add a warning that recipients couldn't be validated
-				log.V(1).Info("Cannot validate email recipients without OpenObserve connection",
-					"recipients", destination.Spec.Emails)
-			}
+			// Recipients and SMTP are checked by OpenObserve when the operator creates the destination: admission must not write to the server.
 		}
 		// Email destinations must be alert destinations
 		if category != "alert" {
@@ -342,27 +309,6 @@ func (v *DestinationValidator) performComprehensiveValidation(ctx context.Contex
 					// For updates, allow the same name
 				}
 			}
-		}
-	}
-
-	// 6. Check for SMTP configuration if email destination
-	if destination.Spec.Type == "email" {
-		// Always add a note about SMTP requirement for email destinations
-		smtpNote := "Note: Email destinations require SMTP to be configured in OpenObserve"
-
-		if o2Client != nil && orgIdentifier != "" {
-			// Check if we can validate SMTP configuration
-			smtpConfigured, checkErr := v.checkSMTPConfiguration(ctx, o2Client, orgIdentifier, destination.Spec.Template)
-			if checkErr != nil {
-				log.V(1).Info("Could not verify SMTP configuration", "error", checkErr)
-				// Add warning but don't block creation
-				log.Info(smtpNote, "destination", destination.Name)
-			} else if !smtpConfigured {
-				// SMTP is definitely not configured
-				errors = append(errors, "Email destinations require SMTP to be configured in OpenObserve. Please configure SMTP settings in your OpenObserve instance before creating email destinations")
-			}
-		} else {
-			log.V(1).Info(smtpNote, "destination", destination.Name)
 		}
 	}
 
@@ -610,51 +556,6 @@ func (v *DestinationValidator) createClientFromConfig(ctx context.Context, confi
 	return configref.NewClient(ctx, v.Client, config)
 }
 
-// checkSMTPConfiguration checks if SMTP is configured by attempting to create a test destination
-func (v *DestinationValidator) checkSMTPConfiguration(ctx context.Context, client *openobserve.Client, org, template string) (bool, error) {
-	// Create a minimal test destination to check SMTP
-	testDest := map[string]interface{}{
-		"name":     "__smtp_check_test_" + fmt.Sprintf("%d", time.Now().Unix()),
-		"type":     "email",
-		"emails":   []string{"test@example.com"},
-		"method":   "post",
-		"template": template,
-	}
-
-	jsonData, err := json.Marshal(testDest)
-	if err != nil {
-		return false, fmt.Errorf("failed to marshal test destination: %w", err)
-	}
-
-	// Try to create the test destination
-	url := fmt.Sprintf("%s/api/%s/alerts/destinations", client.BaseURL, org)
-	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewBuffer(jsonData))
-	if err != nil {
-		return false, fmt.Errorf("failed to create request: %w", err)
-	}
-
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := client.Do(ctx, req)
-	if err != nil {
-		return false, fmt.Errorf("failed to send request: %w", err)
-	}
-	defer resp.Body.Close()
-
-	// Check for SMTP configuration error
-	if resp.StatusCode == http.StatusBadRequest {
-		body, _ := io.ReadAll(resp.Body)
-		if strings.Contains(string(body), "Email destination must have SMTP configured") {
-			// SMTP is not configured
-			return false, nil
-		}
-	}
-
-	// If we got here, either SMTP is configured or we got a different error
-	// We'll assume SMTP is configured if we didn't get the specific error
-	return true, nil
-}
-
 // Helper functions
 func isValidDestinationName(name string) bool {
 	// Allow alphanumeric, dash, underscore
@@ -714,70 +615,4 @@ func endpointHostPort(u *url.URL) string {
 		port = map[string]string{"http": "80", "https": "443"}[strings.ToLower(u.Scheme)]
 	}
 	return strings.ToLower(u.Hostname()) + ":" + port
-}
-
-// validateEmailRecipients validates that email recipients are part of the organization
-// This is done by attempting to create a temporary test destination
-// OpenObserve will return an error if recipients are not valid users in the org
-func (v *DestinationValidator) validateEmailRecipients(ctx context.Context, o2Client *openobserve.Client, orgIdentifier string, emails []string) error {
-	// Create a minimal test payload to validate recipients
-	testPayload := map[string]interface{}{
-		"name":     "_webhook_validation_test_" + fmt.Sprintf("%d", time.Now().UnixNano()),
-		"type":     "email",
-		"emails":   emails,
-		"template": "test", // This doesn't need to exist for recipient validation
-		"method":   "post",
-	}
-
-	// Convert to JSON
-	jsonData, err := json.Marshal(testPayload)
-	if err != nil {
-		return fmt.Errorf("failed to marshal test payload: %w", err)
-	}
-
-	// Create test request to validate recipients
-	// We're not actually creating the destination, just checking if recipients are valid
-	url := fmt.Sprintf("%s/api/v1/%s/destinations", o2Client.BaseURL, orgIdentifier)
-	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(jsonData))
-	if err != nil {
-		return fmt.Errorf("failed to create validation request: %w", err)
-	}
-
-	req.Header.Set("Content-Type", "application/json")
-
-	// Send request with short timeout since this is just validation
-	validationCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-
-	resp, err := o2Client.Do(validationCtx, req.WithContext(validationCtx))
-	if err != nil {
-		return fmt.Errorf("failed to validate recipients: %w", err)
-	}
-	defer resp.Body.Close()
-
-	body, _ := io.ReadAll(resp.Body)
-
-	// Check for specific error about recipients
-	if resp.StatusCode == 400 {
-		bodyStr := string(body)
-		if strings.Contains(bodyStr, "recipients must be part of this org") ||
-			strings.Contains(bodyStr, "Email destination recipients must be part of this org") {
-			return fmt.Errorf("email destination recipients must be part of this org")
-		}
-		// Return the actual error message for debugging
-		return fmt.Errorf("validation failed: %s", bodyStr)
-	}
-
-	// If we get 401, it's an auth issue, not a recipient issue
-	if resp.StatusCode == 401 {
-		return fmt.Errorf("401: authentication failed")
-	}
-
-	// Any other non-success status
-	if resp.StatusCode >= 400 {
-		return fmt.Errorf("validation failed with status %d: %s", resp.StatusCode, string(body))
-	}
-
-	// If we got here, recipients are valid (or we couldn't determine)
-	return nil
 }

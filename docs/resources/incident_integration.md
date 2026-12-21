@@ -33,7 +33,9 @@ open or join incidents.
   dry-run write first), and a token is never rotated while its Secret cannot
   be updated.
 - Raise `spec.rotateToken` to issue a new token; the old one stops working at
-  once and the Secret is updated.
+  once and the Secret is updated. The rotation is recorded only after the
+  Secret holds the new token and URL, so if that write fails the retry rotates
+  again.
 - `name`, `destinations` and `enabled` change in place; `sourceType` and
   `config` cannot change (create a new resource). `default` is the built-in
   integration every organization has and cannot be managed.
