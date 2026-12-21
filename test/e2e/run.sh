@@ -174,9 +174,10 @@ else
   kubectl -n "$ns" rollout status "deploy/${deploy}" --timeout=180s
 fi
 
-# A Ready pod is not yet behind the Service: wait until the API server can reach the webhook.
+# A Ready pod is not yet behind the Service, and a slow runner can still time out calls: ten probes in a row must succeed.
 log "wait for the admission webhook"
-for i in $(seq 1 60); do
+good=0
+for i in $(seq 1 120); do
   if out=$(kubectl -n "$ns" apply --dry-run=server -f - 2>&1 <<YAML
 apiVersion: openobserve.ai/v1alpha1
 kind: Function
@@ -189,8 +190,10 @@ spec:
   function: "."
 YAML
   ) || [[ "$out" != *"failed calling webhook"* ]]; then
-    echo "webhook reachable after ${i}s"
-    break
+    good=$((good + 1))
+    if [[ $good -ge 10 ]]; then echo "webhook steadily reachable after ${i}s"; break; fi
+  else
+    good=0
   fi
   sleep 1
 done
@@ -257,7 +260,14 @@ apply_dir() {
       fi
       continue
     fi
-    if ! out=$(kubectl -n "$ns" apply -f "$f" 2>&1); then
+    # A webhook call that times out or finds no endpoint is the test cluster, not the example; retry it.
+    local tries=0 rc
+    while :; do
+      rc=0; out=$(kubectl -n "$ns" apply -f "$f" 2>&1) || rc=$?
+      [[ $rc -ne 0 && "$out" == *"failed calling webhook"* && $tries -lt 10 ]] || break
+      tries=$((tries + 1)); sleep 3
+    done
+    if [[ $rc -ne 0 ]]; then
       fail "apply ${rel}: ${out}"
       continue
     fi
