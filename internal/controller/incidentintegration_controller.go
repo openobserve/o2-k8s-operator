@@ -206,13 +206,21 @@ func (r *IncidentIntegrationReconciler) checkSecret(ctx context.Context, ii *o2o
 	if !metav1.IsControlledBy(sec, ii) {
 		return &blocked{"SecretNotOwned", fmt.Sprintf("Secret %s exists and was not created for this IncidentIntegration; the operator writes tokens only to Secrets it owns", ref.Name)}
 	}
-	if sec.Immutable != nil && *sec.Immutable {
-		return &blocked{"SecretImmutable", fmt.Sprintf("Secret %s is immutable, so no token is issued or rotated until it can be stored; delete the Secret to let the operator recreate it", ref.Name)}
+	if err := secretImmutableError(sec); err != nil {
+		return err
 	}
 	// The probe changes the data, so admission that guards Secret contents answers as it would for the real write.
 	probe := sec.DeepCopy()
 	probe.Data = map[string][]byte{orDefault(ref.TokenKey, "token"): []byte("probe")}
 	return secretWriteError(ref.Name, r.Update(ctx, probe, client.DryRunAll))
+}
+
+// secretImmutableError refuses an immutable token Secret, before a token is issued or rotated that could not be stored.
+func secretImmutableError(sec *corev1.Secret) error {
+	if sec.Immutable != nil && *sec.Immutable {
+		return &blocked{"SecretImmutable", fmt.Sprintf("Secret %s is immutable, so no token is issued or rotated until it can be stored; delete the Secret to let the operator recreate it", sec.Name)}
+	}
+	return nil
 }
 
 // secretWriteError reports a Secret write the operator's RBAC forbids, which is off unless the cluster opts in.

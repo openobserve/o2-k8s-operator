@@ -158,6 +158,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ServiceAccount`'s `usernameKey` rewrites the Secret from the stored token; an `IncidentIntegration` whose `tokenKey`
   and `urlKey` collide is refused by the webhook and the controller, and an immutable token Secret stops the
   integration with `SecretImmutable` before any token is issued or rotated.
+- **An immutable token Secret stops `IngestionToken` and `ServiceAccount` too**, with reason `SecretImmutable`, before
+  a token is created or rotated that could not be stored.
 - **`UpdatePipelineRaw` and `UpdateDashboardRaw` reject a JSON `null` body** (`pkg/openobserve`, used by `o2`)
   instead of panicking.
 - **`scripts/apply-performance-profile.sh` patches only its own keys.** It applied a whole ConfigMap, which dropped

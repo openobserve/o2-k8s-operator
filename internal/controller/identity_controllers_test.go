@@ -351,6 +351,48 @@ func TestServiceAccountUsernameKeyChangeRewritesTheSecretWithTheStoredToken(t *t
 	}
 }
 
+// immutableOwnedSecret is an immutable Secret name owned by the e1 resource of kind with UID uid-1.
+func immutableOwnedSecret(name, kind string, annotations map[string]string) *corev1.Secret {
+	yes := true
+	return &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "ns", Annotations: annotations,
+		OwnerReferences: []metav1.OwnerReference{{APIVersion: "openobserve.ai/v1alpha1", Kind: kind, Name: "e1", UID: "uid-1", Controller: &yes}}},
+		Immutable: &yes, Data: map[string][]byte{"token": []byte("old")}}
+}
+
+func TestIdentityTokenIsNotIssuedIntoAnImmutableSecret(t *testing.T) {
+	it := newIngestionToken()
+	it.UID = "uid-1"
+	k8s, o2 := identityFixture(t, true, map[string]http.HandlerFunc{
+		"GET /api/organizations":             answer(orgsBody),
+		"GET /api/default/ingestion-tokens":  answer(`{"data":[]}`),
+		"POST /api/default/ingestion-tokens": answer(`{"data":{"name":"ship","token":"o2oi_NEW"}}`),
+	}, it, immutableOwnedSecret("ship-token", "IngestionToken", map[string]string{ingestionTokenSecretAnn: "ship"}))
+	ready := identityReconcile(t, k8s, &IngestionTokenReconciler{Client: k8s, Scheme: k8s.Scheme()}, &o2operator.OpenObserveIngestionToken{})
+	if ready == nil || ready.Reason != "SecretImmutable" {
+		t.Fatalf("token: Ready = %+v", ready)
+	}
+	if o2.count("POST", "/api/default/ingestion-tokens") != 0 {
+		t.Fatal("no token may be created whose Secret is immutable")
+	}
+
+	sa := newServiceAccount()
+	sa.UID, sa.Generation = "uid-1", 2
+	sa.Spec.RotateToken = 1
+	sa.Status = o2operator.OpenObserveServiceAccountStatus{Organization: "default", ObservedGeneration: 1, TokenSecret: "ci-creds"}
+	k8s, o2 = identityFixture(t, true, map[string]http.HandlerFunc{
+		"GET /api/organizations":                           answer(orgsBody),
+		"GET /api/default/service_accounts":                answer(`{"data":[{"email":"ci@example.com","first_name":"CI","role":"service_account"}]}`),
+		"PUT /api/default/service_accounts/ci@example.com": answer(`{"token":"SATOKEN2","user":"ci@example.com"}`),
+	}, sa, immutableOwnedSecret("ci-creds", "ServiceAccount", map[string]string{serviceAccountSecretAnn: "ci@example.com"}))
+	ready = identityReconcile(t, k8s, &ServiceAccountReconciler{Client: k8s, Scheme: k8s.Scheme()}, &o2operator.OpenObserveServiceAccount{})
+	if ready == nil || ready.Reason != "SecretImmutable" {
+		t.Fatalf("service account: Ready = %+v", ready)
+	}
+	if o2.count("PUT", "/api/default/service_accounts/ci@example.com") != 0 {
+		t.Fatal("a token whose Secret is immutable must not be rotated")
+	}
+}
+
 func TestServiceAccountForTheConfigsOwnAccountIsRefused(t *testing.T) {
 	sa := newServiceAccount()
 	sa.Spec.Email = " U "

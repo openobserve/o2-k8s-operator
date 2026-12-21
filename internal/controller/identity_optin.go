@@ -161,6 +161,9 @@ func identityCheckSecret(ctx context.Context, c client.Client, owner client.Obje
 	if !metav1.IsControlledBy(sec, owner) {
 		return &blocked{"SecretNotOwned", fmt.Sprintf("Secret %s exists and was not created for this %s; the operator writes tokens only to Secrets it owns", name, kind)}
 	}
+	if err := secretImmutableError(sec); err != nil {
+		return err
+	}
 	return secretWriteError(name, c.Update(ctx, sec, client.DryRunAll))
 }
 

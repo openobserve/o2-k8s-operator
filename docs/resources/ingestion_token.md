@@ -31,7 +31,9 @@ lets collectors and SDKs send data into the organization.
   Secret it did not create (`SecretNotOwned`), and the token never appears in
   status, events or logs. Writing Secrets needs the opt-in grant (Helm
   `rbac.secretsWrite=true` or `manifests/06-secrets-write.yaml`); without it the
-  resource reports `SecretWriteForbidden` and creates nothing.
+  resource reports `SecretWriteForbidden` and creates nothing. An immutable
+  Secret stops the resource with reason `SecretImmutable` before any token is
+  created.
 - Send data with HTTP basic auth: any username, the token as the password.
 
 Short names: `o2ingesttoken`. Scope: Namespaced.
