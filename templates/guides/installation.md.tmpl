@@ -122,16 +122,27 @@ The notes printed by `helm install` warn when no endpoint is allowed.
 ### Uninstalling
 
 Delete the custom resources first, while the operator is still running, so it
-removes the matching objects from OpenObserve. Delete dependants before what
-they use:
+removes the matching objects from OpenObserve. Delete what refers to other
+resources before what it refers to, and `Config`s last: without its `Config` a
+resource can no longer reach OpenObserve and keeps its finalizer. A delete that
+OpenObserve refuses (for example an `Alert` an `SLO` still measures) is retried,
+so `SLO`s and `Alert`s go together:
 
 ```bash
-kubectl delete dashboards.openobserve.ai,pipelines.openobserve.ai,alerts.openobserve.ai,prometheusrulebindings.openobserve.ai --all -A
-kubectl delete functions.openobserve.ai,destinations.openobserve.ai --all -A
+kubectl delete downtimes.openobserve.ai,compositealerts.openobserve.ai,prometheusrulebindings.openobserve.ai,dashboards.openobserve.ai,pipelines.openobserve.ai,savedviews.openobserve.ai,synthetics.openobserve.ai,anomalyalerts.openobserve.ai,streampatternassociations.openobserve.ai,oncallownershiprules.openobserve.ai,oncallroutingconfigs.openobserve.ai,incidentintegrations.openobserve.ai,fleettokens.openobserve.ai,openobservegroups.openobserve.ai --all -A
+kubectl delete slos.openobserve.ai,alerts.openobserve.ai,regexpatterns.openobserve.ai,oncallteams.openobserve.ai,fleets.openobserve.ai,openobserveroles.openobserve.ai,openobserveserviceaccounts.openobserve.ai,ingestiontokens.openobserve.ai --all -A
+kubectl delete destinations.openobserve.ai,functions.openobserve.ai,folders.openobserve.ai,streams.openobserve.ai,fleetconfigs.openobserve.ai,orgsettings.openobserve.ai,alertcalibrationconfigs.openobserve.ai,fleetsettings.openobserve.ai --all -A
 kubectl delete alerttemplates.openobserve.ai --all -A
+
+# must print nothing but Configs before you go on
+kubectl get "$(kubectl api-resources --api-group=openobserve.ai -o name | paste -sd, -)" -A
+
 kubectl delete configs.openobserve.ai --all -A
 helm uninstall o2-k8s-operator --namespace o2operator
 ```
+
+A `Stream` keeps its data unless its `spec.deletionPolicy` is `Delete`, and the
+org-wide kinds follow [What delete does](org-kinds.md#what-delete-does).
 
 The CRDs stay. Remove them only when no custom resource is left:
 `kubectl delete crd -l app.kubernetes.io/part-of=o2-k8s-operator`.

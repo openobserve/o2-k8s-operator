@@ -218,10 +218,10 @@ finalizers. Objects in OpenObserve are not deleted.
 ```bash
 kubectl delete validatingwebhookconfiguration o2-k8s-operator-validating-webhook
 
-for kind in alerts pipelines functions destinations alerttemplates dashboards prometheusrulebindings configs; do
-  kubectl get "${kind}.openobserve.ai" -A -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name --no-headers |
+for kind in $(kubectl api-resources --api-group=openobserve.ai -o name); do
+  kubectl get "$kind" -A -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name --no-headers |
   while read -r ns name; do
-    kubectl patch "${kind}.openobserve.ai" "$name" -n "$ns" -p '{"metadata":{"finalizers":[]}}' --type=merge
+    kubectl patch "$kind" "$name" -n "$ns" -p '{"metadata":{"finalizers":[]}}' --type=merge
   done
 done
 ```
