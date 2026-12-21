@@ -17,7 +17,8 @@ in the resource's status, events or logs.
 - **Off by default**, like every org-wide kind; and writing Secrets is off by
   default too (`rbac.secretsWrite=true` or `manifests/06-secrets-write.yaml`).
   Without it the resource reports `SecretWriteForbidden` and creates nothing
-  (checked with a dry-run write first).
+  (checked with a dry-run write first). An immutable Secret stops the resource
+  with reason `SecretImmutable` before a token is issued or revoked.
 - The fleet is `fleetRef` (a `Fleet` in the same namespace), `fleetId`, or the
   built-in `default` fleet. `name`, the fleet, `expiresInDays` and `maxUses` are
   fixed: the server cannot change a token.

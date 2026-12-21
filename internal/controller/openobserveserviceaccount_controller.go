@@ -155,9 +155,15 @@ func (r *ServiceAccountReconciler) write(ctx context.Context, sa *o2operator.Ope
 			return "", err
 		}
 		action, token = "TokenRotated", rotated.Token
+	}
+	if err := r.storeToken(ctx, sa, email, token, acct.Token); err != nil {
+		return "", err
+	}
+	// Recorded only once the Secret holds the new token, so a failed write rotates again instead of keeping the revoked one.
+	if action == "TokenRotated" {
 		sa.Status.TokenRotation = s.RotateToken
 	}
-	return action, r.storeToken(ctx, sa, email, token, acct.Token)
+	return action, nil
 }
 
 // applyRoles replaces the account's custom roles when spec.customRoles is set and differs; unset never touches them.

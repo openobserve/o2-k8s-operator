@@ -156,7 +156,6 @@ func (r *IncidentIntegrationReconciler) write(ctx context.Context, ii *o2operato
 				return id, "", err
 			}
 			token, action = rotated, "TokenRotated"
-			ii.Status.TokenRotation = s.RotateToken
 		}
 	}
 	if token == "" && s.TokenSecretRef != nil {
@@ -185,6 +184,10 @@ func (r *IncidentIntegrationReconciler) write(ctx context.Context, ii *o2operato
 		if err := r.writeSecret(ctx, ii, org, id, token); err != nil {
 			return id, "", err
 		}
+	}
+	// Recorded only once the Secret holds the new token and URL, so a failed write rotates again instead of keeping the revoked ones.
+	if action == "TokenRotated" {
+		ii.Status.TokenRotation = s.RotateToken
 	}
 	return id, action, nil
 }

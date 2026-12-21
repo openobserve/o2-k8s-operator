@@ -16,7 +16,8 @@ data. The operator records which one in `status.destinationCategory`.
   `destinationTypeName`. `template` is required and must exist (the built-in
   `prebuilt_slack` and `prebuilt_email` work). `http` needs `url`;
   `email` needs `emails`, SMTP configured on the server, and recipients that
-  are users of the organization; `sns` needs `awsRegion`, `snsTopicArn` and
+  are users of the organization (OpenObserve checks these when the operator
+  creates the destination, so they show in `Ready`, not at `kubectl apply`); `sns` needs `awsRegion`, `snsTopicArn` and
   `actionId`.
 - Pipeline destinations: `type: http`, `destinationTypeName` set
   (`openobserve`, `splunk`, `elasticsearch`, `datadog`, `dynatrace`,

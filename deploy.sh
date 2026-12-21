@@ -22,7 +22,7 @@
 #   --tag <tag>         Docker image tag (default: latest)
 #   --namespace <name>  Namespace to deploy to (default: o2operator)
 #   --skip-certs        Skip certificate generation (use existing certificates)
-#   --dry-run           Preview changes without applying them
+#   --dry-run           Preview a deploy without applying it (refused with --uninstall)
 #   --uninstall         Uninstall the operator and clean up all resources
 #   -h, --help          Show detailed help message with examples
 #
@@ -123,7 +123,7 @@ while [[ $# -gt 0 ]]; do
             echo "  --enable-secret-write"
             echo "                  Bind create/update on Secrets (manifests/06-secrets-write.yaml), which"
             echo "                  IncidentIntegration needs to store its token. Off by default."
-            echo "  --dry-run       Preview changes without applying them"
+            echo "  --dry-run       Preview a deploy without applying it (refused with --uninstall)"
             echo "  --uninstall     Uninstall the operator"
             echo "  -h, --help      Show this help message"
             echo ""
@@ -152,6 +152,12 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+# Uninstall has no read-only preview: every step deletes or patches, so the combination is refused.
+if [ "$UNINSTALL" == "true" ] && [ -n "$DRY_RUN" ]; then
+    echo -e "${RED}--dry-run cannot be combined with --uninstall: uninstall has no preview mode${NC}"
+    exit 1
+fi
+
 # Writes the endpoint policy into the ConfigMap copy; unset flags keep the values already in the cluster.
 set_endpoint_policy() {
     local cm="${MANIFESTS}/02-configmap.yaml" current
@@ -178,6 +184,15 @@ set_endpoint_policy() {
     if [ -z "$ALLOWED_ENDPOINTS" ]; then
         echo -e "${YELLOW}Warning: no --allowed-endpoints; every Config is refused until O2_ALLOWED_ENDPOINTS is set${NC}"
     fi
+}
+
+# The repo manifests name o2operator; deploy and uninstall must both act on the --namespace install.
+render_namespace() {
+    local f
+    for f in "${MANIFESTS}"/*.yaml; do
+        [ -f "$f" ] || continue
+        sed "s/namespace: o2operator/namespace: ${NAMESPACE}/g; s/name: o2operator/name: ${NAMESPACE}/g" "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+    done
 }
 
 # Function to check if kubectl is available
@@ -449,12 +464,6 @@ deploy_operator() {
         mv "${MANIFESTS}/03-deployment.yaml.tmp" "${MANIFESTS}/03-deployment.yaml"
     fi
 
-    # Substitute NAMESPACE into manifests (repo files are hardcoded to o2operator)
-    for f in ${MANIFESTS}/*.yaml; do
-        [ -f "$f" ] || continue
-        sed "s/namespace: o2operator/namespace: ${NAMESPACE}/g; s/name: o2operator/name: ${NAMESPACE}/g" "$f" > "$f.tmp" && mv "$f.tmp" "$f"
-    done
-
     # Apply namespace
     echo -e "${YELLOW}Creating namespace...${NC}"
     kubectl apply ${DRY_RUN} -f ${MANIFESTS}/00-namespace.yaml
@@ -564,6 +573,8 @@ main() {
         echo "Please run this script from the deploy directory"
         exit 1
     fi
+
+    render_namespace
 
     # Handle uninstall
     if [ "$UNINSTALL" == "true" ]; then

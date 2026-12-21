@@ -39,13 +39,13 @@ wait_reason() {
   return 1
 }
 
-# wait_synced RESOURCE REASON: the latest generation is observed with Ready reason REASON.
+# wait_synced RESOURCE REASONS: the latest generation is observed with a Ready reason in REASONS (a|b).
 wait_synced() {
   local gen obs
   for _ in $(seq 1 60); do
     gen=$(field "$1" '{.metadata.generation}')
     obs=$(field "$1" '{.status.observedGeneration}')
-    [[ "$gen" == "$obs" && "$(field "$1" '{.status.conditions[?(@.type=="Ready")].reason}')" == "$2" ]] && return 0
+    [[ "$gen" == "$obs" && "|$2|" == *"|$(field "$1" '{.status.conditions[?(@.type=="Ready")].reason}')|"* ]] && return 0
     sleep 2
   done
   echo "  $1 did not reach $2 at generation ${gen} (observed ${obs}): $(field "$1" '{.status.conditions[?(@.type=="Ready")].message}')"
@@ -326,8 +326,11 @@ kubectl apply -f - >/dev/null <<<"$(kind_doc FleetToken edge-token openobserve-e
   fleetRef: edge-fleet
   expiresInDays: 7
   tokenSecretRef: {name: e2e-edge-token}')"
-wait_synced fleettokens.openobserve.ai/edge-token Created || bad "FleetToken not Created"
+# A reconcile on a cached copy without the new status takes the token back from its Secret and reports Synced.
+wait_synced fleettokens.openobserve.ai/edge-token 'Created|Synced' || bad "FleetToken not Created"
 kid=$(field fleettokens.openobserve.ai/edge-token '{.status.tokenId}')
+expect "one enrollment token issued for the new fleet" "$(api "$ent_port" GET '/api/default/fleet/tokens?offset=0&limit=1000')" \
+  "[.items[] | select(.fleet.id == \"${fid}\" or .name == \"e2e-edge-token\") | .id]" "[\"${kid}\"]"
 if kubectl -n "$ns" get secret e2e-edge-token -o jsonpath='{.data.token}' | base64 -d | grep -q '^o2ft_'; then ok "token Secret holds an o2ft_ token (value not printed)"; else bad "token Secret holds no o2ft_ token"; fi
 kubectl -n "$ns" get fleettokens.openobserve.ai/edge-token -o json | grep -q 'o2ft_[A-Za-z0-9]\{20,\}' && bad "the token appears in the FleetToken object" || ok "the token is not in the FleetToken object"
 
