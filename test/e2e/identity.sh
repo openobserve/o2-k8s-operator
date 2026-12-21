@@ -42,12 +42,12 @@ api() {
 field() { kubectl -n "$ns" get "$1" -o jsonpath="$2" 2>/dev/null || true; }
 reason() { field "$1" '{.status.conditions[?(@.type=="Ready")].reason}'; }
 
-# wait_reason RESOURCE REASON [TRIES]: polls every 2s until the Ready reason is REASON.
+# wait_reason RESOURCE REASONS [TRIES]: polls every 2s until the Ready reason is REASONS, one reason or several joined by |.
 wait_reason() {
   local got=""
   for _ in $(seq 1 "${3:-45}"); do
     got=$(reason "$1")
-    [[ "$got" == "$2" ]] && return 0
+    [[ -n "$got" && "|$2|" == *"|${got}|"* ]] && return 0
     sleep 2
   done
   echo "  $1 Ready reason ${got:-none}, want $2: $(field "$1" '{.status.conditions[?(@.type=="Ready")].message}')"
@@ -245,7 +245,9 @@ for c in identity-oss identity-ent; do
 done
 if token_yaml consent-tok identity-oss e2e_tok_consent false | kubectl -n "$ns" apply -f - >/dev/null 2>&1; then
   ok "IngestionToken allowed once the Config is annotated"
-  wait_reason ingestiontoken.openobserve.ai/consent-tok Created || bad "consent-tok not created"
+  # A second reconcile that reads the cached object before the first status lands recovers the token from its Secret: Updated.
+  wait_reason ingestiontoken.openobserve.ai/consent-tok "Created|Updated" || bad "consent-tok not created"
+  check "oss: one token e2e_tok_consent" "$(token_field "$oss_port" e2e_tok_consent length)" 1
   kubectl -n "$ns" delete ingestiontoken.openobserve.ai/consent-tok --wait=true --timeout=60s >/dev/null || bad "delete consent-tok"
 else
   bad "IngestionToken refused after the Config was annotated"
