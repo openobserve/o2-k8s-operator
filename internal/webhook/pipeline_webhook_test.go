@@ -99,3 +99,64 @@ func TestPipelineRenameRejectedOnceSynced(t *testing.T) {
 		t.Fatalf("expected rename to be rejected, got %v", err)
 	}
 }
+
+// pipelineFallbackValidator holds Configs east/o2 and west/o2 on different servers, and ops/o2 with organization ops.
+func pipelineFallbackValidator(existing ...*v1.OpenObservePipeline) *PipelineValidator {
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = v1.AddToScheme(scheme)
+	b := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+		&v1.OpenObserveConfig{ObjectMeta: metav1.ObjectMeta{Name: "o2", Namespace: "east"}, Spec: v1.OpenObserveConfigSpec{Endpoint: "https://east.example"}},
+		&v1.OpenObserveConfig{ObjectMeta: metav1.ObjectMeta{Name: "o2", Namespace: "west"}, Spec: v1.OpenObserveConfigSpec{Endpoint: "https://west.example"}},
+		&v1.OpenObserveConfig{ObjectMeta: metav1.ObjectMeta{Name: "o2", Namespace: "ops"}, Spec: v1.OpenObserveConfigSpec{Endpoint: "https://ops.example", Organization: "ops"}},
+		&v1.OpenObserveConfig{ObjectMeta: metav1.ObjectMeta{Name: "alias", Namespace: "ops"}, Spec: v1.OpenObserveConfigSpec{Endpoint: "https://OPS.example:443/", Organization: "ops"}},
+	)
+	for _, p := range existing {
+		b = b.WithObjects(p)
+	}
+	return &PipelineValidator{Client: b.Build()}
+}
+
+func fallbackPipeline(ns, name, config, org, streamType string) *v1.OpenObservePipeline {
+	return &v1.OpenObservePipeline{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns},
+		Spec: v1.OpenObservePipelineSpec{
+			ConfigRef: v1.ConfigReference{Name: config},
+			Name:      name,
+			Org:       org,
+			Source:    v1.PipelineSource{StreamName: "app", StreamType: streamType},
+		},
+	}
+}
+
+func TestPipelineFallbackResolvesConfigAndOrg(t *testing.T) {
+	cases := []struct {
+		name               string
+		existing, incoming *v1.OpenObservePipeline
+		conflict           bool
+	}{
+		{"namespace-local Configs in different namespaces are different servers",
+			fallbackPipeline("east", "p", "o2", "", "logs"), fallbackPipeline("west", "p", "o2", "", "logs"), false},
+		{"same namespace-local Config is a conflict",
+			fallbackPipeline("east", "p", "o2", "", "logs"), fallbackPipeline("east", "q", "o2", "", "logs"), true},
+		{"inherited organization matches the one named",
+			fallbackPipeline("ops", "p", "o2", "", "logs"), fallbackPipeline("ops", "q", "o2", "ops", "logs"), true},
+		{"named organization matches the inherited one",
+			fallbackPipeline("ops", "p", "o2", "ops", "logs"), fallbackPipeline("ops", "q", "o2", "", "logs"), true},
+		{"inherited organization differs from default",
+			fallbackPipeline("ops", "p", "o2", "", "logs"), fallbackPipeline("ops", "q", "o2", "default", "logs"), false},
+		{"two Configs on one server are the same server",
+			fallbackPipeline("ops", "p", "o2", "", "logs"), fallbackPipeline("ops", "q", "alias", "", "logs"), true},
+		{"omitted stream type is logs",
+			fallbackPipeline("east", "p", "o2", "", ""), fallbackPipeline("east", "q", "o2", "", "logs"), true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			v := pipelineFallbackValidator(tc.existing)
+			errs := v.checkDuplicateStreamsInCluster(context.Background(), tc.incoming)
+			if got := len(errs) > 0; got != tc.conflict {
+				t.Fatalf("conflict = %v, want %v: %v", got, tc.conflict, errs)
+			}
+		})
+	}
+}

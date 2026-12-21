@@ -165,6 +165,29 @@ func TestReadCredentialsRefusesAnExportPlaceholder(t *testing.T) {
 	}
 }
 
+func TestReadCredentialsRefusesEmptyValues(t *testing.T) {
+	cfg := config("ops", "https://o2.example.com")
+	for _, tc := range []struct {
+		name, keys string
+		data       map[string]string
+		token      bool
+	}{
+		{"empty token", "key token is", map[string]string{"username": "sa@example.com", "token": ""}, true},
+		{"empty username with a token", "key username is", map[string]string{"username": "", "token": "t"}, true},
+		{"empty password", "key password is", map[string]string{"username": "u", "password": ""}, false},
+		{"empty username and password", "keys username, password are", map[string]string{"username": "", "password": ""}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg.Spec.CredentialsSecretRef.Key = map[bool]string{true: "token"}[tc.token]
+			_, err := ReadCredentials(context.Background(), fakeClient(t, secret("ops", "creds", tc.data)), cfg)
+			if !IsEmptyCredentials(err) || !strings.Contains(err.Error(), "credentialsSecretRef: Secret creds, "+tc.keys+" empty") ||
+				strings.Contains(err.Error(), "sa@example.com") {
+				t.Fatalf("ReadCredentials error = %v", err)
+			}
+		})
+	}
+}
+
 func TestNewClientRefusedEndpointNeverReadsSecret(t *testing.T) {
 	t.Setenv(EnvAllowInsecure, "false")
 	var calls int

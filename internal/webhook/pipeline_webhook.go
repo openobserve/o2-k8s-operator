@@ -25,6 +25,19 @@ type PipelineValidator struct {
 	decoder admission.Decoder
 }
 
+// pipelineTarget is where a pipeline syncs: its Config (namespace/name), that Config's endpoint and the effective organization.
+type pipelineTarget struct {
+	config, endpoint, org string
+}
+
+// sameAs reports whether both targets reach one organization: the same Config, or Configs on one canonical endpoint.
+func (t pipelineTarget) sameAs(o pipelineTarget) bool {
+	if t.org != o.org {
+		return false
+	}
+	return t.config == o.config || (t.endpoint != "" && t.endpoint == o.endpoint)
+}
+
 // InjectDecoder injects the decoder
 func (v *PipelineValidator) InjectDecoder(d admission.Decoder) error {
 	v.decoder = d
@@ -664,6 +677,26 @@ func (v *PipelineValidator) validateFunctionsInNodes(ctx context.Context, pipeli
 	return errs
 }
 
+// pipelineTarget resolves the pipeline's Config in its own namespace when configRef.namespace is empty, and its organization as reconciliation does.
+func (v *PipelineValidator) pipelineTarget(ctx context.Context, p *v1.OpenObservePipeline) pipelineTarget {
+	ns := p.Spec.ConfigRef.Namespace
+	if ns == "" {
+		ns = p.Namespace
+	}
+	t := pipelineTarget{config: ns + "/" + p.Spec.ConfigRef.Name, org: p.Spec.Org}
+	config := &v1.OpenObserveConfig{}
+	if err := v.Client.Get(ctx, client.ObjectKey{Namespace: ns, Name: p.Spec.ConfigRef.Name}, config); err == nil {
+		t.endpoint = openobserve.CanonicalEndpoint(config.Spec.Endpoint)
+		if t.org == "" {
+			t.org = config.Spec.Organization
+		}
+	}
+	if t.org == "" {
+		t.org = "default"
+	}
+	return t
+}
+
 // checkDuplicateStreamsInCluster checks for duplicate stream usage only within Kubernetes resources
 // This is a fast, local check that doesn't require OpenObserve API calls
 func (v *PipelineValidator) checkDuplicateStreamsInCluster(ctx context.Context, pipeline *v1.OpenObservePipeline) []string {
@@ -692,45 +725,29 @@ func (v *PipelineValidator) checkDuplicateStreamsInCluster(ctx context.Context, 
 		return errs
 	}
 
-	for _, existing := range pipelineList.Items {
+	target := v.pipelineTarget(ctx, pipeline)
+	for i := range pipelineList.Items {
+		existing := &pipelineList.Items[i]
 		// Skip if it's the same pipeline (by name and namespace)
 		if existing.Name == pipeline.Name && existing.Namespace == pipeline.Namespace {
 			continue
 		}
-
-		// Check if pipelines are targeting the same OpenObserve instance and organization
-		sameConfig := existing.Spec.ConfigRef.Name == pipeline.Spec.ConfigRef.Name &&
-			(existing.Spec.ConfigRef.Namespace == pipeline.Spec.ConfigRef.Namespace ||
-				existing.Spec.ConfigRef.Namespace == "" && pipeline.Spec.ConfigRef.Namespace == existing.Namespace ||
-				pipeline.Spec.ConfigRef.Namespace == "" && existing.Spec.ConfigRef.Namespace == pipeline.Namespace)
-
-		existingOrg := existing.Spec.Org
-		if existingOrg == "" {
-			existingOrg = "default"
+		existingSourceType := existing.Spec.Source.SourceType
+		if existingSourceType == "" {
+			existingSourceType = "realtime"
 		}
-		pipelineOrg := pipeline.Spec.Org
-		if pipelineOrg == "" {
-			pipelineOrg = "default"
+		existingStreamType := existing.Spec.Source.StreamType
+		if existingStreamType == "" {
+			existingStreamType = "logs"
 		}
-		sameOrg := existingOrg == pipelineOrg
-
-		// Only check for conflicts if they're in the same OpenObserve instance and organization
-		if sameConfig && sameOrg {
-			// Check if this existing pipeline uses the same source stream
-			if existing.Spec.Source.StreamName == pipeline.Spec.Source.StreamName &&
-				existing.Spec.Source.StreamType == streamType {
-
-				existingSourceType := existing.Spec.Source.SourceType
-				if existingSourceType == "" {
-					existingSourceType = "realtime"
-				}
-
-				if existingSourceType == "realtime" {
-					errs = append(errs, fmt.Sprintf("a realtime pipeline '%s' in namespace '%s' already uses source stream '%s' of type '%s' in organization '%s'. Only one realtime pipeline can use a specific stream",
-						existing.Name, existing.Namespace, pipeline.Spec.Source.StreamName, streamType, pipelineOrg))
-					break
-				}
-			}
+		if existingSourceType != "realtime" || existing.Spec.Source.StreamName != pipeline.Spec.Source.StreamName ||
+			existingStreamType != streamType {
+			continue
+		}
+		if other := v.pipelineTarget(ctx, existing); target.sameAs(other) {
+			errs = append(errs, fmt.Sprintf("a realtime pipeline '%s' in namespace '%s' already uses source stream '%s' of type '%s' in organization '%s'. Only one realtime pipeline can use a specific stream",
+				existing.Name, existing.Namespace, pipeline.Spec.Source.StreamName, streamType, target.org))
+			break
 		}
 	}
 

@@ -13,14 +13,17 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	k8sruntime "k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	fakeclient "sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	o2operator "github.com/openobserve/o2-k8s-operator/v2/api/v1"
+	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
 )
 
 // orgFixture is driftFixture with a Config that consents to org-wide kinds.
@@ -551,8 +554,39 @@ func TestOrgNormalizeEndpoint(t *testing.T) {
 		"https://o2.example.com:5080/x/": "https://o2.example.com:5080/x",
 		"https://o2.example.com":         "https://o2.example.com",
 	} {
-		if got := orgNormalizeEndpoint(in); got != want {
+		if got := openobserve.CanonicalEndpoint(in); got != want {
 			t.Errorf("%s = %s, want %s", in, got, want)
 		}
+	}
+}
+
+func TestOrgSingletonKeyIgnoresTheDefaultPort(t *testing.T) {
+	scheme := k8sruntime.NewScheme()
+	_ = o2operator.AddToScheme(scheme)
+	port := &o2operator.OpenObserveConfig{ObjectMeta: metav1.ObjectMeta{Name: "port", Namespace: "ns"},
+		Spec: o2operator.OpenObserveConfigSpec{Endpoint: "https://O2.example:443/", Organization: "default"}}
+	fromConfig := orgSettingsObject("a-config", time.Now().Add(-time.Hour))
+	fromConfig.Spec.ConfigRef.Name = "port"
+	fromStatus := orgSettingsObject("a-status", time.Now().Add(-2*time.Hour))
+	fromStatus.Spec.ConfigRef.Name = "gone"
+	fromStatus.Status.Endpoint, fromStatus.Status.Organization = "https://o2.example:443", "default"
+	self := orgSettingsObject("e1", time.Now())
+	for _, held := range []*o2operator.OpenObserveOrgSettings{fromConfig, fromStatus} {
+		c := fakeclient.NewClientBuilder().WithScheme(scheme).WithObjects(port, held).Build()
+		holder, err := orgSingletonHolder(context.Background(), c, &o2operator.OpenObserveOrgSettingsList{}, self,
+			openobserve.CanonicalEndpoint("https://o2.example"), "default", true)
+		if err != nil || holder == nil || holder.GetName() != held.Name {
+			t.Fatalf("%s on https://o2.example:443 not found as the holder of https://o2.example: holder=%v err=%v", held.Name, holder, err)
+		}
+	}
+}
+
+func TestSameServerAcceptsAnEndpointRecordedWithTheDefaultPort(t *testing.T) {
+	config := &o2operator.OpenObserveConfig{Spec: o2operator.OpenObserveConfigSpec{Endpoint: "https://o2.example"}}
+	if !sameServer("https://o2.example:443", serverOf(config)) {
+		t.Fatal("an endpoint recorded with :443 must stay the Config's server")
+	}
+	if sameServer("https://o2.example:5080", serverOf(config)) {
+		t.Fatal("another port is another server")
 	}
 }

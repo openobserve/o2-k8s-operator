@@ -32,16 +32,13 @@ func (c *Client) UpdateFunctionRaw(ctx context.Context, org, name string, rawJSO
 
 // UpdatePipelineRaw replaces a pipeline with a raw JSON body, setting the pipeline_id and version the server matches on.
 func (c *Client) UpdatePipelineRaw(ctx context.Context, org, pipelineID string, version *int64, rawJSON []byte) error {
-	var body map[string]interface{}
-	if err := json.Unmarshal(rawJSON, &body); err != nil {
-		return fmt.Errorf("pipeline body is not a JSON object: %w", err)
+	body, err := rawObject("pipeline", rawJSON)
+	if err != nil {
+		return err
 	}
-	if body == nil {
-		return fmt.Errorf("pipeline body is not a JSON object: got null")
-	}
-	body["pipeline_id"] = pipelineID
+	body["pipeline_id"] = rawValue(pipelineID)
 	if version != nil {
-		body["version"] = *version
+		body["version"] = rawValue(*version)
 	}
 	payload, err := json.Marshal(body)
 	if err != nil {
@@ -52,14 +49,11 @@ func (c *Client) UpdatePipelineRaw(ctx context.Context, org, pipelineID string, 
 
 // UpdateDashboardRaw replaces a dashboard in its folder with a raw JSON body; hash is the one last read, for optimistic locking.
 func (c *Client) UpdateDashboardRaw(ctx context.Context, org, dashboardID, folderID, hash string, rawJSON []byte) error {
-	var body map[string]interface{}
-	if err := json.Unmarshal(rawJSON, &body); err != nil {
-		return fmt.Errorf("dashboard body is not a JSON object: %w", err)
+	body, err := rawObject("dashboard", rawJSON)
+	if err != nil {
+		return err
 	}
-	if body == nil {
-		return fmt.Errorf("dashboard body is not a JSON object: got null")
-	}
-	body["dashboardId"] = dashboardID
+	body["dashboardId"] = rawValue(dashboardID)
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return fmt.Errorf("failed to marshal dashboard: %w", err)
@@ -76,6 +70,24 @@ func (c *Client) UpdateDashboardRaw(ctx context.Context, org, dashboardID, folde
 		url += "?" + q.Encode()
 	}
 	return c.putRaw(ctx, url, payload)
+}
+
+// rawObject splits a JSON object into its members, each kept as written so numbers beyond float64 precision survive.
+func rawObject(kind string, rawJSON []byte) (map[string]json.RawMessage, error) {
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal(rawJSON, &body); err != nil {
+		return nil, fmt.Errorf("%s body is not a JSON object: %w", kind, err)
+	}
+	if body == nil {
+		return nil, fmt.Errorf("%s body is not a JSON object: got null", kind)
+	}
+	return body, nil
+}
+
+// rawValue encodes a string or integer, which cannot fail.
+func rawValue(v interface{}) json.RawMessage {
+	b, _ := json.Marshal(v)
+	return b
 }
 
 func (c *Client) putRaw(ctx context.Context, url string, body []byte) error {

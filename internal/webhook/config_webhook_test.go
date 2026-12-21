@@ -74,6 +74,8 @@ func TestConfigWebhookSecretKeys(t *testing.T) {
 		{"key token is a service account", "token", serviceAccount, ""},
 		{"service account needs a username", "token", map[string]string{"token": "t"}, "must contain 'username'"},
 		{"user account needs a password", "", map[string]string{"username": "u@example.com"}, "does not contain 'password'"},
+		{"service account token cannot be empty", "token", map[string]string{"username": "sa@example.com", "token": ""}, "key token is empty"},
+		{"user account password cannot be empty", "", map[string]string{"username": "u@example.com", "password": ""}, "key password is empty"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

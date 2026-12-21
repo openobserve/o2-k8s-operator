@@ -2,6 +2,7 @@ package openobserve
 
 import (
 	"fmt"
+	"net"
 	neturl "net/url"
 	"sort"
 	"strings"
@@ -42,6 +43,25 @@ func SameCredentialOrigin(file, server string) bool {
 		return foldLiterals(f) == foldLiterals(s)
 	}
 	return fu.origin().sameAs(su.origin())
+}
+
+// CanonicalEndpoint is the one key for a server endpoint: lowercase scheme and host, no default port, no trailing slash.
+func CanonicalEndpoint(raw string) string {
+	u, err := neturl.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" {
+		return strings.TrimRight(strings.ToLower(strings.TrimSpace(raw)), "/")
+	}
+	u.Scheme = strings.ToLower(u.Scheme)
+	host, port := strings.ToLower(u.Hostname()), u.Port()
+	switch {
+	case port != "" && port != defaultPorts[u.Scheme]:
+		u.Host = net.JoinHostPort(host, port)
+	case strings.Contains(host, ":"):
+		u.Host = "[" + host + "]"
+	default:
+		u.Host = host
+	}
+	return strings.TrimRight(u.String(), "/")
 }
 
 // endpointChangedError refuses to copy the server's credentials where the endpoint moved or TLS weakened; it names fields, never values.
