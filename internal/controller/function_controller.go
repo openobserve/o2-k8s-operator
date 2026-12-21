@@ -222,7 +222,7 @@ func (r *FunctionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	// Test function if testing is enabled AND not already tested by webhook
 	// Note: Webhook already tests functions when test.enabled=true during CREATE/UPDATE
 	// This reconciliation test is mainly for retries or when webhook validation was skipped
-	if function.Spec.Test != nil && function.Spec.Test.Enabled && function.Status.TestResults == nil {
+	if function.Spec.Test != nil && function.Spec.Test.Enabled && !functionTestPassed(function) {
 		log.Info("Running function test during reconciliation", "functionName", function.Spec.Name)
 		testResult, err := r.testFunction(ctx, o2Client, org, function)
 		if stderrors.Is(err, openobserve.ErrFunctionTestUnavailable) {
@@ -260,7 +260,7 @@ func (r *FunctionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 			log.Info("Function test passed during reconciliation", "functionName", function.Spec.Name)
 		}
 	} else if function.Spec.Test != nil && function.Spec.Test.Enabled {
-		log.V(1).Info("Skipping test during reconciliation - already tested by webhook", "functionName", function.Spec.Name)
+		log.V(1).Info("Skipping test during reconciliation - this generation already passed", "functionName", function.Spec.Name)
 	}
 
 	// Check if function needs to be synced (created or updated)
@@ -536,4 +536,11 @@ func (r *FunctionReconciler) SetupWithManager(mgr ctrl.Manager) error {
 			MaxConcurrentReconciles: concurrency,
 		}).
 		Complete(r)
+}
+
+// functionTestPassed reports whether spec.test passed, or could not run on the server, for the current generation.
+func functionTestPassed(function *o2operator.OpenObserveFunction) bool {
+	c := meta.FindStatusCondition(function.Status.Conditions, "TestPassed")
+	return c != nil && c.ObservedGeneration == function.Generation &&
+		(c.Status == metav1.ConditionTrue || c.Reason == "TestUnavailable")
 }

@@ -71,7 +71,7 @@ condition (`kubectl describe`).
 
 | Reason / message | Fix |
 |---|---|
-| `StreamExists` ... `set spec.adopt: true to manage its settings` | Adopt it (only the settings the spec sets change), or pick another name |
+| `StreamExists` ... `set spec.adopt: true to manage its settings` | Adopt it (only the settings the spec sets change), or pick another name; also raised when the Config's organization changed onto an existing stream |
 | `spec.name: "app-logs" would be stored as "app_logs"` | Use only letters, digits, `_` and `:` |
 | `SettingsFailed` | The server refused a setting; the message is its answer |
 | `DeleteFailed` (deletionPolicy Delete) | The server refused the delete; retried every minute |
@@ -131,6 +131,7 @@ condition (`kubectl describe`).
 | `For scheduled pipelines, frequency (..) and period (..) must be the same` | Set them equal |
 | `pipeline contains cycles` / `edge N: source node '...' does not exist` | Fix `edges`; never add the source as a node |
 | `cannot delete function: it is currently used by N dependencies` | Delete or edit the pipelines first |
+| `AmbiguousName` (Pipeline) | Several pipelines share `spec.name` and none is this resource's; delete or rename all but one in OpenObserve |
 
 ## Dashboards
 
@@ -146,6 +147,7 @@ condition (`kubectl describe`).
 | `CrossNamespaceNotAllowed` | Add the binding's namespace to `config.promruleCrossNamespaceBindings`, or drop `namespaceSelector` |
 | `NoRulesSelected` | Label the PrometheusRules to match `ruleSelector` |
 | `DuplicateIgnored` | Delete all but one of the duplicated alerts in OpenObserve |
+| `PartiallySynced` with a `(removed rule)` failure | Deleting the alert of a removed rule failed; it is retried every sync |
 | `TranslationWarning` event | A Prometheus template construct with no OpenObserve equivalent; alert still created |
 
 ## Rate limits
@@ -177,5 +179,6 @@ the controller concurrency.
 | `Config <ns>/<name> does not allow it` / `OrgWideNotAllowed` | The credential owner adds `openobserve.ai/org-wide-kinds: identity` to the Config |
 | `KindDisabled` | The kind was turned off; turn it on to clean up, or remove the finalizer (the server object stays) |
 | `IngestionTokenExists` | Names are never freed (no delete API): use a new name, or `spec.adopt: true` |
-| `SelfReference` | Do not manage the Config's own account |
+| `SelfReference` | Do not manage the Config's own account; on delete, point the Config at another account first |
+| `TokenNotDisabled` (event) | The Config or its credentials Secret was deleted first; disable the token in OpenObserve |
 | Others | [identity.md](identity.md#reasons) |

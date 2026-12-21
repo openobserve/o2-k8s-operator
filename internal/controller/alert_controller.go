@@ -556,50 +556,7 @@ func (r *AlertReconciler) deleteExternalAlert(ctx context.Context, alert *o2oper
 		}
 	}
 
-	// VALIDATION: Check if alert destinations exist before allowing deletion
-	if len(alert.Spec.Destinations) > 0 {
-		log.Info("Validating alert destinations before deletion",
-			"alert", alert.Name,
-			"destinations", alert.Spec.Destinations)
-
-		missingDestinations, err := o2Client.ValidateDestinations(org, alert.Spec.Destinations)
-		if err != nil {
-			// Log the validation error but decide whether to block deletion
-			log.Error(err, "Failed to validate destinations, proceeding with caution")
-			// You can choose to either:
-			// Option 1: Block deletion on validation failure (strict mode)
-			// return fmt.Errorf("cannot validate destinations: %w", err)
-
-			// Option 2: Allow deletion but warn (lenient mode)
-			log.Info("WARNING: Could not validate destinations, proceeding with deletion")
-		} else if len(missingDestinations) > 0 {
-			// Destinations are missing - block the deletion
-			errMsg := fmt.Sprintf("Cannot delete alert: the following destinations do not exist in OpenObserve: %v", missingDestinations)
-			log.Error(fmt.Errorf("%s", errMsg), "Destination validation failed")
-
-			// Update alert status to reflect the validation failure
-			r.setCondition(alert, "DeletionBlocked", metav1.ConditionTrue,
-				"DestinationsMissing",
-				fmt.Sprintf("Missing destinations: %v", missingDestinations))
-
-			// Update the status
-			fresh := &o2operator.OpenObserveAlert{}
-			if fetchErr := r.Get(ctx, types.NamespacedName{Name: alert.Name, Namespace: alert.Namespace}, fresh); fetchErr == nil {
-				r.setCondition(fresh, "DeletionBlocked", metav1.ConditionTrue,
-					"DestinationsMissing",
-					fmt.Sprintf("Missing destinations: %v", missingDestinations))
-				if updateErr := r.Status().Update(ctx, fresh); updateErr != nil {
-					log.Error(updateErr, "Failed to update status with validation failure")
-				}
-			}
-
-			// Return error to prevent deletion
-			return fmt.Errorf("%s", errMsg)
-		} else {
-			log.Info("All destinations validated successfully", "destinations", alert.Spec.Destinations)
-		}
-	}
-
+	// Deleted by its stored ID alone: its destinations may already be gone in the same teardown.
 	log.Info("Deleting alert from OpenObserve", "alert", alert.Name, "alertID", alert.Status.OpenObserveID, "org", org)
 	err = o2Client.DeleteAlertWithFolder(ctx, org, alert.Status.OpenObserveID, alert.Status.FolderID)
 	if err != nil {

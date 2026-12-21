@@ -25,7 +25,12 @@ in the resource's status, events or logs.
 - If the Secret is lost the resource reports `TokenLost`; raise `rotateToken`.
   A token revoked outside Kubernetes reports `TokenRevoked`.
 - **Delete revokes the token.** The server has no delete: revoked tokens stay
-  listed, with their names taken, until their fleet is deleted.
+  listed, with their names taken, until their fleet is deleted. While the
+  `Config` is not `Ready`, deletion waits; only a deleted `Config` or
+  credentials Secret lets the resource go without revoking.
+- A token whose status write was lost (for example to a concurrent edit) is
+  taken back from the owned Secret, not issued again; a deleted resource also
+  revokes the token its Secret names.
 
 Short names: {{ range $i, $n := .ShortNames }}{{ if $i }}, {{ end }}`{{ $n }}`{{ end }}. Scope: {{ .Scope }}.
 

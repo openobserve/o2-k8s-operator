@@ -69,7 +69,12 @@ Each managed alert carries the tags `managed-by:o2-operator`,
 people created, including UI clones, are never modified or deleted. Removing a
 rule, or relabelling its object out of the selector, deletes that rule's alert;
 deleting the binding deletes all of its alerts. If the selector matches nothing,
-nothing is deleted and a `NoRulesSelected` warning is raised.
+nothing is deleted and a `NoRulesSelected` warning is raised. An alert whose
+rule was removed but whose delete failed is listed in `status.failures` as
+`(removed rule)`, and the binding reports `PartiallySynced` until it is gone.
+When the organization changes, the old organization's alerts are deleted only
+after the rules have been read and translated for the new one; until then
+`status.organization` keeps the old organization and nothing changes.
 
 Set `config.clusterName` (`CLUSTER_NAME`) when several clusters bind rules into
 the same OpenObserve organization; otherwise the `kube-system` namespace UID

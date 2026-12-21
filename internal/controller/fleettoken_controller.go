@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -82,10 +83,9 @@ func (r *FleetTokenReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	ft.Status.LastSyncTime = &metav1.Time{Time: time.Now()}
 	readyCondition(&ft.Status.Conditions, ft.Generation, metav1.ConditionTrue, action,
 		fmt.Sprintf("enrollment token %s (%s) for fleet %s is in Secret %s", ft.Status.TokenName, ft.Status.Prefix, ft.Status.FleetID, ft.Status.TokenSecret))
-	if err := r.Status().Update(ctx, ft); err != nil {
-		if errors.IsConflict(err) {
-			return ctrl.Result{RequeueAfter: time.Second}, nil
-		}
+	if err := writeStatusRetrying(ctx, r.Client, ft, func(fresh client.Object) {
+		fresh.(*o2operator.OpenObserveFleetToken).Status = ft.Status
+	}); err != nil {
 		return ctrl.Result{}, err
 	}
 	log.FromContext(ctx).Info("Enrollment token synced", "tokenID", ft.Status.TokenID, "action", action)
@@ -94,6 +94,9 @@ func (r *FleetTokenReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 
 // write creates the token, or checks it and rotates it when rotateToken was raised.
 func (r *FleetTokenReconciler) write(ctx context.Context, ft *o2operator.OpenObserveFleetToken, o2 *openobserve.Client, org, fleetID, key string) (string, error) {
+	if err := r.recoverIssued(ctx, ft, o2, org, fleetID, key); err != nil {
+		return "", err
+	}
 	if ft.Status.TokenID == "" {
 		return "Created", r.issue(ctx, ft, o2, org, fleetID, key)
 	}
@@ -142,6 +145,37 @@ func (r *FleetTokenReconciler) issue(ctx context.Context, ft *o2operator.OpenObs
 	return nil
 }
 
+// recoverIssued takes back a token whose status write was lost: the owned Secret holds it and its name is this rotation's.
+func (r *FleetTokenReconciler) recoverIssued(ctx context.Context, ft *o2operator.OpenObserveFleetToken, o2 *openobserve.Client, org, fleetID, key string) error {
+	if ft.Status.TokenID != "" && ft.Spec.RotateToken <= ft.Status.TokenRotation {
+		return nil
+	}
+	id := r.secretTokenID(ctx, ft)
+	if id == "" || id == ft.Status.TokenID || !orgTokenSecretHolds(ctx, r.Client, ft, ft.Spec.TokenSecretRef.Name, key, fleetTokenIDAnnotation, id) {
+		return nil
+	}
+	tok, err := o2.FindFleetToken(ctx, org, id)
+	name := fleetTokenName(ft.Spec.Name, ft.Spec.RotateToken)
+	if err != nil || tok == nil || tok.Revoked || tok.Name != name {
+		return err
+	}
+	ft.Status.TokenID, ft.Status.TokenName, ft.Status.Prefix, ft.Status.FleetID, ft.Status.Organization = tok.ID, name, tok.Prefix, firstNonEmpty(tok.Fleet.ID, fleetID), org
+	ft.Status.TokenRotation, ft.Status.TokenSecret, ft.Status.ExpiresAt = ft.Spec.RotateToken, ft.Spec.TokenSecretRef.Name, ""
+	if tok.ExpiresAt != nil {
+		ft.Status.ExpiresAt = time.UnixMilli(*tok.ExpiresAt).UTC().Format(time.RFC3339)
+	}
+	return nil
+}
+
+// secretTokenID is the token ID the owned token Secret is annotated with, or "" when there is no such Secret.
+func (r *FleetTokenReconciler) secretTokenID(ctx context.Context, ft *o2operator.OpenObserveFleetToken) string {
+	sec := &corev1.Secret{}
+	if err := r.Get(ctx, types.NamespacedName{Namespace: ft.Namespace, Name: ft.Spec.TokenSecretRef.Name}, sec); err != nil || !metav1.IsControlledBy(sec, ft) {
+		return ""
+	}
+	return sec.Annotations[fleetTokenIDAnnotation]
+}
+
 // fleetID resolves the fleet the token enrolls into: a Fleet's status, the ID itself, or the built-in default fleet.
 func (r *FleetTokenReconciler) fleetID(ctx context.Context, ft *o2operator.OpenObserveFleetToken, org string) (string, error) {
 	switch {
@@ -177,9 +211,22 @@ func (r *FleetTokenReconciler) finalize(ctx context.Context, ft *o2operator.Open
 	if !controllerutil.ContainsFinalizer(ft, fleetTokenFinalizer) {
 		return ctrl.Result{}, nil
 	}
+	ids := []string{}
 	if ft.Status.TokenID != "" {
-		reason, err := remoteDelete(ctx, r.Client, ft.Spec.ConfigRef, ft.Namespace, ft.Spec.Org, "enrollment token", func(o2 *openobserve.Client) error {
-			return o2.RevokeFleetToken(ctx, ft.Status.Organization, ft.Status.TokenID)
+		ids = append(ids, ft.Status.TokenID)
+	}
+	// A token issued just before its status write was lost is known only by the owned Secret.
+	if id := r.secretTokenID(ctx, ft); id != "" && id != ft.Status.TokenID {
+		ids = append(ids, id)
+	}
+	if len(ids) > 0 {
+		reason, err := remoteRevoke(ctx, r.Client, ft.Spec.ConfigRef, ft.Namespace, ft.Spec.Org, "enrollment token", func(o2 *openobserve.Client, org string) error {
+			for _, id := range ids {
+				if err := o2.RevokeFleetToken(ctx, firstNonEmpty(ft.Status.Organization, org), id); err != nil {
+					return err
+				}
+			}
+			return nil
 		})
 		if err != nil {
 			return orgFail(ctx, r.Client, ft, reason, err)

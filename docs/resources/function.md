@@ -15,7 +15,9 @@ if the run fails, so a broken function never reaches a pipeline
 ([function-test-failure-example.yaml](../../examples/functions/function-test-failure-example.yaml)
 is rejected by design). On a server that blocks the test API, such as
 OpenObserve Cloud, the function is admitted with a warning instead, and its
-`TestPassed` condition is `Unknown` with reason `TestUnavailable`.
+`TestPassed` condition is `Unknown` with reason `TestUnavailable`. The
+controller runs the test again for each new generation and after a failed run,
+and stores the function only once the current generation's test passed.
 
 `spec.name` is immutable. A function cannot be deleted while OpenObserve
 reports pipelines using it; `status.dependencies` lists them.

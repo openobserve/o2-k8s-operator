@@ -562,6 +562,7 @@ spec:
   `deduplication` (ignored by OpenObserve), and a PromQL alert without
   `promqlCondition`.
 - A `Destination` cannot be deleted while an alert uses it; delete the alert first.
+  Deleting an alert does not need its destinations: it is deleted by its stored ID.
 - `queryCondition.type: slo` watches an SLO's error budget or burn rate through
   `queryCondition.sloCondition` and has no `triggerCondition` operator or
   threshold. The SLO itself is created outside the operator.

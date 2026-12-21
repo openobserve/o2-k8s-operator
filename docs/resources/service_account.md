@@ -27,13 +27,16 @@ OpenObserve identity that signs in with a token.
   without it the resource reports `SecretWriteForbidden` and creates nothing.
 - Raise `spec.rotateToken` to issue a new token; the old one stops working at
   once and the Secret is updated.
-- The `Config`'s own account is refused (`SelfReference`), in the webhook and in
-  the controller: the operator never manages the account it signs in with.
+- The `Config`'s own account is refused (`SelfReference`), in the webhook, in
+  the controller and on delete: the operator never manages or deletes the
+  account it signs in with. A resource whose `Config` was switched to its
+  account keeps its finalizer until the `Config` uses another one.
 - `email` cannot change; OpenObserve stores it lowercased and compares it
   ignoring case. An existing account is reported as `ServiceAccountExists` until
   `spec.adopt: true`; system accounts are never managed (`SystemAccount`).
 - Deleting the resource deletes the account, which revokes its token; the Secret
-  goes with the resource.
+  goes with the resource. While the `Config` is not `Ready`, deletion waits;
+  only a deleted `Config` or credentials Secret lets it go without deleting.
 
 Short names: `o2sa`. Scope: Namespaced.
 
