@@ -119,7 +119,6 @@ type TestResults struct {
 // +kubebuilder:printcolumn:name="Function",type=string,JSONPath=`.spec.name`
 // +kubebuilder:printcolumn:name="Organization",type=string,JSONPath=`.spec.org`,priority=1
 // +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].status`
-// +kubebuilder:printcolumn:name="Dependencies",type=integer,JSONPath=`.status.dependencies[*]`,priority=1
 // +kubebuilder:printcolumn:name="Test",type=boolean,JSONPath=`.spec.test.enabled`,priority=1
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 

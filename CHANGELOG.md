@@ -50,6 +50,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   waits; it now also bounds the HTTP exchange, together with the request's own context.
 - **A PromQL alert in rule mode no longer gets advice to set `promqlCondition`.** Rule mode sends no value comparison,
   so the warning about `operator` and `threshold` did not apply.
+- **`kubectl get functions -o wide` no longer has a `Dependencies` column.** It was declared an integer but selected
+  the dependency objects, which the API server cannot print as a count, so it showed nothing useful. The
+  dependencies stay in `status.dependencies` (`kubectl get function <name> -o yaml`).
 
 ## [2.0.0] - 2026-12-21
 
