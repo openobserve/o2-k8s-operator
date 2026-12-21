@@ -35,7 +35,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          # Docs, their templates, skills, Markdown and Dependabot settings cannot change what the e2e tests; anything else can.
+          # Docs, their templates, skills, Markdown and Dependabot settings cannot change what the build, tests or images check; anything else can.
           if [[ "$EVENT" != pull_request ]]; then echo "code=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           changed="$(git diff --name-only "$BASE" HEAD)"
           code="$(grep -vE '^(docs|templates|skills)/|\.md$|^(LICENSE|NOTICE)$|^\.github/dependabot\.yml$' <<<"$changed" || true)"
@@ -44,6 +44,8 @@ jobs:
 
   build:
     name: Build & Vet
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -62,6 +64,8 @@ jobs:
 
   test:
     name: Unit Tests
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -74,6 +78,8 @@ jobs:
 
   lint:
     name: Lint
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -88,6 +94,8 @@ jobs:
 
   manifests:
     name: Manifests
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -134,6 +142,8 @@ jobs:
 
   chart-parity:
     name: Helm chart parity
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -159,6 +169,8 @@ jobs:
 
   image:
     name: Operator image
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -228,7 +240,7 @@ jobs:
       - name: Check all jobs passed
         run: |
           results='${{ toJSON(needs) }}'
-          failed=$(echo "$results" | jq -r --arg code '${{ needs.changes.outputs.code }}' 'to_entries[] | select(.value.result != "success" and (.key != "e2e" or .value.result != "skipped" or $code == "true")) | .key' | paste -sd ', ' -)
+          failed=$(echo "$results" | jq -r --arg code '${{ needs.changes.outputs.code }}' 'to_entries[] | select(.value.result != "success" and (.value.result != "skipped" or $code == "true")) | .key' | paste -sd ', ' -)
           if [[ -n "$failed" ]]; then
             echo "Failed jobs: $failed"
             exit 1
