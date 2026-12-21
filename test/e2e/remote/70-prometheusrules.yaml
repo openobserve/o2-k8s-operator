@@ -1,0 +1,36 @@
+# The binding creates its alerts disabled (defaults.enabled: false) in the run's own folder.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: __K__-rules
+  labels:
+    o2e2e-run: __K__
+spec:
+  groups:
+    - name: __P___group
+      interval: 1m
+      rules:
+        - alert: __P___prom
+          expr: __P___metric > 1000000000
+          labels:
+            severity: warning
+          annotations:
+            summary: o2e2e rule
+---
+apiVersion: openobserve.ai/v1alpha1
+kind: PrometheusRuleBinding
+metadata:
+  name: __K__-binding
+spec:
+  configRef:
+    name: __K__-config
+  ruleSelector:
+    matchLabels:
+      o2e2e-run: __K__
+  folder: __P___prom
+  destinations:
+    - __P___dest
+  defaults:
+    enabled: false
+    period: 5m
+    silence: 60m

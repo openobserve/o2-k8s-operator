@@ -1,0 +1,36 @@
+---
+page_title: "Dashboard"
+subcategory: "Resources"
+description: |-
+  OpenObserve dashboards, placed in a folder.
+---
+
+# Dashboard ({{ .Group }}/{{ .Version }})
+
+A `Dashboard` holds an OpenObserve dashboard definition in `spec.dashboard`
+and places it in `folderName` (created if missing). The webhook rejects a
+dashboard while its `Config` is not Ready, and checks the structure: at least
+one tab, every panel's required keys, and every variable's `type` and
+`name`. Queries are not run at admission. See the
+[Dashboards guide](../guides/dashboards.md).
+
+Short names: {{ range $i, $n := .ShortNames }}{{ if $i }}, {{ end }}`{{ $n }}`{{ end }}. Scope: {{ .Scope }}.
+
+## Example Usage
+
+{{ example "examples/dashboards/dashboard1.yaml" }}
+
+## Spec
+
+{{ fields }}
+
+## Status
+
+{{ status }}
+
+## Behaviour
+
+- Updates keep the dashboard's ID; changing `folderName` moves it.
+- On create, a dashboard with the same title in the target folder is adopted.
+- Deleting the resource deletes only the dashboard it created
+  (`status.dashboardId`).

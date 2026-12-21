@@ -1,0 +1,70 @@
+---
+page_title: "SLO"
+subcategory: "Resources"
+description: |-
+  An OpenObserve service level objective.
+---
+
+# SLO ({{ .Group }}/{{ .Version }})
+
+An `SLO` manages one service level objective: a `target` percentage over a
+rolling window, measured slice by slice by one indicator.
+
+- `spec.sli` takes exactly one indicator:
+  - `count.singleQuery`: good rows (`goodExpr`) over all rows (`scope`) of one
+    stream, counted in one scan. Prefer it.
+  - `count.dualQuery`: separate good and total SQL queries, each projecting
+    `slice_start`, every `groupBy` column and one numeric `zo_slo_value`.
+  - `count.promql`: good and total PromQL expressions over counters, with a
+    range equal to the slice interval.
+  - `timeSlice`: each slice is good when one aggregate (`query`, SQL or PromQL)
+    meets `comparator` and `threshold`.
+  - `alert`: slices where an alert was firing are bad. The alert (`alertRef`
+    to an Alert resource, or `alertId`) must be scheduled, not cron, ungrouped,
+    evaluate at least once per slice and not silence; OpenObserve then refuses
+    to delete it while the SLO measures it.
+- The webhook applies the server's rules: `windowSecs` of 7, 30 or 90 days,
+  `sliceIntervalSecs` of 60 or 300 (300 when grouped), a target above 0 and
+  below 100 with at most three decimals, `absentIsBad` and the alert indicator
+  only without `groupBy`, `prom_ql` only over metrics streams.
+- An edit of what a slice means (indicator, grouping, window, slice) restarts
+  measurement; `status.definitionGeneration` counts those. `target` applies at
+  read time and never restarts it.
+- An SLO alert is an `Alert` with `queryCondition.type: slo`. Its
+  `sloCondition.sloRef` names an SLO resource in the same namespace (or
+  `sloId` an OpenObserve SLO ID); the alert waits with `Ready=False` (reason
+  `SloNotReady`) until the SLO is synced and is written again if the SLO's ID
+  changes.
+- SLOs live in alert folders (`folderName`, created when missing, or
+  `folderId`). Changing the name renames the SLO and changing the folder moves
+  it; both keep its ID. `spec.org` cannot be changed. An SLO with the same name
+  in the folder is never taken over silently: the resource reports `SLOExists`
+  until `spec.adopt: true` is set.
+- On Enterprise and Cloud the server authorizes reading, updating and deleting
+  one SLO as an operation on an alert of its folder (the operator sends the
+  folder with each of these requests). An account whose role does not grant
+  that can create and list SLOs but gets HTTP 403 for everything else. Before
+  creating an SLO the operator checks this (`GET /api/{org}/slos/{missing-id}`
+  answers 404 only when allowed) and reports `Ready=False` with reason
+  `SLOAccessDenied` instead of creating an SLO it could not update or delete.
+- Each sync, and every `RESYNC_INTERVAL_SECONDS`, writes the SLO again; one
+  deleted in the UI is created again. Deleting the resource deletes the SLO,
+  and OpenObserve deletes the SLO alerts that watch it with it.
+
+Short names: {{ range $i, $n := .ShortNames }}{{ if $i }}, {{ end }}`{{ $n }}`{{ end }}. Scope: {{ .Scope }}.
+
+## Example Usage
+
+{{ example "examples/slos/checkout-availability.yaml" }}
+
+The other indicators: `examples/slos/count-dual-query.yaml`,
+`examples/slos/count-promql.yaml`, `examples/slos/time-slice-latency.yaml` and
+`examples/slos/alert-uptime.yaml`.
+
+## Spec
+
+{{ fields }}
+
+## Status
+
+{{ status }}

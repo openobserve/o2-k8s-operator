@@ -20,6 +20,8 @@ spec:
     schema:
       openAPIV3Schema:
         type: object
+        required:
+        - spec
         properties:
           spec:
             type: object
@@ -41,6 +43,9 @@ spec:
                     description: Namespace of the OpenObserveConfig resource (optional)
               name:
                 type: string
+                x-kubernetes-validations:
+                - rule: self == oldSelf
+                  message: spec.name is the object's name in OpenObserve and cannot be changed; create a new resource instead
                 pattern: "^[a-zA-Z0-9_-]+$"
                 description: Name of the function (must be unique within the organization)
               org:
@@ -115,6 +120,9 @@ spec:
               organization:
                 type: string
                 description: Organization where the function was created
+              endpoint:
+                type: string
+                description: Normalized Config endpoint of the server the function was written to; deletion never reaches another server
               lastSyncTime:
                 type: string
                 format: date-time

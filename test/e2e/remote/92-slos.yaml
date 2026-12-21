@@ -1,0 +1,36 @@
+# An SLO over the run's logs stream and a disabled SLO alert that names it by sloRef, in the run's own alerts folder.
+apiVersion: openobserve.ai/v1alpha1
+kind: SLO
+metadata:
+  name: __K__-slo
+spec:
+  configRef:
+    name: __K__-config
+  name: __P___slo
+  enabled: false
+  folderName: __P___obj
+  target: 99.5
+  windowSecs: 604800
+  sliceIntervalSecs: 300
+  sli:
+    count:
+      singleQuery: {stream: __P___logs, streamType: logs, goodExpr: "level != 'error'"}
+---
+apiVersion: openobserve.ai/v1alpha1
+kind: Alert
+metadata:
+  name: __K__-slo-alert
+spec:
+  configRef:
+    name: __K__-config
+  name: __P___slo_alert
+  enabled: false
+  streamName: __P___logs
+  streamType: logs
+  isRealTime: false
+  folderName: __P___obj
+  queryCondition:
+    type: slo
+    sloCondition: {sloRef: __K__-slo, kind: error_budget, operator: ">=", critical: 90}
+  triggerCondition: {frequency: 60, frequencyType: minutes, period: 60, silence: 0}
+  destinations: [__P___dest]

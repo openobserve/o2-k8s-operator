@@ -1,0 +1,24 @@
+# The custom SQL query mode: the query buckets with histogram(_timestamp, '<histogramInterval>') and returns one
+# numeric column, named by detectionFunctionField.
+apiVersion: openobserve.ai/v1alpha1
+kind: AnomalyAlert
+metadata:
+  name: error-rate-custom-sql
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-enterprise
+  name: error-rate-custom-sql
+  folderName: anomaly-alerts
+  streamName: default
+  customSql: SELECT histogram(_timestamp, '10m') AS zo_sql_key, count(*) AS value FROM "default" WHERE level = 'error' GROUP BY zo_sql_key
+  detectionFunction: avg
+  detectionFunctionField: value
+  histogramInterval: 10m
+  scheduleInterval: 10m
+  detectionWindowSeconds: 1800
+  trainingWindowDays: 1
+  retrainIntervalDays: 0
+  alertBudgetPerDay: 2
+  alertEnabled: false
+  enabled: false

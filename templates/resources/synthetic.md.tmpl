@@ -1,0 +1,83 @@
+---
+page_title: "Synthetic"
+subcategory: "Resources"
+description: |-
+  An OpenObserve synthetic check that probes a target on a schedule.
+---
+
+# Synthetic ({{ .Group }}/{{ .Version }})
+
+A `Synthetic` manages one synthetic check: an `http`, `tcp`, `tls`, `ssh` or
+`browser` probe of `target` from one or more `locations` on a schedule, which
+notifies alert destinations when it fails.
+
+- Synthetics must be switched on in the server (`ZO_SYNTHETICS_ENABLED`, on by
+  default) and at least one location must be registered; otherwise the
+  resource reports `Ready=False` with reason `SyntheticsDisabled`.
+  `spec.locations` takes location IDs (`GET /api/{org}/synthetics/locations`),
+  not labels.
+- `spec.config` holds the type's own settings (method, headers, body,
+  assertions, timeouts, browser steps) as the API takes them. Its layout
+  differs per type, so build the check in the UI once and copy `config` from
+  `GET /api/{org}/synthetics/{id}`.
+- Credentials come only from Secrets in the check's namespace: basic auth
+  (`auth.secretRef`, keys `username` and `password`), bearer tokens
+  (`auth.secretRef`, key `token`), cookie values (`cookies[].valueFrom`) and
+  secure variables (`variables[].valueFrom`). `auth.type: secret` names a
+  secret held by OpenObserve instead. The operator reads the Secrets at each
+  sync, so a changed Secret reaches OpenObserve at the next spec change or
+  resync; it never writes them to the resource's status or events.
+- A spec that still holds `REDACTED_BY_O2_EXPORT` (an `o2 export` of a check
+  writes it for Secret names, config credentials and the password or
+  credential query values of a `target` URL) is refused by the webhook and
+  never written: the resource reports `UnresolvedCredentials` naming each
+  field. `o2 apply` copies withheld credentials back from the server only
+  while the check still reaches the same endpoints, and otherwise names the
+  field and asks for the real values: the target keeps its scheme, host, port
+  and user name, and a host given by a `{{"{{"}}variable}}` keeps its text and the
+  variable its value; `config.port`, `config.username`, the basic-auth user
+  name and cookie domains are unchanged; every browser step `url`, resolved as
+  a browser resolves it, stays on the stored target's or a stored step's
+  origin. Paths, `?query` and `#fragment` references are fine; a
+  network-path reference (`//host`), a backslash, a control character, a
+  scheme other than `http`/`https` (`javascript:`, `data:`, `file:`), a scheme
+  without `//`, a user name, or a percent-encoded or non-ASCII host not
+  written exactly as stored is refused. No step may be added or changed to run
+  another check (`subtest`) or an action or field the server does not replay,
+  and no TLS or redirect setting may be loosened (`follow_redirects`,
+  `tls.insecure_skip_verify`, `tls.expected_fingerprint`, `tls.server_name`,
+  `verify_chain`, `verify_hostname`, a cookie's `secure`); making them
+  stricter is fine. `locations` may lose or reorder entries but not gain one
+  the stored check lacks (compared as stored, so `us-east-1` is not
+  `aws-us-east-1`), since that probe would receive the credentials. The same
+  holds for a
+  Secret value: the operator checks the request once every Secret is read
+  and, if a value still holds the placeholder, reports `UnresolvedCredentials`
+  naming the field, Secret and key (never the value), writes nothing, and
+  checks again every 30 seconds.
+- The webhook applies the server's limits: retries 0 to 3 (0 to 2 for
+  browser), browser checks at most once a minute, `sessionReplay` and
+  `collectRumData` only for browser checks, variable names
+  `[A-Za-z_][A-Za-z0-9_]*` without the reserved `_AUTH_` prefix.
+- `spec.type` and `spec.org` cannot be changed. Changing `spec.name` renames
+  the check and changing the folder moves it (synthetics folders); both keep
+  its ID. OpenObserve does not require unique names, but the operator does not
+  create a second check with an existing name: the resource reports
+  `SyntheticExists` until `spec.adopt: true` is set, and adopting needs exactly
+  one match.
+- Each sync, and every `RESYNC_INTERVAL_SECONDS`, writes the check again; one
+  deleted in the UI is created again. Deleting the resource deletes the check.
+
+Short names: {{ range $i, $n := .ShortNames }}{{ if $i }}, {{ end }}`{{ $n }}`{{ end }}. Scope: {{ .Scope }}.
+
+## Example Usage
+
+{{ example "examples/synthetics/http-check.yaml" }}
+
+## Spec
+
+{{ fields }}
+
+## Status
+
+{{ status }}

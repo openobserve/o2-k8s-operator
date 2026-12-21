@@ -1,0 +1,39 @@
+---
+page_title: "OncallRoutingConfig"
+subcategory: "Resources"
+description: |-
+  An organization's default on-call team; an opt-in org-wide kind, Enterprise v1.2.0.
+---
+
+# OncallRoutingConfig ({{ .Group }}/{{ .Version }})
+
+An `OncallRoutingConfig` names the team paged for whatever no alert's on-call
+team and no ownership rule claims.
+
+- **Requires OpenObserve Enterprise v1.2.0 or later with on-call on.** Open
+  source gives `EnterpriseRequired`.
+- **Off by default**, like every org-wide kind. See
+  [Organization and fleet kinds](../guides/org-kinds.md).
+- Set exactly one of `defaultTeamRef` (an `OncallTeam` in the same namespace,
+  resolved to its team ID once it is Ready), `defaultTeamId`, or
+  `defaultTeamName` (looked up in the team list). A referenced team that
+  reports `EnterpriseRequired` or `FeatureDisabled` passes the reason on.
+- Creating it overwrites any default team already set. One per organization;
+  `managementPolicy: Observe` only reads and reports drift.
+- **Delete clears the default team.** The server refuses to delete a team that
+  is the routing default, so delete the `OncallRoutingConfig` before its
+  `OncallTeam`.
+
+Short names: {{ range $i, $n := .ShortNames }}{{ if $i }}, {{ end }}`{{ $n }}`{{ end }}. Scope: {{ .Scope }}.
+
+## Example Usage
+
+{{ example "examples/oncallrouting/oncall-routing.yaml" }}
+
+## Spec
+
+{{ fields }}
+
+## Status
+
+{{ status }}

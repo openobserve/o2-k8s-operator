@@ -1,0 +1,18 @@
+# An inbound alert source for Grafana. The operator writes the token and the path Grafana posts to
+# (relative to the OpenObserve endpoint) into the Secret grafana-incidents-token, which it creates and owns.
+# Raise rotateToken to issue a new token; the old one stops working at once. Writing the Secret needs the opt-in grant
+# (Helm rbac.secretsWrite=true, or manifests/06-secrets-write.yaml); without it the resource reports SecretWriteForbidden.
+apiVersion: openobserve.ai/v1alpha1
+kind: IncidentIntegration
+metadata:
+  name: grafana-incidents
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-enterprise   # a Config pointing at an OpenObserve Enterprise server with O2_INCIDENTS_ENABLED=true
+  name: grafana-incidents
+  sourceType: grafana
+  enabled: false
+  rotateToken: 0
+  tokenSecretRef:
+    name: grafana-incidents-token

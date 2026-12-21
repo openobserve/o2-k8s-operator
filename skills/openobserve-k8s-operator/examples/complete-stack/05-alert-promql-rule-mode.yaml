@@ -1,0 +1,33 @@
+# A PromQL alert in rule mode: every series the expression returns fires, as in a
+# Prometheus alerting rule, so the comparison is part of the expression and there is
+# no promqlCondition. The trigger must stay ">= 1" (or "> 0").
+apiVersion: openobserve.ai/v1alpha1
+kind: Alert
+metadata:
+  name: scheduled-promql-rule-mode-alert
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-account
+  name: scheduled-promql-rule-mode-alert
+  enabled: true
+  description: Any instance above 90% CPU
+  streamName: cpu_usage_seconds_total
+  streamType: metrics          # rule mode needs a metrics stream
+  isRealTime: false
+  folderName: test_alerts
+  queryCondition:
+    type: promql
+    promql: cpu_usage_seconds_total > 0.9
+    promqlRuleMode: true
+    promqlMultiAlert: true     # one alert per series; required with pendingPeriodSec in rule mode
+  triggerCondition:
+    frequency: 5
+    frequencyType: minutes
+    period: 5
+    operator: ">="
+    threshold: 1
+    silence: 30
+  pendingPeriodSec: 120
+  destinations:
+    - webhook-alert-dest

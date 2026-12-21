@@ -1,0 +1,40 @@
+---
+page_title: "SavedView"
+subcategory: "Resources"
+description: |-
+  A saved view of the OpenObserve logs, traces or metrics explorer.
+---
+
+# SavedView ({{ .Group }}/{{ .Version }})
+
+A `SavedView` manages one saved view: a named snapshot of the logs, traces or
+metrics explorer page (stream, query, time range, selected fields and layout)
+that users load from the UI.
+
+- `spec.data` is the document the UI saves. Its layout is the UI's own and
+  changes between releases, so the practical way to write one is to save the
+  view in the UI and copy `data` from `GET /api/{org}/savedviews/{view_id}`.
+  The server stores it as sent and does not check it.
+- Names are unique among the organization's views of the same type, compared
+  ignoring case. An existing view of the same type and name is never taken over
+  silently: the resource reports `Ready=False` with reason `SavedViewExists`
+  until `spec.adopt: true` is set.
+- `spec.viewType` and `spec.org` cannot be changed. Changing `spec.name` renames
+  the view and keeps its ID. Servers without view types (before v1.2.0) store
+  every view as a logs view.
+- Each sync, and every `RESYNC_INTERVAL_SECONDS`, writes the view again; one
+  deleted in the UI is created again. Deleting the resource deletes the view.
+
+Short names: {{ range $i, $n := .ShortNames }}{{ if $i }}, {{ end }}`{{ $n }}`{{ end }}. Scope: {{ .Scope }}.
+
+## Example Usage
+
+{{ example "examples/savedviews/error-logs-view.yaml" }}
+
+## Spec
+
+{{ fields }}
+
+## Status
+
+{{ status }}

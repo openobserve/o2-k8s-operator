@@ -1,0 +1,25 @@
+# A count SLO with separate good and total SQL queries, for a definition that cannot be one scan. Each query
+# projects slice_start, every groupBy column and one numeric zo_slo_value column.
+apiVersion: openobserve.ai/v1alpha1
+kind: SLO
+metadata:
+  name: ingest-success-dual-query
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-account
+  name: ingest-success-dual-query
+  enabled: false
+  target: 99
+  windowSecs: 604800
+  sli:
+    count:
+      dualQuery:
+        good:
+          stream: default
+          streamType: logs
+          sql: SELECT histogram(_timestamp, '5 minute') AS slice_start, count(*) AS zo_slo_value FROM "default" WHERE level != 'error' GROUP BY slice_start
+        total:
+          stream: default
+          streamType: logs
+          sql: SELECT histogram(_timestamp, '5 minute') AS slice_start, count(*) AS zo_slo_value FROM "default" GROUP BY slice_start

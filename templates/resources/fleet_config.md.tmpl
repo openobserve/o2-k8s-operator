@@ -1,0 +1,80 @@
+---
+page_title: "FleetConfig"
+subcategory: "Resources"
+description: |-
+  An OpenTelemetry collector configuration for fleet management; opt-in, Enterprise v1.2.0.
+---
+
+# FleetConfig ({{ .Group }}/{{ .Version }})
+
+A `FleetConfig` manages a collector configuration and publishes its versions.
+
+- **Requires OpenObserve Enterprise v1.2.0 or later with fleet management on.**
+  Open source gives `EnterpriseRequired`, fleet management off `FeatureDisabled`.
+- **Off by default**: it is behind `O2_ENABLE_ORG_KINDS` and the `Config`'s
+  consent annotation like the singletons. See [Organization and fleet kinds](../guides/org-kinds.md).
+- Published versions are immutable. The operator validates `yaml` with the
+  server first; a configuration it refuses gives `ValidationFailed` and nothing
+  is created or published. Valid yaml is version 1, and every change to `yaml`
+  is published as the next version; a change to `message` alone publishes
+  nothing. `status.version` and `status.yamlHash` record what was published.
+- `configId` (default: the resource name) and `description` are fixed at
+  creation. A configuration with the ID that exists gives `FleetConfigExists`
+  until `spec.adopt: true`.
+- A `yaml` that still holds `REDACTED_BY_O2_EXPORT`, as `o2 export` writes
+  withheld credentials, is refused by the webhook and never published: the
+  resource reports `UnresolvedCredentials` naming each path. Put the real
+  value or an `${env:...}` / `${file:...}` reference there; `o2 apply` instead
+  fills the placeholders from the server, unless an endpoint of the YAML moved
+  to another scheme, host, port or user name, or its TLS got weaker: a
+  disabling setting (`insecure`, `insecure_skip_verify` and the like) turned on
+  or added, an enabling one (`tls_enabled`, `verify` and the like) turned off
+  or removed, a non-empty `tls`/`ssl`/`tls_settings`/`tls_config` mapping
+  removed or emptied, `min_version` lowered, a URL's `sslmode`, `tls`, `ssl` or
+  `encrypt` parameter lowered, or any trust anchor or peer name (`ca_file`,
+  `ca_pem`, `ca`, `server_name_override` and the like) changed, added or
+  removed. The whole document is compared, since a shared authenticator's
+  token can go to any exporter; put the real credentials in the file to apply
+  such a change. A TLS setting's value is compared byte for byte: a trust
+  anchor path or an `${env:...}` / `${file:...}` reference that differs only in
+  case, `-` or `_` counts as changed, and an unrecognised value (a reference
+  included) counts as weaker unless the server's value was already the
+  weakest. Only the known boolean, mode and TLS version literals are read
+  without case (`True`, `verify_full`, `TLSv1.2`). Every document of multi-document YAML is checked. An `${env:...}` or `${file:...}` reference in an endpoint is
+  compared exactly (another variable can resolve to another host); only literal
+  scheme and host text ignores case.
+- **Export redaction is classification-based, so review exported YAML before
+  sharing it.** `o2 export` and `o2 fleet config get` withhold values by key
+  name (password, token, secret, API, access, application and similar keys),
+  every header value but plain ones such as `Content-Type`, the password and
+  credential query values of any URL (surrounding whitespace and block scalars
+  included), and the settings known to hold a credential in these components:
+  `otlp`/`otlphttp` and `loki` headers, `prometheusremotewrite` headers,
+  `datadog` `api.key`, `splunk_hec` `token`, `azuremonitor` connection string
+  and instrumentation key, `azuredataexplorer` `application_key`, `basicauth`
+  `client_auth.password` and `htpasswd.inline`, `bearertokenauth` `token(s)`,
+  `oauth2client` `client_secret`, `kafka` SASL, plain-text and Kerberos
+  passwords, `elasticsearch`/`opensearch` passwords, API keys and URL
+  credentials, AWS access keys and session tokens, `sqlquery`/`sqlserver`
+  `datasource`, inline TLS `key`/`key_pem`, and vendor tokens such as
+  `signalfx` and `sapm` `access_token`. A lone `${env:...}` or `${file:...}`
+  reference is kept, since it holds no credential. A custom or unknown
+  component can carry a credential under a name none of these rules
+  recognise, and it is then exported as it is.
+- **Delete** removes the configuration and its versions. While a fleet,
+  collector or rollout uses it the server refuses: the resource reports
+  `ConfigInUse`, keeps its finalizer and retries.
+
+Short names: {{ range $i, $n := .ShortNames }}{{ if $i }}, {{ end }}`{{ $n }}`{{ end }}. Scope: {{ .Scope }}.
+
+## Example Usage
+
+{{ example "examples/fleet/fleet-config.yaml" }}
+
+## Spec
+
+{{ fields }}
+
+## Status
+
+{{ status }}

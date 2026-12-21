@@ -1,0 +1,23 @@
+# A saved view of the logs explorer. spec.data is the search state the UI saves; the practical way to write one
+# is to save the view in the UI and copy "data" from GET /api/{org}/savedviews/{view_id}.
+apiVersion: openobserve.ai/v1alpha1
+kind: SavedView
+metadata:
+  name: error-logs-view
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-account
+  name: Error logs              # unique per view type, ignoring case; renaming keeps the view's ID
+  viewType: logs                # logs, traces or metrics_explorer; cannot be changed
+  data:
+    data:
+      stream:
+        streamType: logs
+        selectedStream: [default]
+      query: "level = 'error'"
+      datetime:
+        type: relative
+        relativeTimePeriod: 15m
+    meta:
+      sqlMode: false

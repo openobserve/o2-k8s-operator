@@ -1,0 +1,544 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [2.0.0] - 2026-12-21
+
+The operator is open source under the Apache License 2.0 and now works with
+the open-source edition of OpenObserve as well as Enterprise and Cloud. It is
+installed with a Helm chart, and lives in its own repository.
+
+### Ownership, adoption and deletion safety
+
+- **A `Pipeline` updates and deletes only the pipeline whose ID it recorded.** Sync matched by name and took the
+  first same-name pipeline, replacing the recorded ID, so deleting the resource then deleted another pipeline. The
+  recorded ID now wins; without one a single same-name pipeline is adopted, and several are refused with
+  `AmbiguousName`.
+- **A `Stream` owns the organization and name in its status.** When the `Config`'s organization changed, an existing
+  stream of the same name in the new organization was treated as owned, its settings were overwritten and
+  `deletionPolicy: Delete` deleted it and its data. It now reports `StreamExists` until `spec.adopt: true`, and the
+  status keeps naming the old stream. A stream created while a concurrent edit conflicts with the status write keeps
+  its ownership (the write is retried on a fresh read), and a stream whose `Config` recovers clears its failure even
+  with `RESYNC_INTERVAL_SECONDS=0`.
+- **A rejected write no longer grants deletion.** `AlertTemplate` and `Destination` deleted the same-name server object
+  on removal once any sync had been attempted, even one OpenObserve refused; they now delete only after a successful
+  create or update.
+- **Ownership is recorded only after OpenObserve accepts the write, and names the server it went to.** An adopted
+  `Alert`, `Function` or `Pipeline` recorded the existing object's ID before the adoption update, so deleting the
+  resource after a rejected update deleted it; a `Stream` adopted with `spec.adopt` did the same when its settings
+  write failed. A `Destination` moving to another organization deleted the old organization's destination even when no
+  write there had succeeded, and an `AlertTemplate` or `Function` deleted the template or function in the organization
+  its spec names now rather than the one it was written to. Ownership is now recorded only after a successful create
+  or update, in the organization it was written to and with the `Config`'s endpoint (`status.endpoint` on `Stream`,
+  `Alert`, `Function`, `Pipeline`, `Destination` and `AlertTemplate`; `AlertTemplate` also gains
+  `status.organization`). When the `Config` points at another server, the resource is synced there as a new object
+  and deletion never reaches the new server's same-name object (before, a `Stream` with `deletionPolicy: Delete`
+  deleted another server's stream and its data); the old server's object is left in place. Resources synced by an
+  earlier release have no `status.endpoint`; each is synced once after the upgrade, which records the current server.
+- **A `PrometheusRuleBinding` organization change waits for a usable rule set.** Changing the organization together
+  with a selector that matches nothing, or with a rule that fails to translate, deleted the old organization's alerts
+  and reported `Ready=True`. The move now waits with `Ready=False`, reason `OrgChangeWaiting`, keeping the old
+  organization and its alerts.
+- **Credentials are not released while their `Config` is unready.** Deleting an `IngestionToken`,
+  `OpenObserveServiceAccount`, `FleetToken` or `IncidentIntegration` while its `Config` was `Ready=False` removed the
+  finalizer (an ingestion token also reported `TokenDisabled`) without calling OpenObserve, leaving the credential
+  working. Deletion now waits; only a deleted `Config` or credentials Secret releases it, with a `Warning` event
+  `TokenNotDisabled` for an ingestion token and `IntegrationNotDeleted` for an incident integration.
+- **A `FleetToken` keeps the token it issued.** A status write lost to a concurrent edit left the issued token
+  unrecorded, the retry hit `TokenNameTaken` and deletion revoked nothing. The write is retried on a fresh read, a
+  lost status is recovered from the owned Secret, and deletion also revokes the token that Secret names.
+- **An `IngestionToken` keeps the token it issued.** A status write lost to a concurrent edit left the token
+  unrecorded, the retry reported `IngestionTokenExists` and deletion disabled nothing. The write is retried on a
+  fresh read, and a token whose value the owned Secret holds is recognised as owned, also on delete.
+- **An `IngestionToken` whose organization changes needs `spec.adopt: true` for a same-name token there.** A
+  previously managed token skipped the adoption check, so an unrelated token in the new organization was enabled or
+  disabled.
+- **A rotated token is recorded only once its Secret holds it.** `OpenObserveServiceAccount` and
+  `IncidentIntegration` recorded the rotation before the Secret write, so a failed write left the revoked token
+  (and URL) in the Secret behind `Ready=True`. The retry now rotates again and delivers the new token.
+- **A `FleetToken` never revokes its token into an immutable Secret.** The preflight accepted an immutable Secret,
+  then revoked the working token and issued one it could not store. It now reports `SecretImmutable` first, and the
+  dry-run probe carries changed data.
+- **Email `Destination` admission no longer creates destinations in OpenObserve.** Recipient and SMTP checks
+  POSTed test destinations, even for `kubectl apply --dry-run=server`, although the webhook declares
+  `sideEffects: None`. OpenObserve's own checks now surface in `Ready` when the destination is created.
+- **`deploy.sh --uninstall` honours `--namespace` and refuses `--dry-run`.** Uninstall deleted the manifests of the
+  default `o2operator` namespace, and `--dry-run` did not stop its deletes and finalizer patches.
+- **A `PrometheusRuleBinding` keeps its alerts until an organization change can complete.** The old organization's
+  alerts were deleted before discovery, so a missing PrometheusRule CRD or unreadable rules removed them while
+  reporting that nothing changed. They are now deleted only after the new organization's rules are collected. An
+  alert of a removed rule whose delete fails is reported in `status.failures` and as `PartiallySynced`, not `Synced`.
+- **A service account the `Config` signs in with is never deleted.** The `SelfReference` check now also runs on
+  delete; the finalizer stays until the `Config` uses another account.
+- **A `Function` whose test failed is never published on retry.** A failed test result suppressed the test on the
+  next attempt, which stored the function and reported `Ready=True`. The test now runs for each new generation and
+  after a failure, and the function is stored only once the current generation's test passed (or cannot run).
+- **Deleting an `Alert` no longer waits for its destinations.** The finalizer refused to delete once a destination was
+  gone, so an alert deleted together with its destination stayed `Terminating`; it is deleted by its stored ID.
+
+### Exported credentials and token Secrets
+
+- **A spec that still holds `REDACTED_BY_O2_EXPORT` is never synced.** `o2 export` withholds credentials of
+  `FleetConfig` yaml, `Destination` headers, metadata and URLs, and `Synthetic` config and Secret names. `o2 apply`
+  fills them from the server, but the operator sent them as literal values: an exported `FleetConfig` (which has
+  `adopt: true`) could publish the placeholder over working credentials. The webhook now refuses such a spec, naming
+  each field, and the controller reports `Ready=False` reason `UnresolvedCredentials` without calling OpenObserve.
+- **A Secret holding `REDACTED_BY_O2_EXPORT` is never sent either.** The spec check above could not see Secret values,
+  so a Secret produced from an export reached OpenObserve as a credential. The operator now checks each request once
+  its Secrets are resolved and before anything is written: `Synthetic` auth, cookies and variables and `OncallTeam`
+  `emailFrom` report `UnresolvedCredentials` naming the field, Secret and key (never the value) and recheck every 30
+  seconds; a `Config` whose credentials Secret holds the placeholder reports `UnresolvedCredentials`, contacts nothing,
+  and its dependents send nothing; the kinds that keep their finalizer when the organization cannot be resolved keep it
+  here too rather than orphan the server object. The webhooks that read a `Config`'s credentials refuse it the same way.
+- **Collector yaml redaction catches more credentials** (`pkg/openobserve`, used by `o2 export`): a literal next to an
+  `${env:...}` or `${file:...}` reference (only a value that is nothing but one reference, optionally after `Bearer`,
+  `Basic`, `Token` or `Splunk`, stays), every header value except plain ones such as `Content-Type`, `Accept`,
+  `User-Agent`, `organization` and `stream-name`, list items under a credential key, a header list's `value`, the
+  password or lone user name and credential query values of any URL, and an anchor (scalar, list or mapping) whose
+  alias sits at a credential path. `o2 apply` restores each of them from the server, URL parts included.
+- **Withheld credentials are never restored into another endpoint** (`pkg/openobserve`, used by `o2 apply`). The new
+  `SameCredentialOrigin` compares scheme, host, port (default ports included) and user name, and every restore path
+  uses it: `FleetConfigYAMLRestore` refuses when any URL value, endpoint-like key (`endpoint`, `url`, `host`,
+  `brokers`, `targets`, `site`, `authenticator` and the like) of the document moved, was added, or was removed from
+  a component that remains, so a header or shared authenticator token does not follow an edited exporter;
+  `KeepSyntheticCredentials` refuses a changed target, `config.port`, `config.username`, basic-auth user name,
+  browser step URL origin or cookie domain; the new `KeepDestinationSecrets` refuses a changed URL origin, SNS topic
+  or region, fills only the withheld URL parts, and refuses a header or metadata value the server does not have.
+  Errors name fields, never values.
+- **TLS settings are compared exactly before credentials are restored** (`pkg/openobserve`, used by `o2 apply`). The
+  TLS comparison lowercased values and dropped `-` and `_`, so a `ca_file` of `/etc/ingest-ca.pem` changed to
+  `/etc/ingestca.pem`, or an `insecure: ${env:TLS_FLAG}` changed to `${env:tls_flag}`, still had the server's
+  credentials restored although either can name another CA or setting. Values now match only byte for byte; only the
+  known boolean, mode and TLS version literals are read without case, and a version must be a TLS version literal
+  (a reference such as `${env:V12}` no longer reads as 1.2).
+- **Withheld credentials are never restored over weaker TLS** (`pkg/openobserve`, used by `o2 apply`). Restoring
+  compared only the endpoint's origin, so a `FleetConfig` that kept its endpoint but set `tls.insecure: true` got the
+  server's credentials, which then travelled in clear text or to an unverified peer. `FleetConfigYAMLRestore` now
+  refuses, naming each path, when any document setting that disables security (`insecure`, `insecure_skip_verify`,
+  `skip_verify`, `disable_tls`, `ignore_cert*` and the like) turns on or is added, one that enables it (`tls_enabled`,
+  `use_tls`, `ssl`, `verify`, `verify_ssl` and the like) turns off or is removed, a non-empty `tls`/`ssl`/
+  `tls_settings`/`tls_config` mapping is removed, emptied or replaced by a scalar, `min_version` is lowered, a URL's
+  `sslmode`/`tls`/`ssl`/`encrypt` parameter is lowered, or a trust anchor or peer name (`ca_file`, `ca_pem`, `ca`,
+  `ca_cert*`, `server_name`, `server_name_override`, `insecure_server_name`) changes, is added or is removed; a value
+  given by reference counts as weaker. `KeepDestinationSecrets` refuses `skipTlsVerify` false to true and the same URL
+  parameters. Strengthening (`insecure` true to false, `sslmode` raised) still restores.
+- **Multi-document collector yaml is handled whole.** Redaction, restore and the webhook and controller placeholder
+  checks read every document (`yaml.Decoder`), keep their order and separators, and name a later document's paths as
+  `spec.yaml:<path> (document N)`; before, a credential in a later document was exported in clear and passed the
+  webhook, and redacting the first document dropped the rest. A placeholder outside any value (a key) is refused as
+  `spec.yaml`.
+- **An endpoint's config references are compared exactly** (`SameCredentialOrigin`, used by `o2 apply`). Before,
+  the whole host was lowercased, so `https://${env:HOST}` and `https://${env:host}`, which can resolve to different
+  servers, counted as one origin and the server's credentials were restored into the other. Now only literal scheme
+  and host text ignores case (`api.${env:REGION}.Example.com` matches `api.${env:REGION}.example.com`); references
+  (`${env:...}`, `${file:...}`, `${...}`, `$NAME`), a port given by reference and a scheme given by reference must
+  match as written, and a `:`, `/`, `?`, `#` or `@` inside a reference no longer cuts the URL. A URL whose scheme is a
+  reference now has its password withheld too.
+- **A URL inside surrounding whitespace is redacted.** A collector yaml block scalar (`|`, `>`, `|+`) ends with a
+  newline and a quoted value can hold spaces, which made the URL classifier skip the value and export its password
+  and credential query values in clear; a `Destination` URL with surrounding whitespace was exported in clear the same
+  way. Redaction, restore and the origin check now look inside the whitespace and keep it as written.
+- **A synthetic check's target URL no longer exports its credentials.** `o2 export` (and `o2 synthetic get`, through
+  `RedactSyntheticCredentials`) wrote `target` as stored, so `https://user:password@host` or a `?token=` value was
+  exported in clear. Its password, a lone user name and credential query values now become `REDACTED_BY_O2_EXPORT`
+  (surrounding whitespace kept); `KeepSyntheticCredentials` fills them from the server only when the target's origin
+  is unchanged, and a create refuses them.
+- **A browser step can no longer carry restored credentials to another origin** (`KeepSyntheticCredentials`, used by
+  `o2 apply`). A step `url` without `scheme://` was taken to stay on the page's origin, but browsers read
+  `//evil.example`, `\\evil.example`, `/\evil.example`, `/<tab>/evil.example`, `https:evil.example` and
+  `javascript:`, `data:`, `blob:` or `file:` URLs otherwise, so an edited export could send the server's auth header,
+  cookies and secure variables elsewhere. Step URLs are now resolved as browsers resolve them (tab and newlines
+  dropped, surrounding controls trimmed) and, while a credential is restored, a reference with a backslash, a leading
+  `//`, a remaining control or space, a non-`http(s)` scheme or one without `//`, a user name, or a percent-encoded or
+  non-ASCII host not written as stored is refused naming the field; paths, `?query` and `#fragment` stay allowed. A host
+  given by a `{{variable}}`, in a step or the target, must keep its text and the variable its value. A step added or
+  changed to run another check (`subtest`) or an action or field the server does not replay is refused, and so is any
+  loosened TLS or redirect setting (`follow_redirects`, `tls.insecure_skip_verify`, `tls.expected_fingerprint`,
+  `tls.server_name`, `verify_chain`, `verify_hostname`, `insecure_skip_verify`, `skip_tls_verify`,
+  `ignore_https_errors`, a restored cookie's `secure`), and so is a `locations` entry the stored check does not have,
+  compared as stored, since that probe would receive the credentials (removing or reordering is fine). A file that
+  holds no placeholder is applied as before.
+- **Collector yaml redaction has a tested credential inventory and per-component rules.** Known settings are withheld
+  by component type whatever the key words say (`basicauth` `htpasswd.inline`, `sqlquery`/`sqlserver` `datasource`,
+  `datadog` `api.key`, `kafka` SASL passwords and more), and AWS access keys and `application_key`, `account_key`,
+  `license_key` style keys are now credentials. Redaction stays classification-based: a custom component's
+  credential under a name no rule recognises is exported as it is, so review exported yaml before sharing it
+  (`docs/resources/fleet_config.md` lists what is covered).
+- **A token Secret replaced between the ownership check and the write is refused** with `SecretNotOwned` for
+  `IngestionToken`, `OpenObserveServiceAccount`, `FleetToken` and `IncidentIntegration`; the operator re-reads and
+  checks ownership right before it writes, and the write carries that read's resourceVersion.
+
+### Organization and fleet kinds (opt-in)
+
+- **New kinds, off by default:** `OrgSettings`, `AlertCalibrationConfig`, `FleetSettings` and `OncallRoutingConfig`
+  (one per organization) and `FleetConfig`, `Fleet` and `FleetToken` (Enterprise v1.2.0 fleet management). A cluster
+  admin enables them with `O2_ENABLE_ORG_KINDS` (Helm `config.orgKinds`); a `Config` must consent with the annotation
+  `openobserve.ai/org-wide-kinds: org`. A disabled kind's webhook refuses it and existing objects report
+  `KindDisabled`; missing consent gives `OrgWideNotAllowed`.
+- **One per organization:** the webhook refuses a second singleton for the same endpoint and organization in any
+  namespace; the controller's check makes the older object win (`DuplicateSingleton`).
+- **Observe mode:** `spec.managementPolicy: Observe` (or `O2_ORG_KINDS_OBSERVE_ONLY=true`, Helm
+  `config.orgKindsObserveOnly`) reads through a client that refuses any method but GET and HEAD, fills
+  `status.observed` and reports a `Drifted` condition.
+- `OrgSettings` manages only the fields set; `AlertCalibrationConfig` and `FleetSettings` reset to the defaults on
+  delete only with `resetOnDelete: true`; `OncallRoutingConfig` clears the default team on delete.
+- `FleetConfig` validates each yaml change and publishes it as the next immutable version (`ValidationFailed`,
+  `ConfigInUse`); `Fleet` sets its overrides and, from `fleetConfigRef`, the version it runs; `FleetToken` writes its
+  token to an owned Secret, rotates by revoking and issuing anew, and revokes on delete.
+
+### Identity kinds (opt-in)
+
+- New kinds `IngestionToken`, `OpenObserveServiceAccount`, `OpenObserveRole` and `OpenObserveGroup`, off by default:
+  a cluster admin enables them with `O2_ENABLE_IDENTITY_KINDS` (Helm `config.identityKinds`), and each `Config`
+  they use needs the annotation `openobserve.ai/org-wide-kinds: identity`. A disabled kind's webhook refuses
+  creates and spec changes, and its objects report `KindDisabled` without any call to OpenObserve.
+- Ingestion tokens and service account tokens are written to Secrets the operator owns (Secret write opt-in,
+  `rbac.secretsWrite`); a service account's Secret is a ready `Config` credentials Secret, and `rotateToken`
+  rotates it. Deleting an `IngestionToken` disables the token: OpenObserve has no delete API.
+- Roles and groups (Enterprise with OpenFGA) are written as deltas; `users` is owned only when set.
+
+### Production hardening guidance
+
+- **Cluster-wide Secret read stays the default, with a documented way out.** The Security and Installation guides,
+  the README and `manifests/README.md` gain a production hardening section with the exact values
+  (`rbac.secretsClusterWide=false`, `rbac.secretNamespaces=[...]`, `rbac.secretsWrite=false`) and the manifest
+  equivalent (a RoleBinding per namespace in place of the ClusterRoleBinding `openobserve-operator-secrets`). The
+  chart ships `values-production.yaml` with these and the other hardened settings, and its install notes print a
+  one-line hint while `rbac.secretsClusterWide` is true. No default or RBAC rule changed.
+
+### Fixed (review gate)
+
+- **Webhooks compare the whole spec before skipping validation.** An update that changed only a `Function`'s `test`,
+  `numArgs`, `params` or `transType`, or only a `Destination`'s `outputFormat` (or another field outside the old
+  list), was treated as metadata-only and admitted unchecked; a failing function test or a Splunk `outputFormat: json`
+  now is refused on update as it is on create.
+- **Destination deletion sees every reference on the same server.** An alert's `recoveryDestinations` and
+  `warningDestinations` now hold a destination as `destinations` does, and an alert whose `Config` points at another
+  OpenObserve endpoint no longer blocks deleting a same-named destination.
+- **A dashboard needs a non-empty `tabs` list**, as documented; a definition without `tabs` was admitted.
+- **A `Config` change is validated at once, and only the validated generation counts.** Dependents wrote through a
+  `Config` whose `Ready=True` described an earlier generation while revalidation waited out its one-minute cooldown.
+- **`Config` validation needs the organization list.** A 200 answer that is not `{"data": [...]}`, such as a proxy's
+  HTML sign-in page, now reports `Ready=False` instead of `Validated`.
+- **A `Downtime` follows a replaced `Alert`.** When an `alertRefs` Alert gets a new OpenObserve ID, the downtime is
+  updated to target it instead of waiting for a spec change or resync.
+- **A failed dashboard adoption is retried.** When the update of an adopted dashboard failed, the generation was still
+  marked synced and the error swallowed; the dashboard ID is now recorded only after the update succeeds.
+- **Token Secrets follow key changes without rotating.** Changing an `IncidentIntegration`'s `urlKey` or a
+  `ServiceAccount`'s `usernameKey` rewrites the Secret from the stored token; an `IncidentIntegration` whose `tokenKey`
+  and `urlKey` collide is refused by the webhook and the controller, and an immutable token Secret stops the
+  integration with `SecretImmutable` before any token is issued or rotated.
+- **An immutable token Secret stops `IngestionToken` and `ServiceAccount` too**, with reason `SecretImmutable`, before
+  a token is created or rotated that could not be stored.
+- **`UpdatePipelineRaw` and `UpdateDashboardRaw` reject a JSON `null` body** (`pkg/openobserve`, used by `o2`)
+  instead of panicking.
+- **`scripts/apply-performance-profile.sh` patches only its own keys.** It applied a whole ConfigMap, which dropped
+  the endpoint allowlist and every other key it did not list; the `custom` profile now takes whole numbers only.
+- **`deploy.sh --uninstall` cleans every kind.** Eleven kinds (the identity and organization kinds) were left with
+  their finalizers, so CRD deletion could hang; the list now comes from the CRD manifests, by fully qualified name.
+
+### CRD validation without the webhook
+
+- **Every CRD requires `spec`.** Removing `spec` (for example a merge patch with `spec: null`) skipped every rule
+  under it, so with the webhook disabled a `Stream` could be renamed by clearing and restoring its spec, and a
+  `Config` with no spec was accepted. Such a create or update is now refused with `spec: Required value`.
+- **An immutable optional field can no longer be cleared and set again.** A `self == oldSelf` rule only runs
+  while both versions set the field, so `spec.org` (on every kind that has it), and `FleetConfig`'s `configId` and
+  `description` and `IngestionToken`'s `description` could be changed by removing them first. `spec` now refuses
+  adding or removing them after creation (`spec.org cannot be added or removed; ...`).
+
+### Repository split
+
+- **The `o2` CLI moved to [openobserve/o2-cli](https://github.com/openobserve/o2-cli).**
+  Its install script, Homebrew cask, release archives, documentation and change
+  history are there. This repository holds the operator and its manifests,
+  and the Helm chart moved to
+  [openobserve/openobserve-helm-chart](https://github.com/openobserve/openobserve-helm-chart);
+  the CLI imports this module's `api/v1`, `pkg/openobserve` and
+  `pkg/promrule` packages, whose import paths are unchanged.
+
+### Helm chart
+
+- **The Helm chart `openobserve/o2-k8s-operator` is the recommended install**
+  (`helm repo add openobserve https://charts.openobserve.ai`). It is maintained
+  in [openobserve/openobserve-helm-chart](https://github.com/openobserve/openobserve-helm-chart)
+  with its own version (0.1.0 installs this release, `appVersion` `v2.0.0`).
+  Everything is created in the release namespace; every operator setting is a
+  validated value (`values.schema.json` rejects unknown keys); a changed setting
+  rolls the pods. The webhook certificate is generated by Helm and reused on
+  every upgrade, or issued by cert-manager (`webhook.certManager.enabled`). The
+  CRDs are templates copied from `manifests/`, so `helm upgrade` updates them,
+  and are kept on `helm uninstall`. Secret access can be limited to listed
+  namespaces (`rbac.secretsClusterWide=false`, `rbac.secretNamespaces`). This
+  repository's CI checks the chart's RBAC, webhooks and settings against
+  `manifests/` (`scripts/chart-parity.sh`), and the e2e suite installs the chart
+  with this repository's CRDs as well as with `deploy.sh`.
+- **The plain-manifest install (`install.yaml`, `deploy.sh`, `manifests/`) is
+  marked for deprecation.** It keeps working in this release and will be
+  deprecated in a future one; `deploy.sh` prints a notice.
+  [Upgrading](https://github.com/openobserve/o2-k8s-operator/blob/main/docs/guides/upgrading.md#moving-from-the-manifests-to-helm)
+  explains how to move an install to Helm.
+- Documentation is reorganised: `docs/index.md`, task guides under
+  `docs/guides/`, and a field reference per kind under `docs/resources/`,
+  generated from the CRD schemas (`make docs`). `docs/operator/` is gone. A
+  Claude skill for writing the resources is in `skills/openobserve-k8s-operator/`.
+
+### Security
+
+- **A resource can use only a `Config` in its own namespace** unless the
+  `Config` lists the namespace in the new `spec.allowedNamespaces` (`"*"` for
+  all). Ungranted references are rejected by the webhook and reported as
+  `ConfigNotPermitted` by the controllers, which then make no OpenObserve call.
+- **`http://` endpoints and `tlsVerify: false` are refused** unless the
+  operator runs with `O2_ALLOW_INSECURE_ENDPOINTS=true`. The new
+  `spec.caBundleSecretRef` on `Config` trusts a private CA.
+- **`O2_ALLOWED_ENDPOINTS` is required.** `Config` endpoints must match an
+  admin-approved URL prefix; while the allowlist is empty (the shipped default)
+  every `Config` is refused and no credentials are read or sent.
+  `O2_ALLOW_ANY_ENDPOINT=true` is the explicit opt-out. `deploy.sh` takes
+  `--allowed-endpoints` and `--allow-insecure-endpoints`.
+- **Redirects are not followed.** A 3xx from OpenObserve fails the request
+  instead of forwarding credentials to another location.
+- **`PrometheusRuleBinding`s read rules only from their own namespace** unless
+  the namespace is listed in `O2_PROMRULE_CROSS_NAMESPACE_BINDINGS`.
+- Secret `get` is its own ClusterRole, `openobserve-operator-secrets`, which can
+  be bound per namespace instead of cluster-wide.
+- **The `Config` webhook no longer contacts the endpoint** with the Secret's
+  credentials; the controller's connection test sets the `Ready` condition.
+- **Least-privilege RBAC.** The ClusterRole no longer grants write access to
+  pods, deployments, Secrets, namespaces, webhook configurations, CSRs or
+  ingresses; Secrets are `get` only and are no longer cached cluster-wide.
+- Response bodies are capped at `O2_MAX_RESPONSE_BYTES` (default 64 MiB).
+
+### Migration notes
+
+- **Set the endpoint allowlist after upgrading.** Existing installs have no
+  `O2_ALLOWED_ENDPOINTS`, so every `Config` goes `Ready=False` with reason
+  `EndpointRefused` and nothing syncs until you set it in the
+  `openobserve-operator-config` ConfigMap and restart the operator (or pass
+  `--allowed-endpoints` to `deploy.sh`, or `config.allowedEndpoints` to the
+  Helm chart). Re-applying `install.yaml` resets the
+  ConfigMap; set it again after each upgrade.
+- **Cross-namespace `PrometheusRuleBinding`s** (`namespaceSelector: {}` or a
+  selector matching other namespaces) stop syncing with
+  `CrossNamespaceNotAllowed` until their namespace is listed in
+  `O2_PROMRULE_CROSS_NAMESPACE_BINDINGS`. Alerts they already created are kept.
+
+- **Configs referenced from other namespaces:** add those namespaces to the
+  `Config`'s `spec.allowedNamespaces` before upgrading, or the resources stop
+  syncing with `ConfigNotPermitted`. A synced resource whose grant is missing
+  keeps its finalizer on deletion until the grant is restored.
+- **`http://` endpoints or `tlsVerify: false`:** switch to `https://` (with
+  `caBundleSecretRef` for a private CA), or set
+  `O2_ALLOW_INSECURE_ENDPOINTS: "true"` in the `openobserve-operator-config`
+  ConfigMap and restart the operator. Otherwise the `Config` goes `Ready=False`
+  with reason `EndpointRefused`.
+- If you manage the operator's RBAC yourself, compare it with
+  `manifests/02-rbac.yaml`; the operator needs nothing beyond it.
+
+### Changed
+
+- **Source, releases and issues move to `openobserve/o2-k8s-operator`.** The
+  Go module is `github.com/openobserve/o2-k8s-operator/v2`.
+- **The release `install.yaml` needs cert-manager** for the webhook
+  certificate and names the operator image by its release tag. `deploy.sh`
+  still installs without cert-manager, and no longer rewrites the manifests in
+  your checkout.
+- The operator image is also published to `ghcr.io/openobserve/o2-k8s-operator`,
+  is built on distroless, and carries build provenance.
+- The deployment no longer requests the `system-cluster-critical` priority
+  class, and its zone spread no longer leaves pods Pending on clusters without
+  zone labels.
+- Built with Go 1.26, Kubernetes client libraries 0.37 and controller-runtime 0.25.
+
+### Added
+
+- **`CompositeAlert`** (`compositealerts.openobserve.ai`): an alert that fires
+  on a boolean expression (`&&`, `||`, `!`) over the states of 2 to 10 other
+  alerts, at parity with the Terraform provider. Children are named by key and
+  resolved from an `Alert` resource in the same namespace (`alertRef`) or an
+  OpenObserve ID (`alertId`); the expression is checked by the webhook and by
+  OpenObserve (`/alerts/composites/validate`) in the webhook and before every
+  write, and `status.expression` and `status.children` show what the server
+  stored. An Alert a composite still uses is deleted once the composite is
+  gone (its deletion is retried every minute, reason `AlertInUse`).
+- **`SLO`** (`slos.openobserve.ai`): a service level objective with every
+  indicator the Terraform provider supports (count by single query, dual query
+  or PromQL; time slice; alert-based, by `alertRef` or `alertId`), checked
+  against the server's rules for windows, slices, targets and grouping. SLO
+  alerts name it with `queryCondition.sloCondition.sloRef` (the SLO resource's
+  name) as an alternative to `sloId`; the alert waits until the SLO is synced
+  and is written again when its ID changes. On Enterprise and Cloud an account
+  that may create SLOs but not read, update or delete one by ID is detected
+  before anything is created (`SLOAccessDenied`).
+- **`Synthetic`** (`synthetics.openobserve.ai`): an HTTP, TCP, TLS, SSH or
+  browser synthetic check. Basic and bearer credentials, cookie values and
+  secure variables are read only from Secrets in the check's namespace. A
+  server with synthetics switched off or no registered location is reported
+  as `Ready=False`, reason `SyntheticsDisabled`.
+- Composite alerts, SLOs and synthetics are adopted only with `spec.adopt:
+  true` (`CompositeAlertExists`, `SLOExists`, `SyntheticExists`), keep their ID
+  on rename and folder moves, and report `Ready` and `Synced` conditions. Helm
+  values and ConfigMap keys `COMPOSITEALERT_CONTROLLER_CONCURRENCY`,
+  `SLO_CONTROLLER_CONCURRENCY` and `SYNTHETIC_CONTROLLER_CONCURRENCY`.
+- **Enterprise kinds**, at parity with the Terraform provider: **`AnomalyAlert`**
+  (`anomalyalerts.openobserve.ai`, anomaly detection on a stream with filters or
+  custom SQL; `scheduleInterval` is sent only when it changes, since the server
+  restarts detection on it), **`Downtime`** (`downtimes.openobserve.ai`,
+  one-time, daily or weekly maintenance windows whose targets name folders by
+  `folderNames` and alerts by `alertRefs`; deletion cancels an active or
+  scheduled window first, and an ended one is never created again),
+  **`RegexPattern`** and **`StreamPatternAssociation`**
+  (`regexpatterns.openobserve.ai`, `streampatternassociations.openobserve.ai`,
+  sensitive data redaction; a pattern in use waits for its associations,
+  reason `PatternInUse`), **`OncallTeam`** (`oncallteams.openobserve.ai`, a team
+  with its members, schedule, escalation policy and channel inline; people by
+  `email` or `emailFrom` a Secret key), **`OncallOwnershipRule`**
+  (`oncallownershiprules.openobserve.ai`, by `teamRef` or `teamId`) and
+  **`IncidentIntegration`** (`incidentintegrations.openobserve.ai`; the token
+  and the events path go to a Secret the operator creates and owns, never to
+  status, and `rotateToken` issues a new one). Each is adopted only with
+  `spec.adopt: true`, ports the Terraform provider's validators to its webhook,
+  and on a server without the feature reports `Ready=False` with reason
+  `EnterpriseRequired` (open source) or `FeatureDisabled` (switched off) instead
+  of failing. Writing Secrets is **off by default** (least privilege): the
+  ClusterRole `openobserve-operator-secrets-write` (create and update on
+  Secrets, used only for IncidentIntegration tokens) ships unbound, and is bound
+  only with the Helm value `rbac.secretsWrite=true` (cluster-wide, or per
+  `rbac.secretNamespaces`) or `manifests/06-secrets-write.yaml`
+  (`deploy.sh --enable-secret-write`). Without it an IncidentIntegration with
+  `tokenSecretRef` reports `SecretWriteForbidden` and creates nothing on the
+  server, so no token is issued that could not be stored, and a token is never
+  rotated while its Secret cannot be updated. Helm
+  values and ConfigMap keys `ANOMALYALERT_`, `DOWNTIME_`, `REGEXPATTERN_`,
+  `STREAMPATTERNASSOCIATION_`, `ONCALLTEAM_`, `ONCALLOWNERSHIPRULE_` and
+  `INCIDENTINTEGRATION_CONTROLLER_CONCURRENCY`.
+- **`Stream`** (`streams.openobserve.ai`): the settings of one stream
+  (retention, maximum query range, flattening, partition keys, full-text,
+  index, bloom-filter, distinct-value and user-defined-schema fields, and the
+  original-data, approximate-partition, distinct-field and log-pattern
+  switches), at parity with the Terraform provider. A stream that does not
+  exist yet is created empty and then configured; an existing one is taken
+  over only with `spec.adopt: true` (`Ready=False`, reason `StreamExists`,
+  otherwise). Only the settings a spec sets are managed, and only the
+  differences are written. `spec.deletionPolicy` is `Retain` (default, keeps
+  the stream and its data) or `Delete`.
+- **`SavedView`** (`savedviews.openobserve.ai`): a saved view of the logs,
+  traces or metrics explorer, with its content as the UI saves it. A rename
+  keeps the view's ID; an existing view of the same type and name is taken
+  over only with `spec.adopt: true` (`SavedViewExists` otherwise).
+- **Alerts report settings the server did not keep.** After each write the
+  alert is read back; an optional setting the spec sets that the server
+  dropped (an older server ignores fields it does not know, such as
+  `warningDestinations` before v1.3.0-rc1) sets the condition
+  `FieldsDropped=True` naming the fields and records a `Warning` event. The
+  sync does not fail.
+- Helm values and ConfigMap keys `STREAM_CONTROLLER_CONCURRENCY` and
+  `SAVEDVIEW_CONTROLLER_CONCURRENCY`.
+- **`Folder`** (`folders.openobserve.ai`): a folder of dashboards, alerts,
+  reports, synthetics or downtimes with its description and icon. An existing
+  folder of the same name is adopted only with `spec.adopt: true`
+  (`Ready=False`, reason `FolderExists`, otherwise), and a folder that still
+  holds anything is not deleted (`FolderNotEmpty`). Other resources keep
+  `folderName`.
+- **Alert notification settings**, at parity with the Terraform provider:
+  `template`, `pendingPeriodSec`, `notifyOnRecovery`, `recoveryDestinations`,
+  `keepFiringFor`, `suppressRepeats`, `warningDestinations`, `runbookUrl`,
+  `priority`, `tags`, `triggerCondition.warningThreshold` and
+  `notifyOnWarning`, `queryCondition.promqlWarningValue`, `promqlRuleMode`,
+  `promqlMultiAlert`, `aggregation.warningValue` and `multiAlert`, SLO alerts
+  (`queryCondition.type: slo` with `sloCondition`), and the Enterprise
+  `createsIncident`, `workflows` and `oncallTeam`. Each is sent only when set,
+  so a value set in the UI survives the operator and its upgrade; the webhook
+  refuses the combinations the server refuses.
+- `AlertTemplate` `kind` (`custom` or `content`; unset keeps the server's) and
+  `type: sns`.
+- `pkg/openobserve`: `Client.MaxRetries` sets how often a request refused with
+  429 `rate_limit_exceeded` is retried (0 keeps the default of 5, a negative
+  value turns retries off), for callers such as the `o2` CLI.
+- **Drift correction**: every synced alert, template, destination, function,
+  pipeline, dashboard, folder, saved view, composite alert, SLO and synthetic
+  check is written again every
+  `RESYNC_INTERVAL_SECONDS` (default 600; `0` turns it off); a stream is
+  compared and written only where a setting differs.
+- `scheduled` alerts and pipelines accept `frequencyType: cron` with a cron
+  expression.
+- SNS alert destinations (`sns_topic_arn`, `aws_region`).
+- Requests refused by OpenObserve's rate limiter (HTTP 429 `rate_limit_exceeded`)
+  are retried with backoff, honouring `Retry-After` and never past the
+  caller's deadline.
+- `make e2e`: kind, OpenObserve, the operator (Helm chart or `deploy.sh`) and
+  every example, checked against the OpenObserve API.
+
+### Fixed
+
+- SLO alerts are sent with the trigger operator and threshold the server
+  requires (`=` and `0`); `>=` and `1` were refused ("SLO alerts have no count
+  gate"), and the webhook no longer rejects `queryCondition.type: slo`.
+
+- **Organization lookups are cached** per endpoint and credential for
+  `O2_ORG_CACHE_TTL` (default 5m). Every webhook call and reconcile used to list
+  `/api/organizations`, which OpenObserve Cloud rate-limits, so applying a few
+  resources at once was refused with `429 Request limit reached for
+  organizations`.
+- **A `Function` with `spec.test` is admitted on servers that block the test
+  API** (OpenObserve Cloud answers 403 `Access to this endpoint is blocked`),
+  with a warning that the test was not run, instead of being rejected.
+- A deep copy of a `Pipeline` shared its scheduled source's query and trigger
+  with the original.
+- **A `Dashboard` without `spec.org` now goes to its `Config`'s organization.**
+  The CRD defaulted `spec.org` to `default`, so the Config fallback never
+  applied: on OpenObserve Cloud, or any server whose organization is not
+  `default`, dashboards failed with `401 Unauthorized Access`. Dashboards
+  created earlier keep the `org: default` the API server stored for them.
+- **Editing a `Dashboard` no longer deletes it and creates a new one.** The
+  dashboard keeps its ID, links and history; a `folderName` change moves it.
+- **Changing an `Alert`'s folder moves it** instead of deleting and
+  recreating it. If the alert's current folder cannot be read, the sync fails
+  and is retried rather than reporting the alert in a folder it was never
+  moved to. Updates find the alert by its ID rather than by name across the
+  organization, so a same-named alert elsewhere is never touched.
+- **Deleting a `Dashboard` or `Pipeline` removes only the object it created.**
+  It used to delete every dashboard in the folder with the same title, and the
+  first pipeline with the same name, including ones the operator never made.
+- An upgraded operator never moves or deletes an alert or dashboard because an
+  organization name now resolves differently; objects move between
+  organizations only when `spec.org` changes.
+- `O2_RATE_LIMIT_RPS` and `O2_RATE_LIMIT_BURST` limit the operator's total
+  request rate per OpenObserve endpoint; they used to apply per reconcile.
+- A custom alert's `groupBy` can be cleared.
+- **Alert updates keep settings made in the UI** that the resource does not
+  set, such as runbook URL, priority, tags and recovery settings.
+- Alert destination updates keep the server's `output_format`,
+  `destination_type_name` and `metadata` when the resource does not set them.
+- `rowTemplateType: json` and `frequencyType: hours|days` were rejected by
+  current servers. They are now sent as `Json` and as minutes, with a warning
+  from the webhook; use `Json` and `minutes` or `cron`.
+- Custom alert `conditions` are sent as written (v1 `and`/`or` trees or v2
+  `version: 2`); the operator no longer rewrites them into a shape the server
+  rejects.
+- PromQL alerts send `queryCondition.promqlCondition`; the trigger threshold
+  is the number of matching series, as OpenObserve defines it.
+- VRL on custom alerts is base64-encoded as the server expects.
+- Function tests state the language, so the server no longer mistakes VRL for
+  JavaScript.
+- Pipeline destinations with an object `output_format` (Elasticsearch bulk,
+  string separated) no longer break pipeline validation.
+- `spec.name` on `Pipeline`, `Function`, `AlertTemplate` and `Destination`
+  cannot be changed: renaming used to leave the old object behind in
+  OpenObserve.
+- Organizations are matched by name, then identifier; two organizations with
+  the same name are an error instead of a guess.
+
+### Removed
+
+- The edition check. The operator used to refuse the open-source edition; it
+  works with it now, and a feature the server does not support is reported as
+  needing Enterprise.
+- `spec.deduplication` on `Alert` is deprecated: OpenObserve ignores it, and
+  the webhook warns.

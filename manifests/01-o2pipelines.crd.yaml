@@ -19,6 +19,8 @@ spec:
     schema:
       openAPIV3Schema:
         type: object
+        required:
+        - spec
         properties:
           spec:
             type: object
@@ -39,6 +41,9 @@ spec:
                     type: string
               name:
                 type: string
+                x-kubernetes-validations:
+                - rule: self == oldSelf
+                  message: spec.name is the object's name in OpenObserve and cannot be changed; create a new resource instead
               description:
                 type: string
               enabled:
@@ -132,14 +137,16 @@ spec:
                         default: 1
                       frequencyType:
                         type: string
+                        description: How the schedule is given, minutes (frequency) or cron (cron); hours and days are deprecated and converted to minutes
                         enum:
                         - minutes
+                        - cron
                         - hours
                         - days
-                        - cron
                         default: minutes
                       cron:
                         type: string
+                        description: Cron expression, used when frequencyType is cron
                       period:
                         type: integer
                         minimum: 0
@@ -232,6 +239,9 @@ spec:
               organization:
                 type: string
                 description: Organization where the pipeline was created
+              endpoint:
+                type: string
+                description: Normalized Config endpoint of the server the pipeline was written to; deletion never reaches another server
               lastSyncTime:
                 type: string
                 format: date-time

@@ -1,0 +1,21 @@
+# A logs saved view of this run, on the run's own stream.
+apiVersion: openobserve.ai/v1alpha1
+kind: SavedView
+metadata:
+  name: __K__-view
+spec:
+  configRef:
+    name: __K__-config
+  name: __P___view
+  viewType: logs
+  data:
+    data:
+      stream:
+        streamType: logs
+        selectedStream: [__P___logs]
+      query: "level = 'error'"
+      datetime:
+        type: relative
+        relativeTimePeriod: 15m
+    meta:
+      sqlMode: false

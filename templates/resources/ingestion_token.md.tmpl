@@ -1,0 +1,58 @@
+---
+page_title: "IngestionToken"
+subcategory: "Resources"
+description: |-
+  An org-level OpenObserve ingestion token, written to a Secret for collectors. Opt-in.
+---
+
+# IngestionToken ({{ .Group }}/{{ .Version }})
+
+An `IngestionToken` manages one org-level ingestion token: a credential that
+lets collectors and SDKs send data into the organization.
+
+- **Opt-in, org-wide.** The kind is off until a cluster admin enables it with
+  `O2_ENABLE_IDENTITY_KINDS` (Helm `config.identityKinds`), and each `Config` it
+  uses must carry the annotation `openobserve.ai/org-wide-kinds: identity`. See
+  [Identity kinds](../guides/identity-kinds.md).
+- Works on the open source edition, Enterprise and Cloud.
+- **OpenObserve cannot delete a token.** Deleting the resource disables the
+  token, says so in an Event and the condition message ("disabled, not
+  deleted: OpenObserve has no delete API"), and leaves the record behind. The
+  name can never be used again: a token with the name, enabled or not, is
+  reported as `IngestionTokenExists` until `spec.adopt: true`. Adopting a token
+  with `enabled: true` enables it again. Cycle a credential with a new name.
+- The resource owns the token in the organization its status records. When the
+  effective organization changes (`spec.org` or the `Config`'s), a same-name
+  token there is `IngestionTokenExists` until `spec.adopt: true`. A token whose
+  status write was lost is still recognised, and disabled on delete, when the
+  owned Secret holds its value.
+- While the `Config` is not `Ready`, deletion waits and retries. Only a deleted
+  `Config` or credentials Secret lets the resource go without disabling the
+  token; it then raises a `Warning` event `TokenNotDisabled`.
+- The organization's built-in `default` token is refused with `DefaultToken`
+  unless `spec.adopt: true`.
+- `name` and `description` cannot change (OpenObserve has no call for it);
+  `enabled` changes in place.
+- With `spec.tokenSecretRef` the token is written (key `token`) to a Secret the
+  operator creates and owns, deleted with the resource. It never writes to a
+  Secret it did not create (`SecretNotOwned`), and the token never appears in
+  status, events or logs. Writing Secrets needs the opt-in grant (Helm
+  `rbac.secretsWrite=true` or `manifests/06-secrets-write.yaml`); without it the
+  resource reports `SecretWriteForbidden` and creates nothing. An immutable
+  Secret stops the resource with reason `SecretImmutable` before any token is
+  created.
+- Send data with HTTP basic auth: any username, the token as the password.
+
+Short names: {{ range $i, $n := .ShortNames }}{{ if $i }}, {{ end }}`{{ $n }}`{{ end }}. Scope: {{ .Scope }}.
+
+## Example Usage
+
+{{ example "examples/ingestiontokens/otel-collector.yaml" }}
+
+## Spec
+
+{{ fields }}
+
+## Status
+
+{{ status }}

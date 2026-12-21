@@ -1,0 +1,48 @@
+---
+page_title: "FleetToken"
+subcategory: "Resources"
+description: |-
+  An enrollment token collectors join a fleet with, kept in a Secret; opt-in, Enterprise v1.2.0.
+---
+
+# FleetToken ({{ .Group }}/{{ .Version }})
+
+A `FleetToken` manages an enrollment token. OpenObserve shows a token only
+once, at creation, so the operator writes it (key `token`) into the Secret
+`spec.tokenSecretRef` names, which it creates and owns; the token never appears
+in the resource's status, events or logs.
+
+- **Requires OpenObserve Enterprise v1.2.0 or later with fleet management on.**
+- **Off by default**, like every org-wide kind; and writing Secrets is off by
+  default too (`rbac.secretsWrite=true` or `manifests/06-secrets-write.yaml`).
+  Without it the resource reports `SecretWriteForbidden` and creates nothing
+  (checked with a dry-run write first). An immutable Secret stops the resource
+  with reason `SecretImmutable` before a token is issued or revoked.
+- The fleet is `fleetRef` (a `Fleet` in the same namespace), `fleetId`, or the
+  built-in `default` fleet. `name`, the fleet, `expiresInDays` and `maxUses` are
+  fixed: the server cannot change a token.
+- **Raise `rotateToken`** to revoke the token and issue a new one; a revoked
+  token keeps its name, so the new one is named `<name>-r<rotateToken>`.
+- If the Secret is lost the resource reports `TokenLost`; raise `rotateToken`.
+  A token revoked outside Kubernetes reports `TokenRevoked`.
+- **Delete revokes the token.** The server has no delete: revoked tokens stay
+  listed, with their names taken, until their fleet is deleted. While the
+  `Config` is not `Ready`, deletion waits; only a deleted `Config` or
+  credentials Secret lets the resource go without revoking.
+- A token whose status write was lost (for example to a concurrent edit) is
+  taken back from the owned Secret, not issued again; a deleted resource also
+  revokes the token its Secret names.
+
+Short names: {{ range $i, $n := .ShortNames }}{{ if $i }}, {{ end }}`{{ $n }}`{{ end }}. Scope: {{ .Scope }}.
+
+## Example Usage
+
+{{ example "examples/fleet/fleet-token.yaml" }}
+
+## Spec
+
+{{ fields }}
+
+## Status
+
+{{ status }}

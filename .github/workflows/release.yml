@@ -1,0 +1,149 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+# Actions are pinned to commits and tools to exact versions, so a newly
+# published version never runs in a release before it has been reviewed.
+#
+# Images go to ghcr.io/openobserve/o2-k8s-operator. They also go to
+# public.ecr.aws/zinclabs/o2operator when the repository variable
+# AWS_RELEASE_ROLE_ARN names an IAM role this workflow may assume through OIDC.
+# The Helm chart is released from openobserve/openobserve-helm-chart.
+
+env:
+  GHCR_IMAGE: ghcr.io/openobserve/o2-k8s-operator
+  ECR_IMAGE: public.ecr.aws/zinclabs/o2operator
+
+jobs:
+  preflight:
+    name: Preflight
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      - name: Require the tagged commit to be on main
+        run: |
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "${GITHUB_SHA}" origin/main; then
+            echo "::error::${GITHUB_REF_NAME} points at a commit that is not on main."
+            exit 1
+          fi
+
+      - name: Require a CHANGELOG entry
+        run: scripts/release-notes.sh "${GITHUB_REF_NAME}" release-notes.md
+
+  image:
+    name: Operator image
+    needs: preflight
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    outputs:
+      image: ${{ steps.ref.outputs.image }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Image tags
+        id: ref
+        env:
+          ECR_ENABLED: ${{ vars.AWS_RELEASE_ROLE_ARN != '' }}
+        run: |
+          tags="${GHCR_IMAGE}:${GITHUB_REF_NAME}"
+          primary="${GHCR_IMAGE}:${GITHUB_REF_NAME}"
+          prerelease=false
+          [[ "${GITHUB_REF_NAME}" == *-* ]] && prerelease=true
+          [[ "$prerelease" == false ]] && tags+=",${GHCR_IMAGE}:latest"
+          if [[ "$ECR_ENABLED" == true ]]; then
+            tags+=",${ECR_IMAGE}:${GITHUB_REF_NAME}"
+            [[ "$prerelease" == false ]] && tags+=",${ECR_IMAGE}:latest"
+            primary="${ECR_IMAGE}:${GITHUB_REF_NAME}"
+          fi
+          echo "tags=${tags}" >> "$GITHUB_OUTPUT"
+          echo "image=${primary}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: AWS credentials for Public ECR
+        if: vars.AWS_RELEASE_ROLE_ARN != ''
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_RELEASE_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - name: Log in to Public ECR
+        if: vars.AWS_RELEASE_ROLE_ARN != ''
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: public.ecr.aws
+
+      - name: Build and push
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.ref.outputs.tags }}
+          build-args: |
+            VERSION=${{ github.ref_name }}
+            GIT_COMMIT=${{ github.sha }}
+            BUILD_DATE=${{ github.event.head_commit.timestamp }}
+
+      - name: Attest the image
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.GHCR_IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
+  release:
+    name: GitHub release
+    needs: image
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Release notes
+        run: scripts/release-notes.sh "${GITHUB_REF_NAME}" release-notes.md
+
+      - name: Install manifests pinned to this release's image
+        run: scripts/release-assets.sh "${{ needs.image.outputs.image }}"
+
+      - name: Attest the release files
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: release-assets/*.yaml
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          flags=()
+          [[ "${GITHUB_REF_NAME}" == *-* ]] && flags+=(--prerelease)
+          gh release create "${GITHUB_REF_NAME}" --verify-tag --title "${GITHUB_REF_NAME}" \
+            --notes-file release-notes.md "${flags[@]}" \
+            release-assets/install.yaml release-assets/crds.yaml

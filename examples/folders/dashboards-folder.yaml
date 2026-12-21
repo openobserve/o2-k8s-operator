@@ -1,0 +1,14 @@
+# A dashboards folder with no icon in the spec, so an icon picked in the UI is kept.
+# adopt: true would take over an existing folder with this name instead of reporting FolderExists.
+apiVersion: openobserve.ai/v1alpha1
+kind: Folder
+metadata:
+  name: team-dashboards-folder
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-account
+  type: dashboards
+  name: Team dashboards
+  description: Dashboards owned by the platform team
+  adopt: false

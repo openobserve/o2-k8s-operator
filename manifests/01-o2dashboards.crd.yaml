@@ -20,6 +20,8 @@ spec:
     schema:
       openAPIV3Schema:
         type: object
+        required:
+        - spec
         properties:
           spec:
             type: object
@@ -44,8 +46,7 @@ spec:
                 description: Dashboard title - must be unique within the organization and folder
               org:
                 type: string
-                default: "default"
-                description: Organization name to create the dashboard in. If not specified, defaults to "default"
+                description: Organization name to create the dashboard in. If not specified, uses the organization from ConfigRef.
               folderName:
                 type: string
                 default: "default"
@@ -88,6 +89,9 @@ spec:
               organization:
                 type: string
                 description: Organization where the dashboard was created
+              appliedOrg:
+                type: string
+                description: Unresolved org (spec.org or the config's) the dashboard was last synced for
               lastSyncTime:
                 type: string
                 format: date-time

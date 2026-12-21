@@ -1,0 +1,55 @@
+# A composite over two disabled alerts of this run, in the run's own alerts folder.
+apiVersion: openobserve.ai/v1alpha1
+kind: Alert
+metadata:
+  name: __K__-child-a
+spec:
+  configRef:
+    name: __K__-config
+  name: __P___child_a
+  enabled: false
+  streamName: __P___logs
+  streamType: logs
+  isRealTime: false
+  folderName: __P___obj
+  queryCondition:
+    type: sql
+    sql: SELECT count(*) AS total FROM "__P___logs" WHERE level = 'error'
+  triggerCondition: {frequency: 60, frequencyType: minutes, period: 60, operator: ">=", threshold: 1000000, silence: 0}
+  destinations: [__P___dest]
+---
+apiVersion: openobserve.ai/v1alpha1
+kind: Alert
+metadata:
+  name: __K__-child-b
+spec:
+  configRef:
+    name: __K__-config
+  name: __P___child_b
+  enabled: false
+  streamName: __P___logs
+  streamType: logs
+  isRealTime: false
+  folderName: __P___obj
+  queryCondition:
+    type: sql
+    sql: SELECT count(*) AS total FROM "__P___logs" WHERE level = 'warn'
+  triggerCondition: {frequency: 60, frequencyType: minutes, period: 60, operator: ">=", threshold: 1000000, silence: 0}
+  destinations: [__P___dest]
+---
+apiVersion: openobserve.ai/v1alpha1
+kind: CompositeAlert
+metadata:
+  name: __K__-composite
+spec:
+  configRef:
+    name: __K__-config
+  name: __P___composite
+  enabled: false
+  folderName: __P___obj
+  expression: "{a} && !{b}"
+  children:
+    - {name: a, alertRef: __K__-child-a}
+    - {name: b, alertRef: __K__-child-b}
+  silence: 10
+  destinations: [__P___dest]

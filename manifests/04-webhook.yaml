@@ -3,17 +3,115 @@ apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingWebhookConfiguration
 metadata:
   name: openobserve-validating-webhook
+  annotations:
+    cert-manager.io/inject-ca-from: o2operator/openobserve-webhook-serving-cert
   labels:
     app: openobserve-operator
 webhooks:
+- name: validate.ingestiontokens.openobserve.ai
+  clientConfig:
+    service:
+      name: openobserve-webhook-service
+      namespace: o2operator
+      path: /validate-openobserve-ai-v1alpha1-openobserveingestiontoken
+    caBundle: Cg==
+  rules:
+  - apiGroups:
+    - openobserve.ai
+    apiVersions:
+    - v1alpha1
+    resources:
+    - ingestiontokens
+    operations:
+    - CREATE
+    - UPDATE
+  admissionReviewVersions:
+  - v1
+  - v1beta1
+  sideEffects: None
+  failurePolicy: Fail
+  timeoutSeconds: 10
+
+- name: validate.openobserveserviceaccounts.openobserve.ai
+  clientConfig:
+    service:
+      name: openobserve-webhook-service
+      namespace: o2operator
+      path: /validate-openobserve-ai-v1alpha1-openobserveserviceaccount
+    caBundle: Cg==
+  rules:
+  - apiGroups:
+    - openobserve.ai
+    apiVersions:
+    - v1alpha1
+    resources:
+    - openobserveserviceaccounts
+    operations:
+    - CREATE
+    - UPDATE
+  admissionReviewVersions:
+  - v1
+  - v1beta1
+  sideEffects: None
+  failurePolicy: Fail
+  timeoutSeconds: 10
+
+- name: validate.openobserveroles.openobserve.ai
+  clientConfig:
+    service:
+      name: openobserve-webhook-service
+      namespace: o2operator
+      path: /validate-openobserve-ai-v1alpha1-openobserverole
+    caBundle: Cg==
+  rules:
+  - apiGroups:
+    - openobserve.ai
+    apiVersions:
+    - v1alpha1
+    resources:
+    - openobserveroles
+    operations:
+    - CREATE
+    - UPDATE
+  admissionReviewVersions:
+  - v1
+  - v1beta1
+  sideEffects: None
+  failurePolicy: Fail
+  timeoutSeconds: 10
+
+- name: validate.openobservegroups.openobserve.ai
+  clientConfig:
+    service:
+      name: openobserve-webhook-service
+      namespace: o2operator
+      path: /validate-openobserve-ai-v1alpha1-openobservegroup
+    caBundle: Cg==
+  rules:
+  - apiGroups:
+    - openobserve.ai
+    apiVersions:
+    - v1alpha1
+    resources:
+    - openobservegroups
+    operations:
+    - CREATE
+    - UPDATE
+  admissionReviewVersions:
+  - v1
+  - v1beta1
+  sideEffects: None
+  failurePolicy: Fail
+  timeoutSeconds: 10
+
 - name: validate.alerts.openobserve.ai
   clientConfig:
     service:
       name: openobserve-webhook-service
       namespace: o2operator
       path: /validate-openobserve-ai-v1alpha1-openobservealert
-    # CA bundle will be injected by the operator or cert-manager
-    caBundle: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSURJekNDQWd1Z0F3SUJBZ0lVSWtnQWJ3TXlOMnBwWEV1Njc0VUhrSVZXRHFVd0RRWUpLb1pJaHZjTkFRRUwKQlFBd0lURWZNQjBHQTFVRUF3d1diM0JsYm05aWMyVnlkbVV0ZDJWaWFHOXZheTFqWVRBZUZ3MHlOakF4TVRReApOREE0TlRoYUZ3MHpOakF4TVRJeE5EQTROVGhhTUNFeEh6QWRCZ05WQkFNTUZtOXdaVzV2WW5ObGNuWmxMWGRsClltaHZiMnN0WTJFd2dnRWlNQTBHQ1NxR1NJYjNEUUVCQVFVQUE0SUJEd0F3Z2dFS0FvSUJBUURDbHRNOWhyc2kKem5aZWdyV0xIY2N1UGhFakhqRThpRm5BclZ0NjlhZzBzc1h4YWxPVWpndVBTWVJROWdIbEc0OUt1UnhvTWlLRQpRM3R0UHVUTkJGQW9ESGZ1YytoRENBSUtBdERXNFRrYVZwUktFYjlvVThORHltaHdZblNzazI0TERiczdNWXhvCmttQzFGdUd3MHdUUGF5QUhyQ3FtcExIbVNURmNmZ2Y5WmE0UEVFeFpXSzFYSlNYTmNxSHIxRUMzMkZCdUdFcjQKMGJ1NnFIcG9vTUgxTUNVYlF6M29TdS90NDJiTmFSWEQwUDYrcDhuazhMSnFNT3ZyVUdxalpyZGd6ZEF1YXZMcwpXN2I1TjV2eW1OVStzbTlBRm5lR1VHSm0wWTJSam1YSmxyM2lOWnR4c0o2VGk4SW1oRDZFWEc5bmNkckdKayt1CmxNTHl3UVVHU3lLTkFnTUJBQUdqVXpCUk1CMEdBMVVkRGdRV0JCUWZ6OHZDRXVwTnk5Y21wN09nRzcreHZJQ1kKNXpBZkJnTlZIU01FR0RBV2dCUWZ6OHZDRXVwTnk5Y21wN09nRzcreHZJQ1k1ekFQQmdOVkhSTUJBZjhFQlRBRApBUUgvTUEwR0NTcUdTSWIzRFFFQkN3VUFBNElCQVFBSFllbXlENkdUMGpWbkZnWFlhandRbEIxdnc3UzdjUnpwCjYwQnY1bk9EUDd0VkJSR3ZUcGR5Vnh2MHhjZHlmMVVXNEF4YzArMEpWLzMvc21seWdTQlJENXZsVWpZSXNVU2gKYWlQM1FWb2lGLzN5Vi9pSVdXOFVDSko2VDRaOXlzNDNuc0Y5bk9XYkxCYUpraDl5Mk1oVmRVc1QxWDVpV3p4VApFTnlGWExlL3R2WmlHcUNLeWlacWlBOFdaUHMyMmVCOXNMSGlCTTNBeHZBdlJmU296V29lREJlbmJqamw3c0kwCkNLODJ2aWxPZFBmcnNnMkNabWk1TGZVVXlETEZ4R1Q4d29rZjR3TCt6aXcrdkFJZ21DU25kNXZwQTYrSDlLYVQKenNGQVg0aFB5SmRYUTk0RSsya3ByaHBSQkEvZHRiK1ZlbXJTeExUVFhBZVMzM3gvU1hhagotLS0tLUVORCBDRVJUSUZJQ0FURS0tLS0tCg==
+    # Replaced by deploy.sh, or injected by cert-manager (05-cert-manager.yaml).
+    caBundle: Cg==
   rules:
   - apiGroups:
     - openobserve.ai
@@ -38,7 +136,7 @@ webhooks:
       name: openobserve-webhook-service
       namespace: o2operator
       path: /validate-openobserve-ai-v1alpha1-openobservepipeline
-    caBundle: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSURJekNDQWd1Z0F3SUJBZ0lVSWtnQWJ3TXlOMnBwWEV1Njc0VUhrSVZXRHFVd0RRWUpLb1pJaHZjTkFRRUwKQlFBd0lURWZNQjBHQTFVRUF3d1diM0JsYm05aWMyVnlkbVV0ZDJWaWFHOXZheTFqWVRBZUZ3MHlOakF4TVRReApOREE0TlRoYUZ3MHpOakF4TVRJeE5EQTROVGhhTUNFeEh6QWRCZ05WQkFNTUZtOXdaVzV2WW5ObGNuWmxMWGRsClltaHZiMnN0WTJFd2dnRWlNQTBHQ1NxR1NJYjNEUUVCQVFVQUE0SUJEd0F3Z2dFS0FvSUJBUURDbHRNOWhyc2kKem5aZWdyV0xIY2N1UGhFakhqRThpRm5BclZ0NjlhZzBzc1h4YWxPVWpndVBTWVJROWdIbEc0OUt1UnhvTWlLRQpRM3R0UHVUTkJGQW9ESGZ1YytoRENBSUtBdERXNFRrYVZwUktFYjlvVThORHltaHdZblNzazI0TERiczdNWXhvCmttQzFGdUd3MHdUUGF5QUhyQ3FtcExIbVNURmNmZ2Y5WmE0UEVFeFpXSzFYSlNYTmNxSHIxRUMzMkZCdUdFcjQKMGJ1NnFIcG9vTUgxTUNVYlF6M29TdS90NDJiTmFSWEQwUDYrcDhuazhMSnFNT3ZyVUdxalpyZGd6ZEF1YXZMcwpXN2I1TjV2eW1OVStzbTlBRm5lR1VHSm0wWTJSam1YSmxyM2lOWnR4c0o2VGk4SW1oRDZFWEc5bmNkckdKayt1CmxNTHl3UVVHU3lLTkFnTUJBQUdqVXpCUk1CMEdBMVVkRGdRV0JCUWZ6OHZDRXVwTnk5Y21wN09nRzcreHZJQ1kKNXpBZkJnTlZIU01FR0RBV2dCUWZ6OHZDRXVwTnk5Y21wN09nRzcreHZJQ1k1ekFQQmdOVkhSTUJBZjhFQlRBRApBUUgvTUEwR0NTcUdTSWIzRFFFQkN3VUFBNElCQVFBSFllbXlENkdUMGpWbkZnWFlhandRbEIxdnc3UzdjUnpwCjYwQnY1bk9EUDd0VkJSR3ZUcGR5Vnh2MHhjZHlmMVVXNEF4YzArMEpWLzMvc21seWdTQlJENXZsVWpZSXNVU2gKYWlQM1FWb2lGLzN5Vi9pSVdXOFVDSko2VDRaOXlzNDNuc0Y5bk9XYkxCYUpraDl5Mk1oVmRVc1QxWDVpV3p4VApFTnlGWExlL3R2WmlHcUNLeWlacWlBOFdaUHMyMmVCOXNMSGlCTTNBeHZBdlJmU296V29lREJlbmJqamw3c0kwCkNLODJ2aWxPZFBmcnNnMkNabWk1TGZVVXlETEZ4R1Q4d29rZjR3TCt6aXcrdkFJZ21DU25kNXZwQTYrSDlLYVQKenNGQVg0aFB5SmRYUTk0RSsya3ByaHBSQkEvZHRiK1ZlbXJTeExUVFhBZVMzM3gvU1hhagotLS0tLUVORCBDRVJUSUZJQ0FURS0tLS0tCg==
+    caBundle: Cg==
   rules:
   - apiGroups:
     - openobserve.ai
@@ -63,7 +161,7 @@ webhooks:
       name: openobserve-webhook-service
       namespace: o2operator
       path: /validate-openobserve-ai-v1alpha1-config
-    caBundle: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSURJekNDQWd1Z0F3SUJBZ0lVSWtnQWJ3TXlOMnBwWEV1Njc0VUhrSVZXRHFVd0RRWUpLb1pJaHZjTkFRRUwKQlFBd0lURWZNQjBHQTFVRUF3d1diM0JsYm05aWMyVnlkbVV0ZDJWaWFHOXZheTFqWVRBZUZ3MHlOakF4TVRReApOREE0TlRoYUZ3MHpOakF4TVRJeE5EQTROVGhhTUNFeEh6QWRCZ05WQkFNTUZtOXdaVzV2WW5ObGNuWmxMWGRsClltaHZiMnN0WTJFd2dnRWlNQTBHQ1NxR1NJYjNEUUVCQVFVQUE0SUJEd0F3Z2dFS0FvSUJBUURDbHRNOWhyc2kKem5aZWdyV0xIY2N1UGhFakhqRThpRm5BclZ0NjlhZzBzc1h4YWxPVWpndVBTWVJROWdIbEc0OUt1UnhvTWlLRQpRM3R0UHVUTkJGQW9ESGZ1YytoRENBSUtBdERXNFRrYVZwUktFYjlvVThORHltaHdZblNzazI0TERiczdNWXhvCmttQzFGdUd3MHdUUGF5QUhyQ3FtcExIbVNURmNmZ2Y5WmE0UEVFeFpXSzFYSlNYTmNxSHIxRUMzMkZCdUdFcjQKMGJ1NnFIcG9vTUgxTUNVYlF6M29TdS90NDJiTmFSWEQwUDYrcDhuazhMSnFNT3ZyVUdxalpyZGd6ZEF1YXZMcwpXN2I1TjV2eW1OVStzbTlBRm5lR1VHSm0wWTJSam1YSmxyM2lOWnR4c0o2VGk4SW1oRDZFWEc5bmNkckdKayt1CmxNTHl3UVVHU3lLTkFnTUJBQUdqVXpCUk1CMEdBMVVkRGdRV0JCUWZ6OHZDRXVwTnk5Y21wN09nRzcreHZJQ1kKNXpBZkJnTlZIU01FR0RBV2dCUWZ6OHZDRXVwTnk5Y21wN09nRzcreHZJQ1k1ekFQQmdOVkhSTUJBZjhFQlRBRApBUUgvTUEwR0NTcUdTSWIzRFFFQkN3VUFBNElCQVFBSFllbXlENkdUMGpWbkZnWFlhandRbEIxdnc3UzdjUnpwCjYwQnY1bk9EUDd0VkJSR3ZUcGR5Vnh2MHhjZHlmMVVXNEF4YzArMEpWLzMvc21seWdTQlJENXZsVWpZSXNVU2gKYWlQM1FWb2lGLzN5Vi9pSVdXOFVDSko2VDRaOXlzNDNuc0Y5bk9XYkxCYUpraDl5Mk1oVmRVc1QxWDVpV3p4VApFTnlGWExlL3R2WmlHcUNLeWlacWlBOFdaUHMyMmVCOXNMSGlCTTNBeHZBdlJmU296V29lREJlbmJqamw3c0kwCkNLODJ2aWxPZFBmcnNnMkNabWk1TGZVVXlETEZ4R1Q4d29rZjR3TCt6aXcrdkFJZ21DU25kNXZwQTYrSDlLYVQKenNGQVg0aFB5SmRYUTk0RSsya3ByaHBSQkEvZHRiK1ZlbXJTeExUVFhBZVMzM3gvU1hhagotLS0tLUVORCBDRVJUSUZJQ0FURS0tLS0tCg==
+    caBundle: Cg==
   rules:
   - apiGroups:
     - openobserve.ai
@@ -88,7 +186,7 @@ webhooks:
       name: openobserve-webhook-service
       namespace: o2operator
       path: /validate-openobserve-ai-v1alpha1-openobservefunction
-    caBundle: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSURJekNDQWd1Z0F3SUJBZ0lVSWtnQWJ3TXlOMnBwWEV1Njc0VUhrSVZXRHFVd0RRWUpLb1pJaHZjTkFRRUwKQlFBd0lURWZNQjBHQTFVRUF3d1diM0JsYm05aWMyVnlkbVV0ZDJWaWFHOXZheTFqWVRBZUZ3MHlOakF4TVRReApOREE0TlRoYUZ3MHpOakF4TVRJeE5EQTROVGhhTUNFeEh6QWRCZ05WQkFNTUZtOXdaVzV2WW5ObGNuWmxMWGRsClltaHZiMnN0WTJFd2dnRWlNQTBHQ1NxR1NJYjNEUUVCQVFVQUE0SUJEd0F3Z2dFS0FvSUJBUURDbHRNOWhyc2kKem5aZWdyV0xIY2N1UGhFakhqRThpRm5BclZ0NjlhZzBzc1h4YWxPVWpndVBTWVJROWdIbEc0OUt1UnhvTWlLRQpRM3R0UHVUTkJGQW9ESGZ1YytoRENBSUtBdERXNFRrYVZwUktFYjlvVThORHltaHdZblNzazI0TERiczdNWXhvCmttQzFGdUd3MHdUUGF5QUhyQ3FtcExIbVNURmNmZ2Y5WmE0UEVFeFpXSzFYSlNYTmNxSHIxRUMzMkZCdUdFcjQKMGJ1NnFIcG9vTUgxTUNVYlF6M29TdS90NDJiTmFSWEQwUDYrcDhuazhMSnFNT3ZyVUdxalpyZGd6ZEF1YXZMcwpXN2I1TjV2eW1OVStzbTlBRm5lR1VHSm0wWTJSam1YSmxyM2lOWnR4c0o2VGk4SW1oRDZFWEc5bmNkckdKayt1CmxNTHl3UVVHU3lLTkFnTUJBQUdqVXpCUk1CMEdBMVVkRGdRV0JCUWZ6OHZDRXVwTnk5Y21wN09nRzcreHZJQ1kKNXpBZkJnTlZIU01FR0RBV2dCUWZ6OHZDRXVwTnk5Y21wN09nRzcreHZJQ1k1ekFQQmdOVkhSTUJBZjhFQlRBRApBUUgvTUEwR0NTcUdTSWIzRFFFQkN3VUFBNElCQVFBSFllbXlENkdUMGpWbkZnWFlhandRbEIxdnc3UzdjUnpwCjYwQnY1bk9EUDd0VkJSR3ZUcGR5Vnh2MHhjZHlmMVVXNEF4YzArMEpWLzMvc21seWdTQlJENXZsVWpZSXNVU2gKYWlQM1FWb2lGLzN5Vi9pSVdXOFVDSko2VDRaOXlzNDNuc0Y5bk9XYkxCYUpraDl5Mk1oVmRVc1QxWDVpV3p4VApFTnlGWExlL3R2WmlHcUNLeWlacWlBOFdaUHMyMmVCOXNMSGlCTTNBeHZBdlJmU296V29lREJlbmJqamw3c0kwCkNLODJ2aWxPZFBmcnNnMkNabWk1TGZVVXlETEZ4R1Q4d29rZjR3TCt6aXcrdkFJZ21DU25kNXZwQTYrSDlLYVQKenNGQVg0aFB5SmRYUTk0RSsya3ByaHBSQkEvZHRiK1ZlbXJTeExUVFhBZVMzM3gvU1hhagotLS0tLUVORCBDRVJUSUZJQ0FURS0tLS0tCg==
+    caBundle: Cg==
   rules:
   - apiGroups:
     - openobserve.ai
@@ -113,7 +211,7 @@ webhooks:
       name: openobserve-webhook-service
       namespace: o2operator
       path: /validate-openobserve-ai-v1alpha1-openobservealerttemplate
-    caBundle: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSURJekNDQWd1Z0F3SUJBZ0lVSWtnQWJ3TXlOMnBwWEV1Njc0VUhrSVZXRHFVd0RRWUpLb1pJaHZjTkFRRUwKQlFBd0lURWZNQjBHQTFVRUF3d1diM0JsYm05aWMyVnlkbVV0ZDJWaWFHOXZheTFqWVRBZUZ3MHlOakF4TVRReApOREE0TlRoYUZ3MHpOakF4TVRJeE5EQTROVGhhTUNFeEh6QWRCZ05WQkFNTUZtOXdaVzV2WW5ObGNuWmxMWGRsClltaHZiMnN0WTJFd2dnRWlNQTBHQ1NxR1NJYjNEUUVCQVFVQUE0SUJEd0F3Z2dFS0FvSUJBUURDbHRNOWhyc2kKem5aZWdyV0xIY2N1UGhFakhqRThpRm5BclZ0NjlhZzBzc1h4YWxPVWpndVBTWVJROWdIbEc0OUt1UnhvTWlLRQpRM3R0UHVUTkJGQW9ESGZ1YytoRENBSUtBdERXNFRrYVZwUktFYjlvVThORHltaHdZblNzazI0TERiczdNWXhvCmttQzFGdUd3MHdUUGF5QUhyQ3FtcExIbVNURmNmZ2Y5WmE0UEVFeFpXSzFYSlNYTmNxSHIxRUMzMkZCdUdFcjQKMGJ1NnFIcG9vTUgxTUNVYlF6M29TdS90NDJiTmFSWEQwUDYrcDhuazhMSnFNT3ZyVUdxalpyZGd6ZEF1YXZMcwpXN2I1TjV2eW1OVStzbTlBRm5lR1VHSm0wWTJSam1YSmxyM2lOWnR4c0o2VGk4SW1oRDZFWEc5bmNkckdKayt1CmxNTHl3UVVHU3lLTkFnTUJBQUdqVXpCUk1CMEdBMVVkRGdRV0JCUWZ6OHZDRXVwTnk5Y21wN09nRzcreHZJQ1kKNXpBZkJnTlZIU01FR0RBV2dCUWZ6OHZDRXVwTnk5Y21wN09nRzcreHZJQ1k1ekFQQmdOVkhSTUJBZjhFQlRBRApBUUgvTUEwR0NTcUdTSWIzRFFFQkN3VUFBNElCQVFBSFllbXlENkdUMGpWbkZnWFlhandRbEIxdnc3UzdjUnpwCjYwQnY1bk9EUDd0VkJSR3ZUcGR5Vnh2MHhjZHlmMVVXNEF4YzArMEpWLzMvc21seWdTQlJENXZsVWpZSXNVU2gKYWlQM1FWb2lGLzN5Vi9pSVdXOFVDSko2VDRaOXlzNDNuc0Y5bk9XYkxCYUpraDl5Mk1oVmRVc1QxWDVpV3p4VApFTnlGWExlL3R2WmlHcUNLeWlacWlBOFdaUHMyMmVCOXNMSGlCTTNBeHZBdlJmU296V29lREJlbmJqamw3c0kwCkNLODJ2aWxPZFBmcnNnMkNabWk1TGZVVXlETEZ4R1Q4d29rZjR3TCt6aXcrdkFJZ21DU25kNXZwQTYrSDlLYVQKenNGQVg0aFB5SmRYUTk0RSsya3ByaHBSQkEvZHRiK1ZlbXJTeExUVFhBZVMzM3gvU1hhagotLS0tLUVORCBDRVJUSUZJQ0FURS0tLS0tCg==
+    caBundle: Cg==
   rules:
   - apiGroups:
     - openobserve.ai
@@ -138,7 +236,7 @@ webhooks:
       name: openobserve-webhook-service
       namespace: o2operator
       path: /validate-openobserve-ai-v1alpha1-openobservedestination
-    caBundle: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSURJekNDQWd1Z0F3SUJBZ0lVSWtnQWJ3TXlOMnBwWEV1Njc0VUhrSVZXRHFVd0RRWUpLb1pJaHZjTkFRRUwKQlFBd0lURWZNQjBHQTFVRUF3d1diM0JsYm05aWMyVnlkbVV0ZDJWaWFHOXZheTFqWVRBZUZ3MHlOakF4TVRReApOREE0TlRoYUZ3MHpOakF4TVRJeE5EQTROVGhhTUNFeEh6QWRCZ05WQkFNTUZtOXdaVzV2WW5ObGNuWmxMWGRsClltaHZiMnN0WTJFd2dnRWlNQTBHQ1NxR1NJYjNEUUVCQVFVQUE0SUJEd0F3Z2dFS0FvSUJBUURDbHRNOWhyc2kKem5aZWdyV0xIY2N1UGhFakhqRThpRm5BclZ0NjlhZzBzc1h4YWxPVWpndVBTWVJROWdIbEc0OUt1UnhvTWlLRQpRM3R0UHVUTkJGQW9ESGZ1YytoRENBSUtBdERXNFRrYVZwUktFYjlvVThORHltaHdZblNzazI0TERiczdNWXhvCmttQzFGdUd3MHdUUGF5QUhyQ3FtcExIbVNURmNmZ2Y5WmE0UEVFeFpXSzFYSlNYTmNxSHIxRUMzMkZCdUdFcjQKMGJ1NnFIcG9vTUgxTUNVYlF6M29TdS90NDJiTmFSWEQwUDYrcDhuazhMSnFNT3ZyVUdxalpyZGd6ZEF1YXZMcwpXN2I1TjV2eW1OVStzbTlBRm5lR1VHSm0wWTJSam1YSmxyM2lOWnR4c0o2VGk4SW1oRDZFWEc5bmNkckdKayt1CmxNTHl3UVVHU3lLTkFnTUJBQUdqVXpCUk1CMEdBMVVkRGdRV0JCUWZ6OHZDRXVwTnk5Y21wN09nRzcreHZJQ1kKNXpBZkJnTlZIU01FR0RBV2dCUWZ6OHZDRXVwTnk5Y21wN09nRzcreHZJQ1k1ekFQQmdOVkhSTUJBZjhFQlRBRApBUUgvTUEwR0NTcUdTSWIzRFFFQkN3VUFBNElCQVFBSFllbXlENkdUMGpWbkZnWFlhandRbEIxdnc3UzdjUnpwCjYwQnY1bk9EUDd0VkJSR3ZUcGR5Vnh2MHhjZHlmMVVXNEF4YzArMEpWLzMvc21seWdTQlJENXZsVWpZSXNVU2gKYWlQM1FWb2lGLzN5Vi9pSVdXOFVDSko2VDRaOXlzNDNuc0Y5bk9XYkxCYUpraDl5Mk1oVmRVc1QxWDVpV3p4VApFTnlGWExlL3R2WmlHcUNLeWlacWlBOFdaUHMyMmVCOXNMSGlCTTNBeHZBdlJmU296V29lREJlbmJqamw3c0kwCkNLODJ2aWxPZFBmcnNnMkNabWk1TGZVVXlETEZ4R1Q4d29rZjR3TCt6aXcrdkFJZ21DU25kNXZwQTYrSDlLYVQKenNGQVg0aFB5SmRYUTk0RSsya3ByaHBSQkEvZHRiK1ZlbXJTeExUVFhBZVMzM3gvU1hhagotLS0tLUVORCBDRVJUSUZJQ0FURS0tLS0tCg==
+    caBundle: Cg==
   rules:
   - apiGroups:
     - openobserve.ai
@@ -163,7 +261,7 @@ webhooks:
       name: openobserve-webhook-service
       namespace: o2operator
       path: /validate-openobserve-ai-v1alpha1-openobservedashboard
-    caBundle: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSURJekNDQWd1Z0F3SUJBZ0lVSWtnQWJ3TXlOMnBwWEV1Njc0VUhrSVZXRHFVd0RRWUpLb1pJaHZjTkFRRUwKQlFBd0lURWZNQjBHQTFVRUF3d1diM0JsYm05aWMyVnlkbVV0ZDJWaWFHOXZheTFqWVRBZUZ3MHlOakF4TVRReApOREE0TlRoYUZ3MHpOakF4TVRJeE5EQTROVGhhTUNFeEh6QWRCZ05WQkFNTUZtOXdaVzV2WW5ObGNuWmxMWGRsClltaHZiMnN0WTJFd2dnRWlNQTBHQ1NxR1NJYjNEUUVCQVFVQUE0SUJEd0F3Z2dFS0FvSUJBUURDbHRNOWhyc2kKem5aZWdyV0xIY2N1UGhFakhqRThpRm5BclZ0NjlhZzBzc1h4YWxPVWpndVBTWVJROWdIbEc0OUt1UnhvTWlLRQpRM3R0UHVUTkJGQW9ESGZ1YytoRENBSUtBdERXNFRrYVZwUktFYjlvVThORHltaHdZblNzazI0TERiczdNWXhvCmttQzFGdUd3MHdUUGF5QUhyQ3FtcExIbVNURmNmZ2Y5WmE0UEVFeFpXSzFYSlNYTmNxSHIxRUMzMkZCdUdFcjQKMGJ1NnFIcG9vTUgxTUNVYlF6M29TdS90NDJiTmFSWEQwUDYrcDhuazhMSnFNT3ZyVUdxalpyZGd6ZEF1YXZMcwpXN2I1TjV2eW1OVStzbTlBRm5lR1VHSm0wWTJSam1YSmxyM2lOWnR4c0o2VGk4SW1oRDZFWEc5bmNkckdKayt1CmxNTHl3UVVHU3lLTkFnTUJBQUdqVXpCUk1CMEdBMVVkRGdRV0JCUWZ6OHZDRXVwTnk5Y21wN09nRzcreHZJQ1kKNXpBZkJnTlZIU01FR0RBV2dCUWZ6OHZDRXVwTnk5Y21wN09nRzcreHZJQ1k1ekFQQmdOVkhSTUJBZjhFQlRBRApBUUgvTUEwR0NTcUdTSWIzRFFFQkN3VUFBNElCQVFBSFllbXlENkdUMGpWbkZnWFlhandRbEIxdnc3UzdjUnpwCjYwQnY1bk9EUDd0VkJSR3ZUcGR5Vnh2MHhjZHlmMVVXNEF4YzArMEpWLzMvc21seWdTQlJENXZsVWpZSXNVU2gKYWlQM1FWb2lGLzN5Vi9pSVdXOFVDSko2VDRaOXlzNDNuc0Y5bk9XYkxCYUpraDl5Mk1oVmRVc1QxWDVpV3p4VApFTnlGWExlL3R2WmlHcUNLeWlacWlBOFdaUHMyMmVCOXNMSGlCTTNBeHZBdlJmU296V29lREJlbmJqamw3c0kwCkNLODJ2aWxPZFBmcnNnMkNabWk1TGZVVXlETEZ4R1Q4d29rZjR3TCt6aXcrdkFJZ21DU25kNXZwQTYrSDlLYVQKenNGQVg0aFB5SmRYUTk0RSsya3ByaHBSQkEvZHRiK1ZlbXJTeExUVFhBZVMzM3gvU1hhagotLS0tLUVORCBDRVJUSUZJQ0FURS0tLS0tCg==
+    caBundle: Cg==
   rules:
   - apiGroups:
     - openobserve.ai
@@ -175,6 +273,486 @@ webhooks:
     - CREATE
     - UPDATE
     - DELETE
+  admissionReviewVersions:
+  - v1
+  - v1beta1
+  sideEffects: None
+  failurePolicy: Fail
+  timeoutSeconds: 10
+
+- name: validate.folders.openobserve.ai
+  clientConfig:
+    service:
+      name: openobserve-webhook-service
+      namespace: o2operator
+      path: /validate-openobserve-ai-v1alpha1-openobservefolder
+    caBundle: Cg==
+  rules:
+  - apiGroups:
+    - openobserve.ai
+    apiVersions:
+    - v1alpha1
+    resources:
+    - folders
+    operations:
+    - CREATE
+    - UPDATE
+  admissionReviewVersions:
+  - v1
+  - v1beta1
+  sideEffects: None
+  failurePolicy: Fail
+  timeoutSeconds: 10
+
+- name: validate.streams.openobserve.ai
+  clientConfig:
+    service:
+      name: openobserve-webhook-service
+      namespace: o2operator
+      path: /validate-openobserve-ai-v1alpha1-openobservestream
+    caBundle: Cg==
+  rules:
+  - apiGroups:
+    - openobserve.ai
+    apiVersions:
+    - v1alpha1
+    resources:
+    - streams
+    operations:
+    - CREATE
+    - UPDATE
+  admissionReviewVersions:
+  - v1
+  - v1beta1
+  sideEffects: None
+  failurePolicy: Fail
+  timeoutSeconds: 10
+
+- name: validate.savedviews.openobserve.ai
+  clientConfig:
+    service:
+      name: openobserve-webhook-service
+      namespace: o2operator
+      path: /validate-openobserve-ai-v1alpha1-openobservesavedview
+    caBundle: Cg==
+  rules:
+  - apiGroups:
+    - openobserve.ai
+    apiVersions:
+    - v1alpha1
+    resources:
+    - savedviews
+    operations:
+    - CREATE
+    - UPDATE
+  admissionReviewVersions:
+  - v1
+  - v1beta1
+  sideEffects: None
+  failurePolicy: Fail
+  timeoutSeconds: 10
+
+- name: validate.compositealerts.openobserve.ai
+  clientConfig:
+    service:
+      name: openobserve-webhook-service
+      namespace: o2operator
+      path: /validate-openobserve-ai-v1alpha1-openobservecompositealert
+    caBundle: Cg==
+  rules:
+  - apiGroups:
+    - openobserve.ai
+    apiVersions:
+    - v1alpha1
+    resources:
+    - compositealerts
+    operations:
+    - CREATE
+    - UPDATE
+  admissionReviewVersions:
+  - v1
+  - v1beta1
+  sideEffects: None
+  failurePolicy: Fail
+  timeoutSeconds: 10
+
+- name: validate.slos.openobserve.ai
+  clientConfig:
+    service:
+      name: openobserve-webhook-service
+      namespace: o2operator
+      path: /validate-openobserve-ai-v1alpha1-openobserveslo
+    caBundle: Cg==
+  rules:
+  - apiGroups:
+    - openobserve.ai
+    apiVersions:
+    - v1alpha1
+    resources:
+    - slos
+    operations:
+    - CREATE
+    - UPDATE
+  admissionReviewVersions:
+  - v1
+  - v1beta1
+  sideEffects: None
+  failurePolicy: Fail
+  timeoutSeconds: 10
+
+- name: validate.synthetics.openobserve.ai
+  clientConfig:
+    service:
+      name: openobserve-webhook-service
+      namespace: o2operator
+      path: /validate-openobserve-ai-v1alpha1-openobservesynthetic
+    caBundle: Cg==
+  rules:
+  - apiGroups:
+    - openobserve.ai
+    apiVersions:
+    - v1alpha1
+    resources:
+    - synthetics
+    operations:
+    - CREATE
+    - UPDATE
+  admissionReviewVersions:
+  - v1
+  - v1beta1
+  sideEffects: None
+  failurePolicy: Fail
+  timeoutSeconds: 10
+
+- name: validate.anomalyalerts.openobserve.ai
+  clientConfig:
+    service:
+      name: openobserve-webhook-service
+      namespace: o2operator
+      path: /validate-openobserve-ai-v1alpha1-openobserveanomalyalert
+    caBundle: Cg==
+  rules:
+  - apiGroups:
+    - openobserve.ai
+    apiVersions:
+    - v1alpha1
+    resources:
+    - anomalyalerts
+    operations:
+    - CREATE
+    - UPDATE
+  admissionReviewVersions:
+  - v1
+  - v1beta1
+  sideEffects: None
+  failurePolicy: Fail
+  timeoutSeconds: 10
+
+- name: validate.downtimes.openobserve.ai
+  clientConfig:
+    service:
+      name: openobserve-webhook-service
+      namespace: o2operator
+      path: /validate-openobserve-ai-v1alpha1-openobservedowntime
+    caBundle: Cg==
+  rules:
+  - apiGroups:
+    - openobserve.ai
+    apiVersions:
+    - v1alpha1
+    resources:
+    - downtimes
+    operations:
+    - CREATE
+    - UPDATE
+  admissionReviewVersions:
+  - v1
+  - v1beta1
+  sideEffects: None
+  failurePolicy: Fail
+  timeoutSeconds: 10
+
+- name: validate.regexpatterns.openobserve.ai
+  clientConfig:
+    service:
+      name: openobserve-webhook-service
+      namespace: o2operator
+      path: /validate-openobserve-ai-v1alpha1-openobserveregexpattern
+    caBundle: Cg==
+  rules:
+  - apiGroups:
+    - openobserve.ai
+    apiVersions:
+    - v1alpha1
+    resources:
+    - regexpatterns
+    operations:
+    - CREATE
+    - UPDATE
+  admissionReviewVersions:
+  - v1
+  - v1beta1
+  sideEffects: None
+  failurePolicy: Fail
+  timeoutSeconds: 10
+
+- name: validate.streampatternassociations.openobserve.ai
+  clientConfig:
+    service:
+      name: openobserve-webhook-service
+      namespace: o2operator
+      path: /validate-openobserve-ai-v1alpha1-openobservestreampatternassociation
+    caBundle: Cg==
+  rules:
+  - apiGroups:
+    - openobserve.ai
+    apiVersions:
+    - v1alpha1
+    resources:
+    - streampatternassociations
+    operations:
+    - CREATE
+    - UPDATE
+  admissionReviewVersions:
+  - v1
+  - v1beta1
+  sideEffects: None
+  failurePolicy: Fail
+  timeoutSeconds: 10
+
+- name: validate.oncallteams.openobserve.ai
+  clientConfig:
+    service:
+      name: openobserve-webhook-service
+      namespace: o2operator
+      path: /validate-openobserve-ai-v1alpha1-openobserveoncallteam
+    caBundle: Cg==
+  rules:
+  - apiGroups:
+    - openobserve.ai
+    apiVersions:
+    - v1alpha1
+    resources:
+    - oncallteams
+    operations:
+    - CREATE
+    - UPDATE
+  admissionReviewVersions:
+  - v1
+  - v1beta1
+  sideEffects: None
+  failurePolicy: Fail
+  timeoutSeconds: 10
+
+- name: validate.oncallownershiprules.openobserve.ai
+  clientConfig:
+    service:
+      name: openobserve-webhook-service
+      namespace: o2operator
+      path: /validate-openobserve-ai-v1alpha1-openobserveoncallownershiprule
+    caBundle: Cg==
+  rules:
+  - apiGroups:
+    - openobserve.ai
+    apiVersions:
+    - v1alpha1
+    resources:
+    - oncallownershiprules
+    operations:
+    - CREATE
+    - UPDATE
+  admissionReviewVersions:
+  - v1
+  - v1beta1
+  sideEffects: None
+  failurePolicy: Fail
+  timeoutSeconds: 10
+
+- name: validate.incidentintegrations.openobserve.ai
+  clientConfig:
+    service:
+      name: openobserve-webhook-service
+      namespace: o2operator
+      path: /validate-openobserve-ai-v1alpha1-openobserveincidentintegration
+    caBundle: Cg==
+  rules:
+  - apiGroups:
+    - openobserve.ai
+    apiVersions:
+    - v1alpha1
+    resources:
+    - incidentintegrations
+    operations:
+    - CREATE
+    - UPDATE
+  admissionReviewVersions:
+  - v1
+  - v1beta1
+  sideEffects: None
+  failurePolicy: Fail
+  timeoutSeconds: 10
+
+- name: validate.orgsettings.openobserve.ai
+  clientConfig:
+    service:
+      name: openobserve-webhook-service
+      namespace: o2operator
+      path: /validate-openobserve-ai-v1alpha1-openobserveorgsettings
+    caBundle: Cg==
+  rules:
+  - apiGroups:
+    - openobserve.ai
+    apiVersions:
+    - v1alpha1
+    resources:
+    - orgsettings
+    operations:
+    - CREATE
+    - UPDATE
+  admissionReviewVersions:
+  - v1
+  - v1beta1
+  sideEffects: None
+  failurePolicy: Fail
+  timeoutSeconds: 10
+
+- name: validate.alertcalibrationconfigs.openobserve.ai
+  clientConfig:
+    service:
+      name: openobserve-webhook-service
+      namespace: o2operator
+      path: /validate-openobserve-ai-v1alpha1-openobservealertcalibrationconfig
+    caBundle: Cg==
+  rules:
+  - apiGroups:
+    - openobserve.ai
+    apiVersions:
+    - v1alpha1
+    resources:
+    - alertcalibrationconfigs
+    operations:
+    - CREATE
+    - UPDATE
+  admissionReviewVersions:
+  - v1
+  - v1beta1
+  sideEffects: None
+  failurePolicy: Fail
+  timeoutSeconds: 10
+
+- name: validate.fleetsettings.openobserve.ai
+  clientConfig:
+    service:
+      name: openobserve-webhook-service
+      namespace: o2operator
+      path: /validate-openobserve-ai-v1alpha1-openobservefleetsettings
+    caBundle: Cg==
+  rules:
+  - apiGroups:
+    - openobserve.ai
+    apiVersions:
+    - v1alpha1
+    resources:
+    - fleetsettings
+    operations:
+    - CREATE
+    - UPDATE
+  admissionReviewVersions:
+  - v1
+  - v1beta1
+  sideEffects: None
+  failurePolicy: Fail
+  timeoutSeconds: 10
+
+- name: validate.oncallroutingconfigs.openobserve.ai
+  clientConfig:
+    service:
+      name: openobserve-webhook-service
+      namespace: o2operator
+      path: /validate-openobserve-ai-v1alpha1-openobserveoncallroutingconfig
+    caBundle: Cg==
+  rules:
+  - apiGroups:
+    - openobserve.ai
+    apiVersions:
+    - v1alpha1
+    resources:
+    - oncallroutingconfigs
+    operations:
+    - CREATE
+    - UPDATE
+  admissionReviewVersions:
+  - v1
+  - v1beta1
+  sideEffects: None
+  failurePolicy: Fail
+  timeoutSeconds: 10
+
+- name: validate.fleetconfigs.openobserve.ai
+  clientConfig:
+    service:
+      name: openobserve-webhook-service
+      namespace: o2operator
+      path: /validate-openobserve-ai-v1alpha1-openobservefleetconfig
+    caBundle: Cg==
+  rules:
+  - apiGroups:
+    - openobserve.ai
+    apiVersions:
+    - v1alpha1
+    resources:
+    - fleetconfigs
+    operations:
+    - CREATE
+    - UPDATE
+  admissionReviewVersions:
+  - v1
+  - v1beta1
+  sideEffects: None
+  failurePolicy: Fail
+  timeoutSeconds: 10
+
+- name: validate.fleets.openobserve.ai
+  clientConfig:
+    service:
+      name: openobserve-webhook-service
+      namespace: o2operator
+      path: /validate-openobserve-ai-v1alpha1-openobservefleet
+    caBundle: Cg==
+  rules:
+  - apiGroups:
+    - openobserve.ai
+    apiVersions:
+    - v1alpha1
+    resources:
+    - fleets
+    operations:
+    - CREATE
+    - UPDATE
+  admissionReviewVersions:
+  - v1
+  - v1beta1
+  sideEffects: None
+  failurePolicy: Fail
+  timeoutSeconds: 10
+
+- name: validate.fleettokens.openobserve.ai
+  clientConfig:
+    service:
+      name: openobserve-webhook-service
+      namespace: o2operator
+      path: /validate-openobserve-ai-v1alpha1-openobservefleettoken
+    caBundle: Cg==
+  rules:
+  - apiGroups:
+    - openobserve.ai
+    apiVersions:
+    - v1alpha1
+    resources:
+    - fleettokens
+    operations:
+    - CREATE
+    - UPDATE
   admissionReviewVersions:
   - v1
   - v1beta1

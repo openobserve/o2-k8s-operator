@@ -1,0 +1,24 @@
+# A logs stream created by the operator with its settings. The stream would otherwise appear on the first
+# ingest with the server's defaults; here it exists, configured, before any data arrives.
+apiVersion: openobserve.ai/v1alpha1
+kind: Stream
+metadata:
+  name: k8s-app-logs
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-account
+  name: k8s_app_logs            # letters, digits, _ and : only; cannot be changed
+  streamType: logs              # logs, metrics, traces or metadata; cannot be changed
+  dataRetentionDays: 14         # 0 uses the default retention
+  maxQueryRange: 168            # hours; 0 is unlimited
+  fullTextSearchKeys: [message, body]
+  indexFields: [level]
+  bloomFilterFields: [trace_id]
+  partitionKeys:
+    - field: k8s_namespace_name
+    - field: k8s_pod_name
+      type: hash
+      hashBuckets: 8
+  storeOriginalData: false
+  deletionPolicy: Delete        # deleting the resource deletes the stream and its data; Retain (default) keeps them

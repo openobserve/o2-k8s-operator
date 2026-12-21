@@ -1,0 +1,36 @@
+# A weekly maintenance window that mutes the alerts of one folder, Saturdays 02:00-04:00 Berlin time.
+apiVersion: openobserve.ai/v1alpha1
+kind: Folder
+metadata:
+  name: maintenance-alerts
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-enterprise   # a Config pointing at an OpenObserve Enterprise server
+  type: alerts
+  name: maintenance-alerts
+  description: Alerts muted by the weekly maintenance downtime
+---
+apiVersion: openobserve.ai/v1alpha1
+kind: Downtime
+metadata:
+  name: weekly-maintenance
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-enterprise
+  name: weekly-maintenance
+  reason: Database patching
+  folderName: maintenance   # a downtimes folder, created when missing
+  showBanner: false
+  targets:
+  - module: alerts
+    folderNames: [maintenance-alerts]   # alert folders looked up by name; they must exist
+    incidentMode: none
+  schedule:
+    repeat: weekly
+    startsAt: "2030-01-05T00:00:00Z"
+    timezone: Europe/Berlin
+    startTimeLocal: "02:00"
+    durationSecs: 7200
+    weekdays: [6]

@@ -1,0 +1,85 @@
+---
+page_title: "Alert"
+subcategory: "Resources"
+description: |-
+  Real-time and scheduled OpenObserve alerts: custom conditions, SQL and PromQL.
+---
+
+# Alert ({{ .Group }}/{{ .Version }})
+
+An `Alert` is an OpenObserve alert on a logs, metrics or traces stream. It is
+either real-time (`isRealTime: true`, evaluated as data arrives, custom
+conditions only) or scheduled, with `queryCondition.type` `custom`, `sql`
+or `promql`. The [Alerts guide](../guides/alerts.md) has the rules for each
+query type; [examples/alerts](../../examples/alerts/) has one file per
+combination, every one applied against a live server by the e2e suite.
+
+The webhook checks the alert against the live server: the stream must exist
+(unless `SKIP_STREAM_VALIDATION=true`), and every destination in
+`destinations` must exist in the organization. Apply templates and
+destinations first.
+
+Short names: {{ range $i, $n := .ShortNames }}{{ if $i }}, {{ end }}`{{ $n }}`{{ end }}. Scope: {{ .Scope }}.
+
+## Example Usage
+
+{{ example "examples/alerts/scheduled-sql-logs-alert.yaml" }}
+
+A PromQL alert puts the value comparison in `queryCondition.promqlCondition`;
+the trigger threshold is then the number of matching series:
+
+{{ example "examples/alerts/scheduled-promql-alert.yaml" }}
+
+A scheduled alert can also carry notification settings: warning levels, a
+pending period, recovery notifications, a per-alert template, a runbook link,
+priority and tags. Each is sent only when the spec sets it; left unset, an
+update keeps the value stored on the server, so a setting made in the UI
+survives the operator (and an operator upgrade). Lists such as `tags` take `[]`
+to clear them.
+
+{{ example "examples/alerts/scheduled-sql-alert-notification-settings.yaml" }}
+
+A PromQL alert in rule mode fires on every series the expression returns:
+
+{{ example "examples/alerts/scheduled-promql-rule-mode-alert.yaml" }}
+
+## Spec
+
+{{ fields }}
+
+## Status
+
+{{ status }}
+
+## Behaviour
+
+- Updates keep the alert's OpenObserve ID. Settings the resource does not set,
+  such as ones made in the UI, are kept.
+- After each create or update the alert is read back; a setting the spec sets
+  that the server did not keep is reported as condition `FieldsDropped=True`
+  and a `Warning` event, without failing the sync.
+- Changing `folderName` or `folderId` moves the alert; it is not recreated.
+- On create, an alert with the same name in the target folder is adopted. Its
+  ID is recorded only once the update is accepted, so deleting the resource
+  after a rejected adoption leaves the alert alone.
+- The alert is deleted only on the server it was written to
+  (`status.endpoint`); after the `Config` points at another server it is
+  synced there as a new alert and the old server's is left in place.
+- Changing the organization deletes the alert from the old organization and
+  creates it in the new one.
+- Deprecated, still accepted with a webhook warning: `frequencyType: hours`
+  and `days` (sent as minutes), `rowTemplateType: json` (sent as `Json`),
+  `deduplication` (ignored by OpenObserve), and a PromQL alert without
+  `promqlCondition`.
+- A `Destination` cannot be deleted while an alert uses it; delete the alert first.
+  Deleting an alert does not need its destinations: it is deleted by its stored ID.
+- `queryCondition.type: slo` watches an SLO's error budget or burn rate through
+  `queryCondition.sloCondition` and has no `triggerCondition` operator or
+  threshold. The SLO itself is created outside the operator.
+- The webhook refuses the combinations the server refuses: recovery settings,
+  a pending period or warning destinations on a real-time alert, recovery
+  destinations without `notifyOnRecovery`, `keepFiringFor` above a day, a
+  `warningThreshold` on an aggregation alert, rule mode outside a metrics
+  PromQL alert or next to a value comparison, and a runbook link that is not an
+  `http(s)` URL with a host.
+- `createsIncident`, `workflows` and `oncallTeam` need OpenObserve Enterprise.

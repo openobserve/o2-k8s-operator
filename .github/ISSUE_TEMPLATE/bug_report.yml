@@ -1,0 +1,102 @@
+name: Bug report
+description: Something the operator, its Helm chart or the manifests do that they should not, or do not do that they should.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report this. The most useful reports carry
+        a manifest small enough to apply as-is and the full error text,
+        including the OpenObserve API response body.
+
+        For the `o2` CLI, file at [openobserve/o2-cli](https://github.com/openobserve/o2-cli/issues).
+        Common errors and their fixes are listed in
+        [Troubleshooting](https://github.com/openobserve/o2-k8s-operator/blob/main/docs/guides/troubleshooting.md).
+
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Before filing
+      options:
+        - label: I searched existing issues and this is not a duplicate.
+          required: true
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - Operator
+        - Helm chart
+        - Manifests (install.yaml / deploy.sh)
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Operator image tag
+      description: "`kubectl -n <namespace> get deploy -l app.kubernetes.io/part-of=o2-k8s-operator -o jsonpath='{..image}'` (Helm), or `kubectl -n o2operator get deploy openobserve-operator -o jsonpath='{..image}'` (manifests)."
+    validations:
+      required: true
+
+  - type: input
+    id: chart_version
+    attributes:
+      label: Helm chart version (Helm installs only)
+      description: "`helm list -n <namespace>`"
+      placeholder: "2.0.0"
+
+  - type: input
+    id: openobserve_version
+    attributes:
+      label: OpenObserve version
+      placeholder: "v0.15.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: edition
+    attributes:
+      label: Edition
+      options:
+        - Open source
+        - Enterprise
+        - OpenObserve Cloud
+        - Not sure
+    validations:
+      required: true
+
+  - type: input
+    id: kubernetes_version
+    attributes:
+      label: Kubernetes version
+      placeholder: "v1.33.1"
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Manifest or values
+      description: The smallest resource manifest, or Helm values, that reproduces this. Redact endpoints and credentials.
+      render: yaml
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected to happen
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: What actually happened
+      description: |
+        Include the resource status (`kubectl describe <kind> <name>`) and the
+        operator log lines for it, or the full `helm` output.
+      render: shell
+    validations:
+      required: true

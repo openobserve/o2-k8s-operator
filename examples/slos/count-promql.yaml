@@ -1,0 +1,19 @@
+# A count SLO over pre-aggregated counters: two PromQL expressions with a range equal to the slice interval.
+apiVersion: openobserve.ai/v1alpha1
+kind: SLO
+metadata:
+  name: api-requests-promql
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-account
+  name: api-requests-promql
+  enabled: false
+  target: 99.9
+  windowSecs: 2592000
+  sliceIntervalSecs: 300
+  sli:
+    count:
+      promql:
+        good: sum(increase(http_requests_total{code!~"5.."}[5m]))
+        total: sum(increase(http_requests_total[5m]))

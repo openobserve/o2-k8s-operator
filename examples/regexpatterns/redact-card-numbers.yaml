@@ -1,0 +1,27 @@
+# Redacts 16-digit card numbers in the message field of the default stream when they are ingested.
+apiVersion: openobserve.ai/v1alpha1
+kind: RegexPattern
+metadata:
+  name: card-number
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-enterprise   # a Config pointing at an OpenObserve Enterprise server
+  name: card-number
+  description: 16-digit card numbers, optionally grouped by four
+  pattern: '\b(?:\d{4}[ -]?){3}\d{4}\b'
+---
+apiVersion: openobserve.ai/v1alpha1
+kind: StreamPatternAssociation
+metadata:
+  name: default-message-card-number
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-enterprise
+  streamName: default   # the stream must exist
+  streamType: logs
+  field: message
+  patternRef: card-number   # a RegexPattern resource in this namespace; or patternId: <OpenObserve pattern ID>
+  policy: Redact
+  applyAt: AtIngestion

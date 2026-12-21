@@ -1,0 +1,48 @@
+# An availability SLO counted from logs, and an SLO alert that watches its error budget. The alert names the SLO
+# by its resource name (sloRef), so it waits until the SLO is synced. Both are created disabled.
+apiVersion: openobserve.ai/v1alpha1
+kind: SLO
+metadata:
+  name: checkout-availability
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-account
+  name: checkout-availability    # unique in its folder; renaming keeps the SLO's ID
+  description: Share of checkout log lines that are not errors
+  enabled: false                 # a paused SLO keeps its definition and does not measure
+  target: 99.5                   # percent, above 0 and below 100, at most three decimals
+  windowSecs: 2592000            # 604800 (7d), 2592000 (30d) or 7776000 (90d)
+  sliceIntervalSecs: 300         # 60 or 300; grouped SLOs use 300
+  tags: [checkout]
+  sli:
+    count:
+      singleQuery:               # one scan counts good and total rows: prefer this form
+        stream: default
+        streamType: logs
+        goodExpr: level != 'error'
+        # scope: service = 'checkout'   # rows that count at all; unset counts every row
+---
+apiVersion: openobserve.ai/v1alpha1
+kind: Alert
+metadata:
+  name: checkout-error-budget
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-account
+  name: checkout_error_budget
+  enabled: false
+  streamName: default            # unused by an SLO alert, which reads the SLO instead of a stream
+  streamType: logs
+  isRealTime: false
+  queryCondition:
+    type: slo
+    sloCondition:
+      sloRef: checkout-availability   # an SLO resource in this namespace; or sloId: <OpenObserve SLO ID>
+      kind: error_budget         # error_budget or burn_rate (burn_rate also needs longWindowSecs and shortWindowSecs)
+      operator: ">="
+      critical: 50               # percent of the error budget consumed
+      warning: 25
+  triggerCondition: {frequency: 5, frequencyType: minutes, period: 5, silence: 0}  # no operator or threshold on an SLO alert
+  destinations: [webhook-alert-dest]

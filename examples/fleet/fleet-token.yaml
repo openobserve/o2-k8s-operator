@@ -1,0 +1,18 @@
+# An enrollment token for the fleet edge, written to the Secret edge-enrollment-token (key token), which the operator owns.
+# Writing it needs the opt-in grant (Helm rbac.secretsWrite=true, or manifests/06-secrets-write.yaml).
+# Raise rotateToken to revoke the token and issue a new one; deleting the resource revokes it.
+apiVersion: openobserve.ai/v1alpha1
+kind: FleetToken
+metadata:
+  name: edge-enrollment
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-org-admin
+  name: edge-enrollment
+  fleetRef: edge
+  expiresInDays: 30
+  maxUses: 10
+  tokenSecretRef:
+    name: edge-enrollment-token
+  rotateToken: 0

@@ -1,0 +1,56 @@
+---
+page_title: "CompositeAlert"
+subcategory: "Resources"
+description: |-
+  An OpenObserve alert that fires on a boolean expression over the states of other alerts.
+---
+
+# CompositeAlert ({{ .Group }}/{{ .Version }})
+
+A `CompositeAlert` manages one composite alert. It has no query of its own: it
+combines the current states of other alerts through a boolean expression and
+fires when the expression becomes true, so "page me when the error rate is high
+*and* latency is up" needs no duplicated query. It is re-evaluated when a child
+changes state, which is why it has no period or frequency, only `silence` and
+`pendingPeriodSec`.
+
+- `spec.expression` uses `&&`, `||`, `!` and parentheses over brace-wrapped
+  child keys, for example `{errors} && ({latency} || {saturation})`. `!` binds
+  tighter than `&&`, and `&&` tighter than `||`. It names 2 to 10 distinct
+  children, each exactly once.
+- Each entry of `spec.children` names an `Alert` resource in the same namespace
+  (`alertRef`, resolved to its OpenObserve ID) or an alert the operator does not
+  manage (`alertId`). Its key is `name`, else `alertRef`, else `alertId`.
+  The composite waits with `Ready=False` (reason `ChildNotReady`) until every
+  referenced Alert is synced, and is written again when a child's ID changes.
+- The webhook parses the expression and, once every child has an ID, asks
+  OpenObserve to check it (`POST /api/v2/{org}/alerts/composites/validate`).
+  The controller asks again before every write and records the verdict in the
+  `Validated` condition, including advisory warnings such as `child_disabled`.
+  A refused expression stops the sync with reason `ValidationFailed`.
+- `status.expression` is the fully parenthesized form OpenObserve stores, over
+  alert IDs; `status.children` lists what each key resolved to.
+- OpenObserve refuses to delete an alert a composite still uses (HTTP 409
+  `child_referenced`). The Alert resource then stays with reason `AlertInUse`
+  and its deletion is retried every minute, so deleting a composite and its
+  children together finishes once the composite is gone.
+- Changing `spec.name` renames the composite and changing the folder moves it;
+  both keep its ID. `spec.org` cannot be changed. An alert with the same name
+  in the folder is never taken over silently: the resource reports
+  `CompositeAlertExists` until `spec.adopt: true` is set.
+- Each sync, and every `RESYNC_INTERVAL_SECONDS`, writes the composite again;
+  one deleted in the UI is created again. Deleting the resource deletes it.
+
+Short names: {{ range $i, $n := .ShortNames }}{{ if $i }}, {{ end }}`{{ $n }}`{{ end }}. Scope: {{ .Scope }}.
+
+## Example Usage
+
+{{ example "examples/compositealerts/errors-and-latency.yaml" }}
+
+## Spec
+
+{{ fields }}
+
+## Status
+
+{{ status }}

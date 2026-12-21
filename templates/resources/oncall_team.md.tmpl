@@ -1,0 +1,50 @@
+---
+page_title: "OncallTeam"
+subcategory: "Resources"
+description: |-
+  An OpenObserve Enterprise on-call team with its members, schedule, escalation policy and channel.
+---
+
+# OncallTeam ({{ .Group }}/{{ .Version }})
+
+An `OncallTeam` manages one on-call team and, inline, what terraform splits
+into separate resources: its members, its schedule (rotations and shift
+rules), its escalation policy and its channel.
+
+- **Requires OpenObserve Enterprise v1.2.0 or later with on-call enabled**
+  (the default). On an open source server the resource reports `Ready=False`
+  with reason `EnterpriseRequired`; with `O2_ONCALL_ENABLED=false` the reason
+  is `FeatureDisabled`.
+- `spec.members` is the whole roster: members not listed are removed. Each
+  person is an `email` or an `emailFrom` Secret key in the same namespace; a
+  member must be a user of the organization. An `emailFrom` value that still
+  holds `REDACTED_BY_O2_EXPORT` stops the sync before anything is written,
+  with reason `UnresolvedCredentials` naming the field, Secret and key.
+- `spec.schedule`, `spec.escalationPolicy` and `spec.channel` are optional;
+  each one set replaces what the server holds, each one unset is left to the
+  server (which generates a `Primary` rotation and a default ladder when
+  members join). Rotation `id`s are yours to choose; escalation steps name
+  rotations by them. Shift lengths are Go durations (`168h`, not `7d`).
+- The webhook applies terraform's rules: IANA timezones, unique rotation IDs,
+  ascending rungs and steps, a step that pages somebody, `email` with `sms`,
+  `voice` or `slack`, and a Slack room destination that is one of the
+  channel's destinations. Refusals from the server (for example a member who
+  is not a user) are reported with reason `Refused`.
+- A team with the same name is reported as `OncallTeamExists` until
+  `spec.adopt: true`. Deleting the resource deletes the team with its
+  members, schedule, policy, overrides and ownership rules. The org-wide
+  routing configuration is not managed.
+
+Short names: {{ range $i, $n := .ShortNames }}{{ if $i }}, {{ end }}`{{ $n }}`{{ end }}. Scope: {{ .Scope }}.
+
+## Example Usage
+
+{{ example "examples/oncallteams/platform-team.yaml" }}
+
+## Spec
+
+{{ fields }}
+
+## Status
+
+{{ status }}

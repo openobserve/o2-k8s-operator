@@ -1,0 +1,14 @@
+# A stream of this run created and configured by the operator, deleted with its resource.
+apiVersion: openobserve.ai/v1alpha1
+kind: Stream
+metadata:
+  name: __K__-stream-new
+spec:
+  configRef:
+    name: __K__-config
+  name: __P___managed
+  streamType: logs
+  maxQueryRange: 24
+  fullTextSearchKeys: [message]
+  indexFields: [level]
+  deletionPolicy: Delete

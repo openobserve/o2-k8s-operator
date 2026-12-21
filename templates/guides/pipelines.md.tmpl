@@ -1,0 +1,172 @@
+---
+page_title: "Pipelines"
+subcategory: "Guides"
+description: |-
+  Pipeline sources, nodes and edges, the functions they run, and the destinations they send to.
+---
+
+# Pipelines
+
+A [`Pipeline`](../resources/pipeline.md) reads from a source and sends the data
+through `condition` and `function` nodes to one or more outputs. Create what it
+refers to first:
+
+1. [`Function`](../resources/function.md)s named by `function` nodes;
+2. pipeline [`Destination`](../resources/destination.md)s named by
+   `remote_stream` nodes;
+3. the pipeline.
+
+A function cannot be deleted while a pipeline uses it, so delete pipelines
+first.
+
+## Functions
+
+A function is a VRL program. With `spec.test.enabled: true`, the webhook sends
+the function and `spec.test.events` to OpenObserve's function test API before
+the resource is stored, and rejects it with `FUNCTION TEST FAILED` and the
+server's error if the run fails. The test checks that the function runs; it does
+not compare the output with expected values. If OpenObserve cannot be reached,
+the test is skipped. OpenObserve Cloud blocks the test API (HTTP 403 `Access to
+this endpoint is blocked`): there the function is admitted with a warning that
+the test was not run, and the `TestPassed` condition is `Unknown` with reason
+`TestUnavailable`. Each event is a YAML object or a string containing JSON;
+the result is recorded in `status.testResults`.
+
+{{ example "examples/functions/function-with-test.yaml" }}
+
+## Source
+
+The source is a stream processed in real time, or a scheduled SQL or PromQL
+query.
+
+Real-time, from a stream (OpenObserve allows one real-time pipeline per source
+stream):
+
+```yaml
+source:
+  sourceType: realtime
+  streamName: app_logs
+  streamType: logs             # logs, metrics or traces
+```
+
+Scheduled SQL query:
+
+```yaml
+source:
+  sourceType: scheduled
+  streamType: logs
+  queryCondition:
+    type: sql
+    sql: SELECT * FROM "app_logs" WHERE level = 'error'
+    searchEventType: derivedstream
+  triggerCondition:
+    period: 10                 # minutes of data per run
+    frequency: 10
+    frequencyType: minutes     # minutes or cron
+    timezone: UTC
+```
+
+Scheduled PromQL query:
+
+```yaml
+source:
+  sourceType: scheduled
+  streamType: metrics
+  queryCondition:
+    type: promql
+    promql: rate(http_requests_total[5m])
+    promqlCondition:
+      column: value
+      operator: ">="
+      value: 0
+    searchEventType: derivedstream
+  triggerCondition:
+    period: 10
+    frequency: 10
+    frequencyType: minutes
+```
+
+`frequencyType: hours` and `days` are deprecated: they are converted to minutes
+and the webhook warns.
+
+## Nodes
+
+Each node has an `id`, a `type`, a `name` and a `config`:
+
+```yaml
+nodes:
+  - id: node1
+    type: condition
+    name: Errors only
+    config:
+      conditions:
+        and:
+          - column: level
+            operator: "="
+            value: ERROR
+            ignore_case: false
+
+  - id: node2
+    type: function
+    name: Enrich
+    config:
+      function: basic_transformation   # spec.name of a Function
+      after_flatten: false
+      num_args: 0
+
+  - id: output1
+    type: stream
+    name: Error stream
+    config:
+      org_id: default
+      stream_name: error_logs
+      stream_type: logs
+
+  - id: output2
+    type: remote_stream
+    name: To another system
+    config:
+      destination_name: openobserve-pipeline-dest   # spec.name of a pipeline Destination
+```
+
+## Edges
+
+`edges` connect node IDs (`source` to `target`). Do not add the source as a
+node: the operator creates the source node from `spec.source` and connects it
+to every node that has no incoming edge. A pipeline with a single output node
+therefore needs no edges (`edges: []`).
+
+{{ example "examples/pipelines/real-time-pipeline2.yaml" }}
+
+## What the webhook checks
+
+- Functions named in `function` nodes exist in OpenObserve.
+- Destinations named in `remote_stream` nodes exist in OpenObserve.
+- No other real-time pipeline, in OpenObserve or in the cluster, reads the same
+  source stream (`Stream '...' is already in use by pipeline '...'`).
+
+If OpenObserve cannot be reached, or `SKIP_API_VALIDATION=true`, only the
+cluster-side duplicate-stream check runs.
+
+## Pipeline destinations
+
+A pipeline destination is a `Destination` with `type: http`, a
+`destinationTypeName` and no `template`. The webhook checks what each service
+needs:
+
+| `destinationTypeName` | `outputFormat` | Required |
+|-----------------------|----------------|----------|
+| `openobserve` | `json` | `Authorization` header starting with `Basic ` |
+| `splunk` | `nestedevent` | `Authorization` header starting with `Splunk ` |
+| `elasticsearch` | `{esbulk: {index: ...}}` | |
+| `datadog` | `json` | `DD-API-KEY` header; `ddsource` and `ddtags` in `metadata` |
+| `dynatrace` | `json` | `Authorization` header starting with `Api-Token ` |
+| `newrelic` | `json` | `Api-Key` header |
+| `custom` | `json` or `nestedevent` | |
+
+{{ example "examples/destinations/pipeline-openobserve-destination.yaml" }}
+
+## Status
+
+`status.openobservePipelineId` holds the pipeline's ID, `status.lastError` the
+last error from OpenObserve, and `status.pausedAt` when it was paused.

@@ -1,0 +1,265 @@
+---
+page_title: "Alerts"
+subcategory: "Guides"
+description: |-
+  Real-time, custom, SQL and PromQL alerts, with their templates and destinations.
+---
+
+# Alerts
+
+An alert needs three objects, created in this order because each is checked
+against OpenObserve at admission:
+
+1. an [`AlertTemplate`](../resources/alert_template.md), or one of the built-in
+   templates such as `prebuilt_slack` and `prebuilt_email`;
+2. a [`Destination`](../resources/destination.md) that uses the template;
+3. the [`Alert`](../resources/alert.md), listing 1 to 10 destination names in
+   `destinations`.
+
+Deletion runs the other way: a destination cannot be deleted while an alert
+uses it, and a template while a destination uses it.
+
+{{ example "examples/destinations/http-alert-destination.yaml" }}
+
+## Query types
+
+An `Alert` is real-time (`isRealTime: true`) or scheduled (`isRealTime: false`,
+the default). Scheduled alerts use one of three query types in
+`queryCondition.type`: `custom`, `sql` or `promql`. The webhook enforces this
+table; [examples/alerts](../../examples/alerts/) has one file for each
+combination.
+
+| | Real-time | Scheduled `custom` | Scheduled `sql` | Scheduled `promql` |
+|---|---|---|---|---|
+| `conditions` | allowed | allowed | not allowed | not allowed |
+| `aggregation` | not allowed | allowed | not allowed | not allowed |
+| `sql` | not allowed | not allowed | required | not allowed |
+| `vrlFunction` | not allowed | not allowed | allowed | not allowed |
+| `promql` | not allowed | not allowed | not allowed | required |
+| `promqlCondition` | not allowed | not allowed | not allowed | recommended |
+| `multiTimeRange` | not allowed | allowed | allowed | not allowed |
+| `streamType` | any | any | any | `metrics` only |
+
+The alert's stream must exist (the webhook checks, unless
+`SKIP_STREAM_VALIDATION=true`).
+
+### Real-time
+
+Evaluated as data arrives; must use `type: custom` with filter `conditions`:
+
+{{ example "examples/alerts/real-time-logs-alert.yaml" }}
+
+### Scheduled custom
+
+`conditions` filter the stream and `aggregation` optionally groups and compares
+the result (`function`: `count`, `sum`, `avg`, `min` or `max`; `having.operator`:
+`=`, `!=`, `>`, `>=`, `<`, `<=`):
+
+```yaml
+spec:
+  queryCondition:
+    type: custom
+    conditions:
+      or:
+        - column: level
+          operator: "="
+          value: error
+    aggregation:
+      groupBy: [k8s_namespace_name]
+      function: count
+      having:
+        column: _count
+        operator: ">="
+        value: 10
+```
+
+`conditions` take a v1 tree (`{and: [...]}` or `{or: [...]}`, nestable) or the
+v2 form `{version: 2, conditions: {...}}`, and are sent as written. The older
+UI shape with `label` and `items` keys is rejected, because OpenObserve no
+longer accepts it.
+
+### Scheduled SQL
+
+`triggerCondition.operator` and `threshold` compare against the number of rows
+the query returns. `vrlFunction` is sent base64-encoded, as the server expects.
+
+{{ example "examples/alerts/scheduled-sql-logs-alert.yaml" }}
+
+### Scheduled PromQL
+
+PromQL alerts need `streamType: metrics`. The value comparison goes in
+`queryCondition.promqlCondition` (`column`, `operator` and `value`); with it
+set, `triggerCondition.operator` and `threshold` are the number of matching
+series needed to fire, `>=` and `1` by default.
+
+{{ example "examples/alerts/scheduled-promql-alert.yaml" }}
+
+Without `promqlCondition`, the operator uses `triggerCondition.operator` and
+`threshold` as the PromQL value comparison, sends a series gate of `>= 1`, and
+the webhook warns. Older manifests written that way keep working.
+
+`promqlWarningValue` adds a warning level sharing the operator of
+`promqlCondition`, and `promqlMultiAlert: true` evaluates and notifies per
+returned series.
+
+#### Rule mode
+
+`promqlRuleMode: true` evaluates the expression like a Prometheus alerting rule:
+every series it returns is firing, so the comparison belongs in the expression
+itself and the server refuses `promqlCondition`, `promqlWarningValue`,
+`aggregation`, `multiTimeRange` and `triggerCondition.warningThreshold` next to
+it. It needs `streamType: metrics` and a `>= 1` (or `> 0`) trigger, which is
+what the operator sends when `operator` and `threshold` are left out. With a
+`pendingPeriodSec`, set `promqlMultiAlert: true`: the server makes such an
+alert a per-series multi-alert, and refuses `createsIncident` on it.
+
+{{ example "examples/alerts/scheduled-promql-rule-mode-alert.yaml" }}
+
+### SLO
+
+`queryCondition.type: slo` reads a precomputed SLO instead of running a query,
+so it costs nothing to evaluate and fires on the numbers the SLO page shows.
+`queryCondition.sloCondition` names the SLO, by `sloRef` (an [`SLO`](../resources/slo.md)
+resource in the same namespace; the alert waits with reason `SloNotReady` until
+it is synced) or by `sloId` (its ID in OpenObserve), what the threshold applies
+to (`kind: error_budget`, the percentage of the budget consumed, or
+`burn_rate`, multiples of the budget-neutral rate), `operator` (`>` or `>=`),
+`critical` (greater than zero) and an optional `warning`. A `burn_rate` alert
+needs both `longWindowSecs` and `shortWindowSecs`; an `error_budget` alert takes
+neither. An SLO alert has no count gate, so leave `triggerCondition.operator`
+and `threshold` out. Deleting the SLO in OpenObserve also deletes the SLO
+alerts that watch it.
+
+```yaml
+queryCondition:
+  type: slo
+  sloCondition:
+    sloRef: checkout-availability  # an SLO resource in this namespace; or sloId: <the SLO's ID in OpenObserve>
+    kind: burn_rate
+    operator: ">"
+    critical: 14.4
+    warning: 6
+    longWindowSecs: 3600
+    shortWindowSecs: 300
+```
+
+### Multiple time ranges
+
+`multiTimeRange` compares the query against earlier windows. Each `offset` is a
+number followed by `m`, `h` or `d`. When it is set, `conditions` must be empty.
+
+```yaml
+queryCondition:
+  type: sql
+  sql: SELECT count(*) AS total FROM "app_logs"
+  multiTimeRange:
+    - offset: 1h
+    - offset: 1d
+```
+
+### Aggregation levels
+
+A custom alert's `aggregation` can carry a warning level, `warningValue`,
+sharing the operator and column of `having`, and `multiAlert: true` to evaluate
+and notify per `groupBy` group (the list must not be empty).
+
+{{ example "examples/alerts/scheduled-custom-multi-alert.yaml" }}
+
+## Schedule
+
+`triggerCondition` sets when a scheduled alert runs and what it looks at:
+
+| Field | Meaning |
+|-------|---------|
+| `frequencyType` | `minutes` (default) or `cron` |
+| `frequency` | Minutes between evaluations, 1 to 1440 |
+| `cron` | Cron expression; required when `frequencyType` is `cron`, ignored (with a warning) otherwise |
+| `period` | Look-back window in minutes, at most 1440 |
+| `silence` | Minutes to wait after firing before notifying again |
+| `operator`, `threshold` | Fire condition (see the query types above) |
+| `timezone` | Time zone for cron schedules, for example `UTC` |
+| `toleranceInSecs` | Tolerance window, in seconds |
+| `alignTime` | Align evaluations to time boundaries |
+
+`frequencyType: hours` and `days` are deprecated. They are still accepted,
+converted to minutes (`frequency` x 60 or x 1440) and sent as `minutes`, and
+the webhook warns. Scheduled pipelines use the same rules.
+
+## Notification settings
+
+Each of these is sent only when set. Left unset, an update keeps the value
+stored on the server, so a setting made in the UI survives the operator and an
+operator upgrade. Lists take `[]` to clear them.
+
+| Field | Meaning |
+|---|---|
+| `triggerCondition.warningThreshold` | Warning level sharing `operator` with `threshold`; must be less severe. Not on aggregation alerts (use `aggregation.warningValue`) |
+| `triggerCondition.notifyOnWarning` | Whether a warning sends a notification (server default `true`) |
+| `warningDestinations` | Where warnings go instead of `destinations` (OpenObserve v1.3.0-rc1 or later) |
+| `template` | Template for every destination, overriding each destination's own |
+| `pendingPeriodSec` | Seconds the condition must hold before the alert fires |
+| `notifyOnRecovery` | Notify when a firing alert recovers (`false` on a new alert) |
+| `recoveryDestinations` | Where the recovery goes instead of `destinations`; needs `notifyOnRecovery: true` |
+| `keepFiringFor` | Seconds the condition must stay clear before recovering, 0 to 86400 |
+| `suppressRepeats` | Notify once per state change; honoured by Enterprise |
+| `runbookUrl` | An `http(s)` URL with a host, at most 2048 characters; `""` removes it |
+| `priority` | 1 (most urgent) to 5 |
+| `tags` | Selection tags |
+| `createsIncident`, `workflows`, `oncallTeam` | Incident and on-call integration (Enterprise) |
+
+A real-time alert takes none of the recovery settings, no pending period and no
+warning destinations; the webhook refuses them.
+
+After each write the operator reads the alert back. A setting from this table
+that the server did not keep, typically because the server predates it, sets
+the condition `FieldsDropped=True` with the spec paths in its message (for
+example `spec.warningDestinations` on a server older than v1.3.0-rc1) and
+records a `Warning` event with reason `FieldsDropped`. The alert is still
+`Ready`; upgrade OpenObserve or remove the field. `FieldsDropped=False`
+(reason `AllFieldsStored`) means every setting was kept.
+
+```bash
+kubectl -n o2operator get alerts.openobserve.ai my-alert \
+  -o jsonpath='{.status.conditions[?(@.type=="FieldsDropped")].message}'
+```
+
+{{ example "examples/alerts/scheduled-sql-alert-notification-settings.yaml" }}
+
+## Other fields
+
+- `rowTemplateType` is `String` (default) or `Json`; `json` is accepted,
+  deprecated, and sent as `Json`.
+- `deduplication` is deprecated and ignored by OpenObserve; configure
+  deduplication for the organization in OpenObserve instead.
+- `contextAttributes` are sent as key/value pairs; each `key` can be used as a
+  `{key}` placeholder in templates.
+- `folderName` (created if missing) or `folderId` places the alert; changing
+  either moves it and keeps its ID.
+
+## Templates
+
+Placeholders are `{name}` and are replaced by OpenObserve when it sends a
+notification:
+
+| Placeholder | Value |
+|-------------|-------|
+| `{org_name}` | Organization |
+| `{stream_type}`, `{stream_name}` | Stream the alert queries |
+| `{alert_name}`, `{alert_type}` | Alert name; `realtime` or `scheduled` |
+| `{alert_period}`, `{alert_operator}`, `{alert_threshold}` | Trigger settings |
+| `{alert_count}`, `{alert_agg_value}` | Number of matching rows; aggregated value |
+| `{alert_start_time}`, `{alert_end_time}` | Evaluated time range |
+| `{alert_trigger_time}`, `{alert_trigger_time_str}` | When the alert fired |
+| `{alert_url}` | Link to the alert in OpenObserve |
+| `{rows}` | Matching rows, rendered with the alert's `rowTemplate` |
+
+The full list depends on the OpenObserve version. Placeholders such as
+`{severity}` are not built in: they are filled only when the alert defines a
+context attribute with that key.
+
+{{ example "examples/alerttemplates/http-slack-webhook-template.yaml" }}
+
+## Prometheus rules
+
+To turn existing `PrometheusRule` objects into alerts instead of writing
+`Alert`s, see [Prometheus rules](prometheus-rules.md).

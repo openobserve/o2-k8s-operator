@@ -1,0 +1,45 @@
+# A service account whose email and token go to the Secret ci-bot-credentials (keys username and token), which is
+# a ready Config credentials Secret: the second Config below signs in as the service account.
+# Opt-in: O2_ENABLE_IDENTITY_KINDS, the Secret write grant, and the consent annotation on the Config it uses.
+# Raise rotateToken to issue a new token; the old one stops working at once.
+apiVersion: openobserve.ai/v1alpha1
+kind: Config
+metadata:
+  name: openobserve-identity
+  namespace: o2operator
+  annotations:
+    openobserve.ai/org-wide-kinds: identity
+spec:
+  endpoint: https://example.openobserve.ai
+  organization: default
+  credentialsSecretRef:
+    name: openobserve-credentials
+    key: password
+---
+apiVersion: openobserve.ai/v1alpha1
+kind: OpenObserveServiceAccount
+metadata:
+  name: ci-bot
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-identity
+  email: ci-bot@example.com
+  firstName: CI
+  lastName: Bot
+  rotateToken: 0
+  tokenSecretRef:
+    name: ci-bot-credentials
+---
+# Signs in with the service account's token once ci-bot-credentials exists.
+apiVersion: openobserve.ai/v1alpha1
+kind: Config
+metadata:
+  name: openobserve-ci-bot
+  namespace: o2operator
+spec:
+  endpoint: https://example.openobserve.ai
+  organization: default
+  credentialsSecretRef:
+    name: ci-bot-credentials
+    key: token

@@ -1,0 +1,27 @@
+# __P__ is the run's unique prefix (o2e2e_<UTC time>_<random>) and __K__ its kebab form; remote.sh fills both in.
+apiVersion: openobserve.ai/v1alpha1
+kind: AlertTemplate
+metadata:
+  name: __K__-tpl
+spec:
+  configRef:
+    name: __K__-config
+  name: __P___tpl
+  type: http
+  title: "__P__ {alert_name}"
+  body: |
+    {"alert": "{alert_name}", "stream": "{stream_name}", "rows": "{alert_count}"}
+---
+apiVersion: openobserve.ai/v1alpha1
+kind: AlertTemplate
+metadata:
+  name: __K__-tpl-content
+spec:
+  configRef:
+    name: __K__-config
+  name: __P___tpl_content
+  type: http
+  kind: content
+  title: "__P__ {alert_name}"
+  body: |
+    {"title": "{alert_name} on {stream_name}", "text": "{alert_count} rows"}

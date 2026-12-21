@@ -1,0 +1,46 @@
+# A scheduled SQL alert with the optional notification settings. Each one is sent only
+# when set: left out, an update keeps the value on the server, so a setting made in the
+# UI survives the operator.
+apiVersion: openobserve.ai/v1alpha1
+kind: Alert
+metadata:
+  name: scheduled-sql-settings-alert
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-account
+  name: scheduled-sql-settings-alert
+  enabled: true
+  description: Error rate with warning and critical levels
+  streamName: default
+  streamType: logs
+  isRealTime: false
+  folderName: test_alerts
+  queryCondition:
+    type: sql
+    sql: SELECT count(*) AS total FROM "default" WHERE level = 'error'
+  triggerCondition:
+    frequency: 5
+    frequencyType: minutes
+    period: 10
+    operator: ">="
+    threshold: 100             # critical
+    warningThreshold: 50       # warning, sharing the operator; must be less severe
+    notifyOnWarning: true
+    silence: 30
+  destinations:
+    - webhook-alert-dest
+  warningDestinations:         # warnings go here instead of destinations
+    - webhook-alert-dest
+  template: http-critical-alert   # overrides each destination's own template
+  pendingPeriodSec: 300        # the condition must hold for 5 minutes before firing
+  notifyOnRecovery: true
+  recoveryDestinations:
+    - webhook-alert-dest
+  keepFiringFor: 600           # stay firing until the condition has been clear for 10 minutes
+  suppressRepeats: true        # notify once per state change (honoured by Enterprise)
+  runbookUrl: https://runbooks.example.com/error-rate
+  priority: 2                  # 1 (most urgent) to 5
+  tags:
+    - team:platform
+    - env:prod

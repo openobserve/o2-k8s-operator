@@ -19,6 +19,8 @@ spec:
     schema:
       openAPIV3Schema:
         type: object
+        required:
+        - spec
         description: Syncs the PrometheusRule objects it selects into OpenObserve alerts. The PrometheusRules are read, never written.
         properties:
           spec:
@@ -67,7 +69,7 @@ spec:
                             type: string
               namespaceSelector:
                 type: object
-                description: Namespaces to read rules from; absent means the binding's own namespace, {} means every namespace
+                description: Namespaces to read rules from; absent means the binding's own namespace. Selecting any other namespace ({} selects all) needs the binding's namespace in the operator's O2_PROMRULE_CROSS_NAMESPACE_BINDINGS
                 properties:
                   matchLabels:
                     type: object

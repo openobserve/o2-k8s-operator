@@ -1,0 +1,48 @@
+# OpenObserve Enterprise for the Enterprise kinds (anomaly alerts, downtimes, regex patterns, on-call, incident integrations).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: openobserve-enterprise
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: openobserve-enterprise}
+  template:
+    metadata:
+      labels: {app: openobserve-enterprise}
+    spec:
+      containers:
+      - name: openobserve-enterprise
+        image: __IMAGE__
+        env:
+        - {name: ZO_ROOT_USER_EMAIL, value: "__USER__"}
+        - {name: ZO_ROOT_USER_PASSWORD, value: "__PASS__"}
+        - {name: ZO_DATA_DIR, value: /data}
+        # The examples point at example.com hosts, which the SSRF guard refuses to resolve.
+        - {name: ZO_SKIP_SSRF_CHECKS, value: "true"}
+        # Email destinations are refused unless SMTP is configured; nothing is sent in the suite.
+        - {name: ZO_SMTP_ENABLED, value: "true"}
+        - {name: ZO_SMTP_HOST, value: localhost}
+        - {name: ZO_SMTP_FROM_EMAIL, value: alerts@example.com}
+        # Incident integrations are off unless switched on; anomaly detection, downtimes and on-call are on by default.
+        - {name: O2_INCIDENTS_ENABLED, value: "true"}
+        ports:
+        - containerPort: 5080
+        readinessProbe:
+          httpGet: {path: /healthz, port: 5080}
+          periodSeconds: 3
+        volumeMounts:
+        - {name: data, mountPath: /data}
+      volumes:
+      - name: data
+        emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: openobserve-enterprise
+spec:
+  selector: {app: openobserve-enterprise}
+  ports:
+  - port: 5080
+    targetPort: 5080

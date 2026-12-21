@@ -1,343 +1,227 @@
 # OpenObserve Kubernetes Operator
 
-A Kubernetes operator that enables declarative management of resources of OpenObserve Enterprise and OpenObserve Cloud (alerts, pipelines, functions) as native Kubernetes Custom Resources.
+[![CI](https://github.com/openobserve/o2-k8s-operator/actions/workflows/ci.yml/badge.svg)](https://github.com/openobserve/o2-k8s-operator/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/openobserve/o2-k8s-operator?sort=semver)](https://github.com/openobserve/o2-k8s-operator/releases)
+[![Helm chart](https://img.shields.io/badge/Helm-charts.openobserve.ai-0F1689?logo=helm)](https://github.com/openobserve/openobserve-helm-chart/blob/main/charts/o2-k8s-operator/README.md)
+[![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 
-## Overview
+Manage [OpenObserve](https://openobserve.ai) configuration as Kubernetes
+resources. The operator reconciles custom resources into OpenObserve alerts,
+alert templates, destinations, functions, pipelines and dashboards, and turns
+Prometheus Operator `PrometheusRule` objects into OpenObserve alerts. Use it for
+GitOps with Argo CD or Flux.
 
-The OpenObserve Operator allows you to manage OpenObserve configuration objects using Kubernetes CRDs, enabling GitOps workflows and infrastructure-as-code practices for your observability stack.
+The operator manages configuration only; it does not install OpenObserve. It
+works with the open-source edition, OpenObserve Enterprise and OpenObserve
+Cloud. To manage the same objects from a terminal or a CI job, use the `o2` CLI
+from [openobserve/o2-cli](https://github.com/openobserve/o2-cli).
 
-> [!IMPORTANT]
-> This operator works with **OpenObserve Enterprise** and **OpenObserve Cloud** only. It requires API features that are not available in the open-source version. See [Supported OpenObserve editions](#supported-openobserve-editions).
+## Requirements
 
-**Note:** This operator manages OpenObserve configuration objects only. It does not install or manage the OpenObserve application itself.
+| Tool        | Version |
+|-------------|---------|
+| Kubernetes  | >= 1.28 |
+| Helm        | >= 3.8 |
+| OpenObserve | >= 0.14 |
+| Go          | >= 1.26 (development only) |
 
-## Features
-
-- **Declarative Configuration**: Define alerts, pipelines, and functions as Kubernetes resources
-- **GitOps Ready**: Version control and manage observability configurations
-- **Multi-Instance Support**: Manage multiple OpenObserve Enterprise or Cloud instances from a single cluster
-- **Status Reporting**: Real-time sync status and error reporting
-
-## Supported Resources
-
-- **OpenObserveConfig**: Connection configuration for OpenObserve Enterprise or Cloud instances
-- **Alert**: OpenObserve alert definitions
-- **AlertTemplate**: Templates for formatting alert notifications (HTTP or email)
-- **Destination**: Alert and pipeline destination definitions (HTTP or email)
-- **Pipeline**: OpenObserve data pipeline definitions
-- **Function**: OpenObserve VRL transformation functions
-- **Dashboard**: OpenObserve dashboard definitions with panels, queries, and visualizations
-- **PrometheusRuleBinding**: Syncs existing prometheus-operator `PrometheusRule` objects into OpenObserve alerts, without modifying them
-
-## Supported OpenObserve editions
-
-| Edition | `build_type` | Supported |
-|---------|--------------|-----------|
-| OpenObserve Enterprise (self-hosted) | `enterprise` | Yes |
-| OpenObserve Cloud | `cloud` | Yes |
-| OpenObserve open source | `opensource` | No |
-
-The operator reads `build_type` from the instance's `GET /config` endpoint whenever it validates an `OpenObserveConfig`: on create and update (at most once a minute), every 15 minutes while it is valid, and every 5 minutes while it is not. If the edition is not supported:
-
-- the validating webhook rejects the `OpenObserveConfig` with `Please connect to OpenObserve Enterprise or Cloud` (when the instance cannot be reached at admission time the webhook only logs a warning and lets it through), and
-- the config is marked `Ready=False`, and no resources that reference it (alerts, alert templates, destinations, pipelines, functions, dashboards, PrometheusRuleBindings) are synced.
-
-### Connecting to OpenObserve Cloud
-
-- **Endpoint:** `https://api.openobserve.ai`
-- **Organization:** use the organization **identifier** (for example `2Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr`). It is shown in the Cloud UI and returned by `GET /api/organizations`. The display name also resolves, but the identifier is unique and is what the API paths use.
-- **Credentials:** Cloud uses SSO, so password login is not available. Create a service account in the organization and use its email and token with `key: token`.
-- **Permissions:** the service account needs a role that grants access to the resources the operator manages (alerts, templates, destinations, functions, pipelines, dashboards and folders). A service account without a role can log in, but every API call returns `403 Unauthorized Access` and resources will fail to sync.
-
-See [`configs/cloud-service-account-example.yaml`](configs/cloud-service-account-example.yaml) for a complete example.
-
-## Quick Start
-
-### Prerequisites
-
-- Kubernetes 1.25+
-- **OpenObserve Enterprise or OpenObserve Cloud** (see [Supported OpenObserve editions](#supported-openobserve-editions))
-- OpenObserve API credentials (a service account is recommended)
-
-### Installation
-
-### 1. Deploy the Operator
+## Install with Helm
 
 ```bash
-# Install the operator with default settings
-./deploy.sh
-
-# Or install with a custom image and tag
-./deploy.sh --image myrepo/o2operator --tag v1.0.0
+helm repo add openobserve https://charts.openobserve.ai
+helm install o2-k8s-operator openobserve/o2-k8s-operator \
+  --namespace o2operator --create-namespace \
+  --set 'config.allowedEndpoints={https://openobserve.example.com}'
 ```
 
-### 2. Configure the OpenObserve Connection
+`config.allowedEndpoints` lists the OpenObserve URLs a `Config` may point at.
+Until a `Config`'s endpoint matches it, the `Config` is refused and no
+credentials are read or sent. The webhook certificate is generated by Helm and
+kept across upgrades, or issued by cert-manager with
+`--set webhook.certManager.enabled=true`. Every value is in the
+[chart README](https://github.com/openobserve/openobserve-helm-chart/blob/main/charts/o2-k8s-operator/README.md). The chart lives in
+[openobserve/openobserve-helm-chart](https://github.com/openobserve/openobserve-helm-chart).
 
-Apply the appropriate configuration file from `configs/` based on your environment:
+## Install with kubectl (to be deprecated)
+
+The plain-manifest install keeps working in this release and will be deprecated
+in a future one. With [cert-manager](https://cert-manager.io) in the cluster:
 
 ```bash
-# For development environment
-kubectl apply -f configs/dev/o2dev-config.yaml
-
-# For test environment
-kubectl apply -f configs/test/o2test-config.yaml
-
-# For production environment
-kubectl apply -f configs/prod/o2prod-config.yaml
+kubectl apply -f https://github.com/openobserve/o2-k8s-operator/releases/download/v2.0.0/install.yaml
+kubectl -n o2operator patch configmap openobserve-operator-config --type merge \
+  -p '{"data":{"O2_ALLOWED_ENDPOINTS":"https://openobserve.example.com"}}'
+kubectl -n o2operator rollout restart deployment/openobserve-operator
 ```
 
-**Note**: Edit the configuration files to add your actual OpenObserve credentials before applying.
+Without cert-manager, `./deploy.sh --allowed-endpoints <url>` from a checkout
+generates the webhook certificate itself. See
+[Installation](docs/guides/installation.md) for both, and
+[Upgrading](docs/guides/upgrading.md#moving-from-the-manifests-to-helm) to move
+an existing install to Helm.
 
-### 3. Deploy Sample Resources
+Images are published to `ghcr.io/openobserve/o2-k8s-operator` and
+`public.ecr.aws/zinclabs/o2operator` for `linux/amd64` and `linux/arm64`.
 
-Use templates from the `samples/` directory:
-- `samples/alerts/` - Alert configuration examples
-- `samples/alerttemplates/` - Alert template examples for formatting notifications
-- `samples/destinations/` - Destination examples for alerts and pipelines
-- `samples/pipelines/` - Pipeline configuration examples
-- `samples/functions/` - Function transformation examples
-- `samples/dashboards/` - Dashboard configuration examples with panels and visualizations
-- `samples/prometheusrules/` - PrometheusRuleBinding examples for syncing existing PrometheusRule objects
+## Quick start
 
-**Important:** The sample files have different configRef requirements:
-- Most samples reference `openobserve-main` in their `configRef`
-- `alert9-minimal.template.yaml` references `openobserve-config` and uses `default` namespace
-
-The provided configs create resources named:
-- `openobserve-dev` (from configs/dev/o2dev-config.yaml)
-- `openobserve-test` (from configs/test/o2test-config.yaml)
-- `openobserve-prod` (from configs/prod/o2prod-config.yaml)
-
-Before deploying samples, you need to either:
-1. Create your own OpenObserveConfig with the name expected by the sample file, OR
-2. Update the `configRef` name and namespace in the sample files to match your deployed config
-
-```bash
-# Deploy a minimal alert
-kubectl apply -f samples/alerts/alert9-minimal.template.yaml
-
-# Deploy a simple pipeline
-kubectl apply -f samples/pipelines/srctodest.yaml
-
-# Deploy a basic function
-kubectl apply -f samples/functions/basic-function.yaml
-
-# Deploy a dashboard
-kubectl apply -f samples/dashboards/minimal-dashboard.yaml
-```
-
-
-### Basic Usage
-
-1. Create a Secret with OpenObserve service account credentials:
+Store credentials in a Secret and point a `Config` at your OpenObserve. A
+service account token goes under the `token` key, a user password under
+`password`:
 
 ```yaml
 apiVersion: v1
 kind: Secret
 metadata:
-  name: o2-credentials
-  namespace: default
+  name: openobserve-credentials
+  namespace: o2operator
 type: Opaque
 stringData:
-  username: "service-account@example.com"   # Service account email
-  token: "your-service-account-token"
-```
-
-2. Create an OpenObserveConfig:
-
-```yaml
+  username: ci-bot@example.com
+  token: <service-account-token>
+---
 apiVersion: openobserve.ai/v1alpha1
 kind: Config
 metadata:
-  name: production
+  name: openobserve-account
+  namespace: o2operator
 spec:
-  endpoint: https://api.openobserve.ai
-  organization: my-org  # on OpenObserve Cloud, use the organization identifier
+  endpoint: https://openobserve.example.com
+  organization: default
   credentialsSecretRef:
-    name: o2-credentials
-    key: token  # service account: username + token
+    name: openobserve-credentials
+    key: token
 ```
 
-3. Create an Alert:
+Then declare what OpenObserve should contain:
 
 ```yaml
 apiVersion: openobserve.ai/v1alpha1
 kind: Alert
 metadata:
   name: high-error-rate
+  namespace: o2operator
 spec:
   configRef:
-    name: production
-
-  name: high-error-rate-alert
-  streamName: default
+    name: openobserve-account
+  name: high-error-rate
+  streamName: app_logs
   streamType: logs
+  isRealTime: false
   enabled: true
-
   queryCondition:
-    type: custom
-    sql: "SELECT COUNT(*) as count FROM default WHERE level='error'"
-    aggregation:
-      function: count
-      having:
-        column: count
-        operator: GreaterThan
-        value: 100
-
-  duration: 5
-  frequency: 1
-
+    type: sql
+    sql: SELECT count(*) AS total FROM "app_logs" WHERE level = 'error'
+  triggerCondition:
+    period: 15
+    operator: ">="
+    threshold: 100
+    frequency: 5
+    frequencyType: minutes
+    silence: 60
   destinations:
     - slack-alerts
 ```
 
-4. Create an AlertTemplate:
-
-```yaml
-apiVersion: openobserve.ai/v1alpha1
-kind: AlertTemplate
-metadata:
-  name: slack-webhook-template
-spec:
-  configRef:
-    name: production
-
-  name: slack-webhook-template
-  title: "Alert: {alert_name}"
-  body: |
-    {
-      "text": "🚨 *Alert Triggered*",
-      "blocks": [
-        {
-          "type": "section",
-          "text": {
-            "type": "mrkdwn",
-            "text": "*Alert:* {alert_name}\n*Stream:* {stream_name}\n*Severity:* {severity}\n*Time:* {triggered_at}"
-          }
-        }
-      ]
-    }
-  type: http
-  isDefault: false
+```bash
+kubectl apply -f alert.yaml
+kubectl -n o2operator get alerts.openobserve.ai
 ```
 
-5. Create a Destination:
+The [Getting started](docs/guides/getting-started.md) guide walks through this,
+and [examples/](examples/) covers every kind; the end-to-end suite applies every
+example against a live OpenObserve.
 
-```yaml
-apiVersion: openobserve.ai/v1alpha1
-kind: Destination
-metadata:
-  name: slack-alerts
-spec:
-  configRef:
-    name: production
+## Resources
 
-  name: slack-alerts-destination
-  type: http
-  url: https://hooks.slack.com/services/YOUR/WEBHOOK/URL
-  method: post
-  headers:
-    Content-Type: application/json
-  template: slack-webhook-template
-  skipTlsVerify: false
-```
+| Kind | OpenObserve object | Reference |
+|------|--------------------|-----------|
+| `Config` | Connection and credentials for one OpenObserve organization | [config](docs/resources/config.md) |
+| `Alert` | Real-time and scheduled alerts (SQL, PromQL, custom conditions) | [alert](docs/resources/alert.md) |
+| `AlertTemplate` | Notification templates | [alert_template](docs/resources/alert_template.md) |
+| `Destination` | Alert destinations (HTTP, email, SNS) and pipeline destinations | [destination](docs/resources/destination.md) |
+| `Function` | VRL functions | [function](docs/resources/function.md) |
+| `Pipeline` | Real-time and scheduled pipelines | [pipeline](docs/resources/pipeline.md) |
+| `Dashboard` | Dashboards, placed in a folder | [dashboard](docs/resources/dashboard.md) |
+| `PrometheusRuleBinding` | Syncs `PrometheusRule` objects into OpenObserve alerts | [prometheus_rule_binding](docs/resources/prometheus_rule_binding.md) |
+| `Folder` | Folders of dashboards, alerts, reports, synthetics or downtimes | [folder](docs/resources/folder.md) |
+| `Stream` | Stream settings: retention, query range, partitioning and indexing | [stream](docs/resources/stream.md) |
+| `SavedView` | Saved views of the logs, traces or metrics explorer | [saved_view](docs/resources/saved_view.md) |
+| `CompositeAlert` | Alerts that fire on a boolean expression over other alerts' states | [composite_alert](docs/resources/composite_alert.md) |
+| `SLO` | Service level objectives: count, time-slice or alert-based indicators | [slo](docs/resources/slo.md) |
+| `Synthetic` | Synthetic checks (HTTP, TCP, TLS, SSH, browser) with credentials from Secrets | [synthetic](docs/resources/synthetic.md) |
+| `AnomalyAlert` | Enterprise: anomaly detection alerts trained on a stream's history | [anomaly_alert](docs/resources/anomaly_alert.md) |
+| `Downtime` | Enterprise: maintenance windows that mute alerts, anomaly detections and synthetics | [downtime](docs/resources/downtime.md) |
+| `RegexPattern` | Enterprise: regex patterns for sensitive data redaction | [regex_pattern](docs/resources/regex_pattern.md) |
+| `StreamPatternAssociation` | Enterprise: a regex pattern applied to one stream field | [stream_pattern_association](docs/resources/stream_pattern_association.md) |
+| `OncallTeam` | Enterprise: on-call teams with members, schedule, escalation policy and channel | [oncall_team](docs/resources/oncall_team.md) |
+| `OncallOwnershipRule` | Enterprise: routes pages by identity dimensions to an on-call team | [oncall_ownership_rule](docs/resources/oncall_ownership_rule.md) |
+| `IncidentIntegration` | Enterprise: inbound alert sources, token written to a Secret | [incident_integration](docs/resources/incident_integration.md) |
 
-6. Create a Function:
+An admission webhook validates each resource against the live server before it
+is stored. Each resource reports a `Ready` condition carrying the server's
+error when a sync fails, and is written again every 10 minutes to undo changes
+made outside Kubernetes. Settings a spec leaves unset keep the server's value.
 
-```yaml
-apiVersion: openobserve.ai/v1alpha1
-kind: Function
-metadata:
-  name: data-transformer
-spec:
-  configRef:
-    name: production
-
-  name: data-transformer-function
-  function: |
-    # VRL transformation function
-    .processed_at = now()
-    .environment = "production"
-    if exists(.error) {
-      .severity = "high"
-    }
-    .
-
-  test:
-    enabled: true
-    input:
-      - error: "Connection timeout"
-        message: "Failed to connect"
-    output:
-      - error: "Connection timeout"
-        message: "Failed to connect"
-        processed_at: "2024-01-01T00:00:00Z"
-        environment: "production"
-        severity: "high"
-```
-
-## Admission webhooks
-
-The operator registers a validating webhook for every resource kind (`manifests/04-webhook.yaml`, `failurePolicy: Fail`). Things to be aware of:
-
-- **Apply order matters.** Resources are validated against OpenObserve when they are created or updated, so apply the `Config` (and its Secret) first, then alert templates, then destinations, then alerts and pipelines that use them. A resource whose dependency does not exist yet is rejected; re-apply it once the dependency has synced.
-- **OpenObserve must be reachable.** Alert, alert template and destination requests are rejected while the referenced OpenObserve instance cannot be reached or rejects the credentials. Function requests are rejected when OpenObserve rejects the credentials or when `spec.test` is enabled and the test cannot run; if OpenObserve is only unreachable they are let through with a warning. Dashboard requests are rejected while the referenced `Config` is not `Ready`. Config and pipeline requests only log a warning when OpenObserve cannot be reached.
-- **Configs in use cannot be deleted.** Deleting a `Config` is rejected while alerts or pipelines still reference it.
-- **Realtime pipelines cannot be renamed.** Changing `spec.name` of a realtime pipeline that has already synced is rejected; delete the resource and create a new one with the new name.
+Opt-in identity kinds, off unless a cluster admin enables them and the `Config`'s owner consents
+([guide](docs/guides/identity-kinds.md)): `IngestionToken` ([ingestion_token](docs/resources/ingestion_token.md)),
+`OpenObserveServiceAccount` ([service_account](docs/resources/service_account.md)), and with Enterprise and OpenFGA
+`OpenObserveRole` ([role](docs/resources/role.md)) and `OpenObserveGroup` ([group](docs/resources/group.md)).
 
 ## Documentation
 
-- [Product Requirements Document](PRD.md)
-- [API Reference](docs/api.md) (coming soon)
-- [Samples](samples/)
-  - [Alert Examples](samples/alerts/)
-  - [Alert Template Examples](samples/alerttemplates/)
-  - [Destination Examples](samples/destinations/)
-  - [Pipeline Examples](samples/pipelines/)
-  - [Function Examples](samples/functions/)
-  - [PrometheusRule Support](samples/prometheusrules/)
-  - [Function Template Reference](samples/functions/functions.template)
-- [Troubleshooting](docs/TROUBLESHOOTING.md)
-- [Manual Deployment](docs/MANUAL_DEPLOYMENT.md)
-- [Deploy Script Usage](docs/DEPLOY_SCRIPT_USAGE.md)
+- [Overview](docs/index.md)
+- [Getting started](docs/guides/getting-started.md)
+- [Installation](docs/guides/installation.md): Helm, `install.yaml`, `deploy.sh`
+- [Configuration](docs/guides/configuration.md): every setting, logging, metrics, rate limits
+- [Security](docs/guides/security.md): endpoint allowlist, namespaces, TLS, RBAC hardening
+- [Alerts](docs/guides/alerts.md), [Dashboards](docs/guides/dashboards.md),
+  [Pipelines](docs/guides/pipelines.md), [Prometheus rules](docs/guides/prometheus-rules.md)
+- [Upgrading](docs/guides/upgrading.md) and [Troubleshooting](docs/guides/troubleshooting.md)
+- [Support matrix](docs/guides/support-matrix.md): what o2-terraform, this operator and o2-cli each manage
+- [Claude skill](skills/openobserve-k8s-operator/): writing these resources correctly
 
-## Security Notes
+## Security
 
-- Credentials are stored as Kubernetes Secrets
-- Webhook uses auto-generated TLS certificates
-- The operator requires cluster-wide permissions for CRD management
-- TLS verification can be configured per OpenObserveConfig resource
+Write access to `Config` objects is privileged: a `Config` decides where the
+credentials Secret in its namespace is sent. The operator therefore sends
+credentials only to allow-listed endpoints, over TLS unless explicitly allowed
+otherwise, and lets a resource use only a `Config` in its own namespace unless
+that `Config` grants others. See [Security](docs/guides/security.md), and
+[SECURITY.md](SECURITY.md) to report a vulnerability or verify a release.
 
-## Development Status
+By default the operator may read Secrets in every namespace. In production,
+limit it to the namespaces that hold `Config`s and keep Secret writes off:
+with Helm, `rbac.secretsClusterWide=false`, `rbac.secretNamespaces=[...]` and
+`rbac.secretsWrite=false` (the chart's `values-production.yaml` sets these and
+the other hardened values); with the manifests, a RoleBinding per namespace in
+place of the ClusterRoleBinding `openobserve-operator-secrets`
+([manifests/README.md](manifests/README.md#per-namespace-secret-access)). See
+[Production hardening](docs/guides/security.md#production-hardening).
 
-**Current Status**: Pre-alpha / Planning
+## Development
 
-See [O2OPERATOR_FEATURES.md](docs/O2OPERATOR_FEATURES.md) for detailed features.
+```bash
+make build       # bin/manager
+make test        # unit tests
+make lint        # golangci-lint v2
+make manifests   # regenerate manifests/crds.yaml and manifests/install.yaml
+make docs        # regenerate docs/ from templates/ and the CRD schemas
+make chart-parity # the Helm chart (../openobserve-helm-chart) has the RBAC, webhooks and settings of manifests/
+make e2e         # kind + OpenObserve + operator (INSTALL_METHOD=helm|manifests), applies every example
+```
+
+`make e2e` creates or reuses a kind cluster named `o2-operator-e2e` and uses its
+own kubeconfig, so it never touches your current context. See
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-TBD
+Apache License 2.0. See [LICENSE](LICENSE).
 
-## Complete Cleanup
+## Organization and fleet kinds (opt-in)
 
-The uninstall process (`./deploy.sh --uninstall`) will:
-1. Remove finalizers from all custom resources
-2. Delete all OpenObserve custom resources (alerts, alerttemplates, destinations, pipelines, functions)
-3. Remove the operator deployment and services
-4. Delete RBAC resources
-5. Remove CRDs
-6. Delete the operator namespace
-
-## Additional Resources
-
-- [OpenObserve Documentation](https://openobserve.ai/docs/)
-- [Kubernetes Operator Pattern](https://kubernetes.io/docs/concepts/extend-kubernetes/operator/)
-- [Custom Resource Definitions Guide](https://kubernetes.io/docs/concepts/extend-kubernetes/api-extension/custom-resources/)
-
-## Contributing
-
-Contributions welcome! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for details.
-
-### Reporting Issues
-
-If you encounter any bugs or have feature requests, please [open an issue](https://github.com/openobserve/o2-k8s-operator/issues) on our GitHub repository.
+`OrgSettings`, `AlertCalibrationConfig`, `FleetSettings`, `OncallRoutingConfig`, `FleetConfig`, `Fleet` and
+`FleetToken` change organization-wide state, so they are off by default: a cluster admin enables them with
+`O2_ENABLE_ORG_KINDS` (Helm `config.orgKinds`) and each `Config` must carry `openobserve.ai/org-wide-kinds: org`.
+The singletons support `managementPolicy: Observe`. See [docs/guides/org-kinds.md](docs/guides/org-kinds.md).

@@ -1,0 +1,41 @@
+---
+page_title: "Pipeline"
+subcategory: "Resources"
+description: |-
+  Real-time and scheduled pipelines that route and transform records between streams.
+---
+
+# Pipeline ({{ .Group }}/{{ .Version }})
+
+A `Pipeline` reads from a source and sends records through `condition` and
+`function` nodes to `stream` or `remote_stream` outputs. The source is a
+stream processed in real time (`source.sourceType: realtime`) or a scheduled
+SQL or PromQL query (`scheduled`). Do not add the source as a node: the
+operator creates it from `spec.source` and connects it to every node with no
+incoming edge, so a single-output pipeline needs `edges: []`.
+
+The webhook checks that functions and pipeline destinations named by nodes
+exist, and that no other real-time pipeline, in OpenObserve or in the cluster,
+reads the same source stream. See the [Pipelines guide](../guides/pipelines.md).
+
+`spec.name` is immutable. Updates go to the pipeline whose ID the status
+records. Without one, a single pipeline with the same name is adopted; when
+OpenObserve holds several with the name, nothing is written and the resource
+reports `Ready=False` with reason `AmbiguousName`. An adopted pipeline's ID is
+recorded only once its update is accepted, so deleting the resource after a
+rejected adoption leaves it alone; the ID is deleted only on the server in
+`status.endpoint`.
+
+Short names: {{ range $i, $n := .ShortNames }}{{ if $i }}, {{ end }}`{{ $n }}`{{ end }}. Scope: {{ .Scope }}.
+
+## Example Usage
+
+{{ example "examples/pipelines/real-time-pipeline2.yaml" }}
+
+## Spec
+
+{{ fields }}
+
+## Status
+
+{{ status }}

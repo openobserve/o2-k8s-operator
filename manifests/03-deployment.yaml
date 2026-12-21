@@ -30,10 +30,6 @@ spec:
         prometheus.io/path: "/metrics"
     spec:
       serviceAccountName: openobserve-operator
-      # imagePullSecrets:
-      #   - name: ecr-secret
-      # Priority for critical infrastructure components
-      priorityClassName: system-cluster-critical
       # Anti-affinity to spread replicas across nodes
       affinity:
         podAntiAffinity:
@@ -48,7 +44,7 @@ spec:
       topologySpreadConstraints:
       - maxSkew: 1
         topologyKey: topology.kubernetes.io/zone
-        whenUnsatisfiable: DoNotSchedule
+        whenUnsatisfiable: ScheduleAnyway
         labelSelector:
           matchLabels:
             app: openobserve-operator
@@ -56,7 +52,6 @@ spec:
       - name: manager
         # Use specific version tag for production
         image: public.ecr.aws/zinclabs/o2operator:latest
-        # image: 058694856476.dkr.ecr.us-east-2.amazonaws.com/openobserve/o2operator-dev:latest
         imagePullPolicy: Always  # More efficient for tagged versions
         command:
         - /manager
@@ -71,8 +66,6 @@ spec:
         - configMapRef:
             name: openobserve-operator-config
         env:
-        - name: WATCH_NAMESPACE
-          value: ""  # Empty means watch all namespaces
         - name: POD_NAME
           valueFrom:
             fieldRef:

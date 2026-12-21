@@ -22,14 +22,13 @@
 #   --tag <tag>         Docker image tag (default: latest)
 #   --namespace <name>  Namespace to deploy to (default: o2operator)
 #   --skip-certs        Skip certificate generation (use existing certificates)
-#   --dry-run           Preview changes without applying them
+#   --dry-run           Preview a deploy without applying it (refused with --uninstall)
 #   --uninstall         Uninstall the operator and clean up all resources
 #   -h, --help          Show detailed help message with examples
 #
 # Examples:
 #   ./deploy.sh                                                     # Deploy with defaults
-#   ./deploy.sh --image public.ecr.aws/zinclabs/o2operator        # Deploy from public ECR
-#   ./deploy.sh --image 058694856476.dkr.ecr.us-east-1.amazonaws.com/o2operator  # Private ECR
+#   ./deploy.sh --image public.ecr.aws/zinclabs/o2operator        # Deploy a specific image
 #   ./deploy.sh --dry-run                                          # Preview deployment
 #   ./deploy.sh --uninstall                                        # Clean uninstall
 
@@ -49,6 +48,17 @@ WEBHOOK_SECRET_NAME="openobserve-webhook-server-cert"
 IMAGE_REPO=""
 IMAGE_TAG="latest"
 DRY_RUN=""
+ENABLE_SECRET_WRITE="false"
+PULL_POLICY=""
+ALLOWED_ENDPOINTS=""
+ALLOWED_ENDPOINTS_SET=""
+ALLOW_INSECURE=""
+
+# Work on a copy so a deploy never rewrites the checked-out manifests.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+MANIFESTS="$(mktemp -d)"
+cp "${SCRIPT_DIR}"/manifests/*.yaml "${MANIFESTS}/"
+trap 'rm -rf "${MANIFESTS}"' EXIT
 
 # Parse command line arguments
 while [[ $# -gt 0 ]]; do
@@ -61,12 +71,29 @@ while [[ $# -gt 0 ]]; do
             IMAGE_TAG="$2"
             shift 2
             ;;
+        --image-pull-policy)
+            PULL_POLICY="$2"
+            shift 2
+            ;;
         --namespace)
             NAMESPACE="$2"
             shift 2
             ;;
         --skip-certs)
             SKIP_CERTS="true"
+            shift
+            ;;
+        --allowed-endpoints)
+            ALLOWED_ENDPOINTS="$2"
+            ALLOWED_ENDPOINTS_SET="true"
+            shift 2
+            ;;
+        --allow-insecure-endpoints)
+            ALLOW_INSECURE="true"
+            shift
+            ;;
+        --enable-secret-write)
+            ENABLE_SECRET_WRITE="true"
             shift
             ;;
         --uninstall)
@@ -83,9 +110,20 @@ while [[ $# -gt 0 ]]; do
             echo "Options:"
             echo "  --image         Docker image repository (optional, uses manifest default)"
             echo "  --tag           Docker image tag (default: latest)"
+            echo "  --image-pull-policy  Always, IfNotPresent or Never (default: from the manifest)"
             echo "  --namespace     Namespace to deploy to (default: o2operator)"
             echo "  --skip-certs    Skip certificate generation (use existing)"
-            echo "  --dry-run       Preview changes without applying them"
+            echo "  --allowed-endpoints \"<url>,<url>\""
+            echo "                  OpenObserve URL prefixes Configs may use (O2_ALLOWED_ENDPOINTS)."
+            echo "                  Required on first install: with no allowlist every Config is refused."
+            echo "                  Omitted on a re-deploy, the value already in the cluster is kept."
+            echo "  --allow-insecure-endpoints"
+            echo "                  Allow http:// endpoints and tlsVerify: false (O2_ALLOW_INSECURE_ENDPOINTS=true)."
+            echo "                  Omitted on a re-deploy, the value already in the cluster is kept."
+            echo "  --enable-secret-write"
+            echo "                  Bind create/update on Secrets (manifests/06-secrets-write.yaml), which"
+            echo "                  IncidentIntegration needs to store its token. Off by default."
+            echo "  --dry-run       Preview a deploy without applying it (refused with --uninstall)"
             echo "  --uninstall     Uninstall the operator"
             echo "  -h, --help      Show this help message"
             echo ""
@@ -93,11 +131,12 @@ while [[ $# -gt 0 ]]; do
             echo "  Deploy using default image from manifest:"
             echo "    $0"
             echo ""
-            echo "  Deploy from public ECR:"
+            echo "  Deploy a specific image:"
             echo "    $0 --image public.ecr.aws/zinclabs/o2operator"
             echo ""
-            echo "  Deploy from private ECR:"
-            echo "    $0 --image 058694856476.dkr.ecr.us-east-1.amazonaws.com/o2operator"
+            echo "  Allow Configs to use one OpenObserve:"
+            echo "    $0 --allowed-endpoints https://openobserve.example.com"
+            echo ""
             echo ""
             echo "  Dry run (preview changes):"
             echo "    $0 --dry-run"
@@ -112,6 +151,49 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
+
+# Uninstall has no read-only preview: every step deletes or patches, so the combination is refused.
+if [ "$UNINSTALL" == "true" ] && [ -n "$DRY_RUN" ]; then
+    echo -e "${RED}--dry-run cannot be combined with --uninstall: uninstall has no preview mode${NC}"
+    exit 1
+fi
+
+# Writes the endpoint policy into the ConfigMap copy; unset flags keep the values already in the cluster.
+set_endpoint_policy() {
+    local cm="${MANIFESTS}/02-configmap.yaml" current
+    if [ "$ALLOWED_ENDPOINTS_SET" != "true" ]; then
+        ALLOWED_ENDPOINTS=$(kubectl -n "${NAMESPACE}" get configmap openobserve-operator-config \
+            -o jsonpath='{.data.O2_ALLOWED_ENDPOINTS}' 2>/dev/null || true)
+    fi
+    if [ "$ALLOW_INSECURE" != "true" ]; then
+        current=$(kubectl -n "${NAMESPACE}" get configmap openobserve-operator-config \
+            -o jsonpath='{.data.O2_ALLOW_INSECURE_ENDPOINTS}' 2>/dev/null || true)
+        [ "$current" = "true" ] && ALLOW_INSECURE="true"
+    fi
+    if [[ "$ALLOWED_ENDPOINTS" == *'"'* || "$ALLOWED_ENDPOINTS" == *'\'* ]]; then
+        echo -e "${RED}--allowed-endpoints must not contain quotes or backslashes${NC}"
+        exit 1
+    fi
+    local escaped=${ALLOWED_ENDPOINTS//&/\\&}
+    escaped=${escaped//|/\\|}
+    sed -i.bak "s|^  O2_ALLOWED_ENDPOINTS: .*|  O2_ALLOWED_ENDPOINTS: \"${escaped}\"|" "$cm"
+    if [ "$ALLOW_INSECURE" = "true" ]; then
+        sed -i.bak 's|^  O2_ALLOW_INSECURE_ENDPOINTS: .*|  O2_ALLOW_INSECURE_ENDPOINTS: "true"|' "$cm"
+    fi
+    rm -f "${cm}.bak"
+    if [ -z "$ALLOWED_ENDPOINTS" ]; then
+        echo -e "${YELLOW}Warning: no --allowed-endpoints; every Config is refused until O2_ALLOWED_ENDPOINTS is set${NC}"
+    fi
+}
+
+# The repo manifests name o2operator; deploy and uninstall must both act on the --namespace install.
+render_namespace() {
+    local f
+    for f in "${MANIFESTS}"/*.yaml; do
+        [ -f "$f" ] || continue
+        sed "s/namespace: o2operator/namespace: ${NAMESPACE}/g; s/name: o2operator/name: ${NAMESPACE}/g" "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+    done
+}
 
 # Function to check if kubectl is available
 check_kubectl() {
@@ -187,10 +269,10 @@ EOF
     # Update webhook configuration with CA bundle
     if [[ "$OSTYPE" == "darwin"* ]]; then
         # macOS
-        sed -i '' "s/caBundle: .*/caBundle: ${CA_BUNDLE}/" manifests/04-webhook.yaml
+        sed -i '' "s/caBundle: .*/caBundle: ${CA_BUNDLE}/" ${MANIFESTS}/04-webhook.yaml
     else
         # Linux
-        sed -i "s/caBundle: .*/caBundle: ${CA_BUNDLE}/" manifests/04-webhook.yaml
+        sed -i "s/caBundle: .*/caBundle: ${CA_BUNDLE}/" ${MANIFESTS}/04-webhook.yaml
     fi
 
     echo -e "${GREEN}✓ Webhook certificates generated and secret created${NC}"
@@ -264,6 +346,16 @@ remove_finalizers_if_stuck() {
     fi
 }
 
+# Every kind the manifests install, as plural.group so other operators' kinds never match; Configs last, after their dependents.
+operator_resources() {
+    local crd name
+    for crd in "${MANIFESTS}"/01-*.crd.yaml; do
+        name=$(grep -m1 '^  name:' "$crd" | awk '{print $2}')
+        [ "$name" = "configs.openobserve.ai" ] || echo "$name"
+    done
+    echo "configs.openobserve.ai"
+}
+
 # Function to uninstall the operator
 uninstall_operator() {
     echo -e "${YELLOW}Uninstalling OpenObserve Operator...${NC}"
@@ -286,45 +378,36 @@ uninstall_operator() {
     # Check for and remove finalizers from stuck resources
     echo -e "${YELLOW}Checking for stuck resources and removing finalizers...${NC}"
 
-    # Process each resource type
-    remove_finalizers_if_stuck "Alert" "alerts" "alert"
-    remove_finalizers_if_stuck "Pipeline" "pipelines" "pipeline"
-    remove_finalizers_if_stuck "Function" "functions" "function"
-    remove_finalizers_if_stuck "Destination" "destinations" "destination"
-    remove_finalizers_if_stuck "AlertTemplate" "alerttemplates" "alerttemplate"
-    remove_finalizers_if_stuck "Dashboard" "dashboards" "dashboard"
-    remove_finalizers_if_stuck "PrometheusRuleBinding" "prometheusrulebindings" "prometheusrulebinding"
-    remove_finalizers_if_stuck "Config" "configs" "config"
-
+    local resources resource_type
+    resources=$(operator_resources)
+    for resource_type in $resources; do
+        remove_finalizers_if_stuck "$resource_type" "$resource_type" "$resource_type"
+    done
 
     # Now delete all resources
     echo -e "${YELLOW}Deleting operator resources...${NC}"
-    kubectl delete -f manifests/04-webhook.yaml --ignore-not-found=true 2>/dev/null || true
-    kubectl delete -f manifests/03-deployment.yaml --ignore-not-found=true 2>/dev/null || true
-    kubectl delete -f manifests/02-configmap.yaml --ignore-not-found=true 2>/dev/null || true
-    kubectl delete -f manifests/02-rbac.yaml --ignore-not-found=true 2>/dev/null || true
+    kubectl delete -f ${MANIFESTS}/04-webhook.yaml --ignore-not-found=true 2>/dev/null || true
+    kubectl delete -f ${MANIFESTS}/03-deployment.yaml --ignore-not-found=true 2>/dev/null || true
+    kubectl delete -f ${MANIFESTS}/02-configmap.yaml --ignore-not-found=true 2>/dev/null || true
+    kubectl delete -f ${MANIFESTS}/06-secrets-write.yaml --ignore-not-found=true 2>/dev/null || true
+    kubectl delete -f ${MANIFESTS}/02-rbac.yaml --ignore-not-found=true 2>/dev/null || true
 
     # Try to delete all custom resources (with timeout to prevent hanging)
     echo -e "${YELLOW}Deleting custom resources...${NC}"
-    kubectl delete alerts --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
-    kubectl delete pipelines --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
-    kubectl delete functions --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
-    kubectl delete destinations --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
-    kubectl delete alerttemplates --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
-    kubectl delete dashboards --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
-    kubectl delete prometheusrulebindings --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
-    kubectl delete configs --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
+    for resource_type in $resources; do
+        kubectl delete "$resource_type" --all --all-namespaces --ignore-not-found=true --timeout=10s 2>/dev/null || true
+    done
 
     # Final check - if any resources still exist with finalizers, force remove them
     echo -e "${YELLOW}Final cleanup check...${NC}"
-    for resource_type in alerts pipelines functions destinations alerttemplates dashboards prometheusrulebindings configs; do
+    for resource_type in $resources; do
         remaining=$(kubectl get $resource_type --all-namespaces --no-headers 2>/dev/null | wc -l)
         if [ "$remaining" -gt 0 ]; then
             echo -e "${YELLOW}  Force removing remaining $resource_type resources...${NC}"
             kubectl get $resource_type --all-namespaces -o custom-columns=NAMESPACE:.metadata.namespace,NAME:.metadata.name --no-headers 2>/dev/null | \
             while read namespace name; do
                 if [ -n "$namespace" ] && [ -n "$name" ]; then
-                    kubectl patch ${resource_type%s} $name -n $namespace \
+                    kubectl patch "$resource_type" "$name" -n "$namespace" \
                         -p '{"metadata":{"finalizers":[]}}' --type=merge 2>/dev/null || true
                 fi
             done
@@ -333,14 +416,9 @@ uninstall_operator() {
 
     # Delete CRDs
     echo -e "${YELLOW}Deleting Custom Resource Definitions...${NC}"
-    kubectl delete -f manifests/01-o2configs.crd.yaml --ignore-not-found=true 2>/dev/null || true
-    kubectl delete -f manifests/01-o2alerts.crd.yaml --ignore-not-found=true 2>/dev/null || true
-    kubectl delete -f manifests/01-o2pipelines.crd.yaml --ignore-not-found=true 2>/dev/null || true
-    kubectl delete -f manifests/01-o2functions.crd.yaml --ignore-not-found=true 2>/dev/null || true
-    kubectl delete -f manifests/01-o2alerttemplates.crd.yaml --ignore-not-found=true 2>/dev/null || true
-    kubectl delete -f manifests/01-o2destinations.crd.yaml --ignore-not-found=true 2>/dev/null || true
-    kubectl delete -f manifests/01-o2dashboards.crd.yaml --ignore-not-found=true 2>/dev/null || true
-    kubectl delete -f manifests/01-o2prometheusrulebindings.crd.yaml --ignore-not-found=true 2>/dev/null || true
+    for crd in "${MANIFESTS}"/01-*.crd.yaml; do
+        kubectl delete -f "$crd" --ignore-not-found=true 2>/dev/null || true
+    done
 
     # Delete namespace (this will delete everything in it)
     echo -e "${YELLOW}Deleting namespace ${NAMESPACE}...${NC}"
@@ -370,52 +448,41 @@ deploy_operator() {
         echo -e "${YELLOW}Using custom image: ${IMAGE_REPO}:${IMAGE_TAG}${NC}"
         if [[ "$OSTYPE" == "darwin"* ]]; then
             # macOS
-            sed -i '' "s|image: .*|image: ${IMAGE_REPO}:${IMAGE_TAG}|" manifests/03-deployment.yaml
+            sed -i '' "s|image: .*|image: ${IMAGE_REPO}:${IMAGE_TAG}|" ${MANIFESTS}/03-deployment.yaml
         else
             # Linux
-            sed -i "s|image: .*|image: ${IMAGE_REPO}:${IMAGE_TAG}|" manifests/03-deployment.yaml
+            sed -i "s|image: .*|image: ${IMAGE_REPO}:${IMAGE_TAG}|" ${MANIFESTS}/03-deployment.yaml
         fi
     else
         # Use the image already defined in the deployment manifest
-        EXISTING_IMAGE=$(grep "image:" manifests/03-deployment.yaml | grep -v "#" | head -1 | awk '{print $2}')
+        EXISTING_IMAGE=$(grep "image:" ${MANIFESTS}/03-deployment.yaml | grep -v "#" | head -1 | awk '{print $2}')
         echo -e "${YELLOW}Using existing image from manifest: ${EXISTING_IMAGE}${NC}"
     fi
 
-    # Substitute NAMESPACE into manifests (repo files are hardcoded to o2operator)
-    for f in manifests/*.yaml; do
-        [ -f "$f" ] || continue
-        sed "s/namespace: o2operator/namespace: ${NAMESPACE}/g; s/name: o2operator/name: ${NAMESPACE}/g" "$f" > "$f.tmp" && mv "$f.tmp" "$f"
-    done
+    if [ -n "$PULL_POLICY" ]; then
+        sed "s|imagePullPolicy: .*|imagePullPolicy: ${PULL_POLICY}|" "${MANIFESTS}/03-deployment.yaml" > "${MANIFESTS}/03-deployment.yaml.tmp"
+        mv "${MANIFESTS}/03-deployment.yaml.tmp" "${MANIFESTS}/03-deployment.yaml"
+    fi
 
     # Apply namespace
     echo -e "${YELLOW}Creating namespace...${NC}"
-    kubectl apply ${DRY_RUN} -f manifests/00-namespace.yaml
+    kubectl apply ${DRY_RUN} -f ${MANIFESTS}/00-namespace.yaml
     echo -e "${GREEN}✓ Namespace created${NC}"
 
     # Apply CRDs
     echo -e "${YELLOW}Installing CRDs...${NC}"
-    kubectl apply ${DRY_RUN} -f manifests/01-o2configs.crd.yaml
-    kubectl apply ${DRY_RUN} -f manifests/01-o2alerts.crd.yaml
-    kubectl apply ${DRY_RUN} -f manifests/01-o2pipelines.crd.yaml
-    kubectl apply ${DRY_RUN} -f manifests/01-o2functions.crd.yaml
-    kubectl apply ${DRY_RUN} -f manifests/01-o2alerttemplates.crd.yaml
-    kubectl apply ${DRY_RUN} -f manifests/01-o2destinations.crd.yaml
-    kubectl apply ${DRY_RUN} -f manifests/01-o2dashboards.crd.yaml
-    kubectl apply ${DRY_RUN} -f manifests/01-o2prometheusrulebindings.crd.yaml
+    # Every CRD source file, so a new kind can never be left out of the install.
+    for crd in "${MANIFESTS}"/01-*.crd.yaml; do
+        kubectl apply ${DRY_RUN} -f "$crd"
+    done
     echo -e "${GREEN}✓ CRDs installed${NC}"
 
     # Wait for CRDs to be established
     if [ -z "$DRY_RUN" ]; then
         echo -e "${YELLOW}Waiting for CRDs to be established...${NC}"
-        kubectl wait --for condition=established --timeout=60s \
-            crd/configs.openobserve.ai \
-            crd/pipelines.openobserve.ai \
-            crd/alerts.openobserve.ai \
-            crd/functions.openobserve.ai \
-            crd/alerttemplates.openobserve.ai \
-            crd/destinations.openobserve.ai \
-            crd/dashboards.openobserve.ai \
-            crd/prometheusrulebindings.openobserve.ai
+        for crd in "${MANIFESTS}"/01-*.crd.yaml; do
+            kubectl wait --for condition=established --timeout=60s -f "$crd"
+        done
         echo -e "${GREEN}✓ CRDs are ready${NC}"
     else
         echo -e "${YELLOW}Skipping CRD wait (dry-run mode)${NC}"
@@ -423,12 +490,18 @@ deploy_operator() {
 
     # Apply RBAC
     echo -e "${YELLOW}Setting up RBAC...${NC}"
-    kubectl apply ${DRY_RUN} -f manifests/02-rbac.yaml
+    kubectl apply ${DRY_RUN} -f ${MANIFESTS}/02-rbac.yaml
+    if [ "$ENABLE_SECRET_WRITE" = "true" ]; then
+        kubectl apply ${DRY_RUN} -f ${MANIFESTS}/06-secrets-write.yaml
+        echo -e "${YELLOW}Secret writes bound (06-secrets-write.yaml): IncidentIntegration may store tokens in Secrets it owns${NC}"
+    fi
     echo -e "${GREEN}✓ RBAC configured${NC}"
 
     # Apply ConfigMap
     echo -e "${YELLOW}Applying ConfigMap...${NC}"
-    kubectl apply ${DRY_RUN} -f manifests/02-configmap.yaml
+    set_endpoint_policy
+    CONFIGMAP_RESULT=$(kubectl apply ${DRY_RUN} -f ${MANIFESTS}/02-configmap.yaml)
+    echo "${CONFIGMAP_RESULT}"
     echo -e "${GREEN}✓ ConfigMap applied${NC}"
 
     # Generate certificates if not skipped
@@ -442,13 +515,17 @@ deploy_operator() {
 
     # Apply webhook configuration
     echo -e "${YELLOW}Configuring webhooks...${NC}"
-    kubectl apply ${DRY_RUN} -f manifests/04-webhook.yaml
+    kubectl apply ${DRY_RUN} -f ${MANIFESTS}/04-webhook.yaml
     echo -e "${GREEN}✓ Webhooks configured${NC}"
 
     # Deploy operator
     echo -e "${YELLOW}Deploying operator...${NC}"
-    kubectl apply ${DRY_RUN} -f manifests/03-deployment.yaml
+    kubectl apply ${DRY_RUN} -f ${MANIFESTS}/03-deployment.yaml
     echo -e "${GREEN}✓ Operator deployed${NC}"
+    # The operator reads the ConfigMap only at start, so a changed ConfigMap needs new pods.
+    if [ -z "$DRY_RUN" ] && [[ "${CONFIGMAP_RESULT}" == *" configured"* ]]; then
+        kubectl rollout restart deployment/${OPERATOR_NAME} -n ${NAMESPACE}
+    fi
 
     # Wait for deployment to be ready
     if [ -z "$DRY_RUN" ]; then
@@ -484,6 +561,7 @@ deploy_operator() {
 # Main script
 main() {
     echo -e "${BLUE}=== OpenObserve Operator Deployment Script ===${NC}"
+    echo -e "${YELLOW}Notice: Helm (openobserve/o2-k8s-operator from https://charts.openobserve.ai) is the recommended install; deploy.sh and the plain manifests will be deprecated in a future release.${NC}"
 
     # Check prerequisites
     check_kubectl
@@ -495,6 +573,8 @@ main() {
         echo "Please run this script from the deploy directory"
         exit 1
     fi
+
+    render_namespace
 
     # Handle uninstall
     if [ "$UNINSTALL" == "true" ]; then

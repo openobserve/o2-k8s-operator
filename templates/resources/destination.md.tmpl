@@ -1,0 +1,60 @@
+---
+page_title: "Destination"
+subcategory: "Resources"
+description: |-
+  Alert destinations (HTTP, email, SNS) and pipeline destinations.
+---
+
+# Destination ({{ .Group }}/{{ .Version }})
+
+A `Destination` is either an **alert destination**, where notifications go,
+or a **pipeline destination**, where a pipeline's `remote_stream` node sends
+data. The operator records which one in `status.destinationCategory`.
+
+- Alert destinations: `type` is `http`, `email` or `sns`, with no
+  `destinationTypeName`. `template` is required and must exist (the built-in
+  `prebuilt_slack` and `prebuilt_email` work). `http` needs `url`;
+  `email` needs `emails`, SMTP configured on the server, and recipients that
+  are users of the organization (OpenObserve checks these when the operator
+  creates the destination, so they show in `Ready`, not at `kubectl apply`); `sns` needs `awsRegion`, `snsTopicArn` and
+  `actionId`.
+- Pipeline destinations: `type: http`, `destinationTypeName` set
+  (`openobserve`, `splunk`, `elasticsearch`, `datadog`, `dynatrace`,
+  `newrelic` or `custom`) and no `template`. The webhook checks the output
+  format and headers each service needs; see
+  [examples/destinations](../../examples/destinations/README.md#pipeline-destinations).
+
+`spec.name` is immutable. A destination cannot be deleted while an `Alert`
+uses it. A spec that still holds `REDACTED_BY_O2_EXPORT`, as `o2 export`
+writes header, metadata and URL credentials, is refused by the webhook and
+never written: the resource reports `UnresolvedCredentials` naming each field.
+`o2 apply` fills the placeholders from the server unless the URL's scheme,
+host, port or user name, or the SNS topic or region, changed, or TLS got
+weaker: `skipTlsVerify` turned on, or a URL `tls`, `ssl` or `sslmode`
+parameter lowered. Put the real credentials in the file to apply such a
+change.
+
+Deletion removes only what the last successful write created or adopted, in
+the organization and on the server (`status.organization`, `status.endpoint`)
+it was written to: a rejected adoption or organization move grants nothing,
+and after the `Config` points at another server the destination there is synced
+as a new one while the old server's is left in place. An organization change
+deletes the old organization's destination only when it was written there.
+
+Short names: {{ range $i, $n := .ShortNames }}{{ if $i }}, {{ end }}`{{ $n }}`{{ end }}. Scope: {{ .Scope }}.
+
+## Example Usage
+
+{{ example "examples/destinations/http-alert-destination.yaml" }}
+
+A pipeline destination that forwards to another OpenObserve:
+
+{{ example "examples/destinations/pipeline-openobserve-destination.yaml" }}
+
+## Spec
+
+{{ fields }}
+
+## Status
+
+{{ status }}

@@ -1,0 +1,33 @@
+# Enterprise: a disabled anomaly alert on the run's own logs stream, in the run's own alerts folder. Disabled, it is
+# neither trained nor run; the training window is the minimum and no retrain is scheduled.
+apiVersion: openobserve.ai/v1alpha1
+kind: Folder
+metadata:
+  name: __K__-folder-ent
+spec:
+  configRef:
+    name: __K__-config
+  type: alerts
+  name: __P___ent
+  description: o2e2e Enterprise kinds
+---
+apiVersion: openobserve.ai/v1alpha1
+kind: AnomalyAlert
+metadata:
+  name: __K__-anomaly
+spec:
+  configRef:
+    name: __K__-config
+  name: __P___anomaly
+  folderName: __P___ent
+  streamName: __P___logs
+  streamType: logs
+  detectionFunction: count
+  histogramInterval: 1h
+  scheduleInterval: 1h
+  detectionWindowSeconds: 7200
+  trainingWindowDays: 1
+  retrainIntervalDays: 0
+  alertEnabled: false
+  enabled: false
+  tags: [o2e2e]

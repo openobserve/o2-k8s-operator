@@ -1,0 +1,45 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: openobserve
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: openobserve}
+  template:
+    metadata:
+      labels: {app: openobserve}
+    spec:
+      containers:
+      - name: openobserve
+        image: __IMAGE__
+        env:
+        - {name: ZO_ROOT_USER_EMAIL, value: "__USER__"}
+        - {name: ZO_ROOT_USER_PASSWORD, value: "__PASS__"}
+        - {name: ZO_DATA_DIR, value: /data}
+        # The examples point at example.com hosts, which the SSRF guard refuses to resolve.
+        - {name: ZO_SKIP_SSRF_CHECKS, value: "true"}
+        # Email destinations are refused unless SMTP is configured; nothing is sent in the suite.
+        - {name: ZO_SMTP_ENABLED, value: "true"}
+        - {name: ZO_SMTP_HOST, value: localhost}
+        - {name: ZO_SMTP_FROM_EMAIL, value: alerts@example.com}
+        ports:
+        - containerPort: 5080
+        readinessProbe:
+          httpGet: {path: /healthz, port: 5080}
+          periodSeconds: 3
+        volumeMounts:
+        - {name: data, mountPath: /data}
+      volumes:
+      - name: data
+        emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: openobserve
+spec:
+  selector: {app: openobserve}
+  ports:
+  - port: 5080
+    targetPort: 5080

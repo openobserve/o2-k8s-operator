@@ -1,0 +1,28 @@
+# Both destinations point at example.com, so nothing can ever be delivered anywhere real.
+apiVersion: openobserve.ai/v1alpha1
+kind: Destination
+metadata:
+  name: __K__-dest
+spec:
+  configRef:
+    name: __K__-config
+  name: __P___dest
+  type: http
+  url: https://example.com/o2e2e/__P__
+  method: post
+  template: __P___tpl
+---
+apiVersion: openobserve.ai/v1alpha1
+kind: Destination
+metadata:
+  name: __K__-pdest
+spec:
+  configRef:
+    name: __K__-config
+  name: __P___pdest
+  type: http
+  destinationTypeName: custom
+  url: https://example.com/o2e2e/__P__/pipeline
+  method: post
+  outputFormat: json
+  skipTlsVerify: false

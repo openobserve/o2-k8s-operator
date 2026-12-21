@@ -1,0 +1,13 @@
+# Enterprise: a disabled incident integration; its token goes to a Secret the operator creates and owns.
+apiVersion: openobserve.ai/v1alpha1
+kind: IncidentIntegration
+metadata:
+  name: __K__-incident
+spec:
+  configRef:
+    name: __K__-config
+  name: __P___incident
+  sourceType: generic
+  enabled: false
+  tokenSecretRef:
+    name: __K__-incident-token
