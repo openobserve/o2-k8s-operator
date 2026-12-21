@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`kubectl get functions -o wide` no longer has a `Dependencies` column.** It was declared an integer but selected
+  the dependency objects, which the API server cannot print as a count, so it showed nothing useful. The
+  dependencies stay in `status.dependencies` (`kubectl get function <name> -o yaml`).
+
 ## [2.0.0] - 2026-12-21
 
 The operator is open source under the Apache License 2.0 and now works with

@@ -178,10 +178,6 @@ spec:
       type: string
       jsonPath: .status.conditions[?(@.type=="Ready")].status
       priority: 0
-    - name: Dependencies
-      type: integer
-      jsonPath: .status.dependencies[*]
-      priority: 1
     - name: Test
       type: boolean
       jsonPath: .spec.test.enabled
