@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-12-21
+
 ### Security
 
 - **A credentials Secret with an empty `username`, `password` or `token` is refused.** The key only had to be present,
