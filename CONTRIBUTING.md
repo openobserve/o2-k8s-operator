@@ -53,6 +53,9 @@ CI runs the same checks: build, vet, race tests, lint, generated-file drift for
 `make manifests` and `make docs`, chart parity against the chart repository's
 `main`, an image build, and the e2e suite with both `INSTALL_METHOD=helm` and
 `INSTALL_METHOD=manifests`.
+A pull request that changes only `docs/`, `templates/`, `skills/`, Markdown files,
+`LICENSE`, `NOTICE` or `.github/dependabot.yml` runs only the docs check; pushes to
+`main` run everything.
 
 - CRD schemas live in `manifests/01-*.crd.yaml` and must agree with the Go types
   in `api/v1`. Change both, then run `make manifests docs`: that regenerates the
