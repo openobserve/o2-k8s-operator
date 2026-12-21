@@ -85,6 +85,40 @@ func TestFleetConfigYAMLRestoreRefusesWeakerTLS(t *testing.T) {
 	}
 }
 
+func TestFleetConfigYAMLRestoreComparesTrustAndReferencesExactly(t *testing.T) {
+	server := strings.Replace(fleetTLSYAML, "      insecure: false\n", "      insecure: ${env:TLS_FLAG}\n", 1)
+	out, _, err := FleetConfigYAMLRedact(server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct{ name, from, to, field string }{
+		{"ca_file hyphen dropped", "/etc/ssl/ingest-ca.pem", "/etc/ssl/ingestca.pem", "exporters.otlphttp.tls.ca_file"},
+		{"ca_file case changed", "/etc/ssl/ingest-ca.pem", "/etc/ssl/Ingest-CA.pem", "exporters.otlphttp.tls.ca_file"},
+		{"ca_file hyphen to underscore", "/etc/ssl/ingest-ca.pem", "/etc/ssl/ingest_ca.pem", "exporters.otlphttp.tls.ca_file"},
+		{"insecure reference case changed", "${env:TLS_FLAG}", "${env:tls_flag}", "exporters.otlphttp.tls.insecure"},
+		{"insecure reference renamed", "${env:TLS_FLAG}", "${env:TLSFLAG}", "exporters.otlphttp.tls.insecure"},
+	}
+	for _, c := range cases {
+		file := strings.Replace(out, c.from, c.to, 1)
+		if file == out {
+			t.Fatalf("%s: the edit did not apply", c.name)
+		}
+		back, err := FleetConfigYAMLRestore(file, server)
+		if !namesField(err, c.field) {
+			t.Errorf("%s: the server's credentials must not be restored: %v", c.name, err)
+			continue
+		}
+		for _, secret := range fleetTLSSecrets {
+			if strings.Contains(back+err.Error(), secret) {
+				t.Errorf("%s leaked a credential", c.name)
+			}
+		}
+	}
+	if back, err := FleetConfigYAMLRestore(out, server); err != nil || !strings.Contains(back, strings.Repeat("H", 10)) {
+		t.Fatalf("an unchanged reference and CA path restore: %v", err)
+	}
+}
+
 func TestFleetConfigYAMLRestoreAllowsStrongerTLS(t *testing.T) {
 	server := strings.Replace(fleetTLSYAML, "      insecure: false\n      ca_file", "      insecure: true\n      ca_file", 1)
 	server = strings.Replace(server, "sslmode=verify-full", "sslmode=require", 1)

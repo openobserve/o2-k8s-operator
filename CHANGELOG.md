@@ -36,6 +36,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   browser step URL origin or cookie domain; the new `KeepDestinationSecrets` refuses a changed URL origin, SNS topic
   or region, fills only the withheld URL parts, and refuses a header or metadata value the server does not have.
   Errors name fields, never values.
+- **TLS settings are compared exactly before credentials are restored** (`pkg/openobserve`, used by `o2 apply`). The
+  TLS comparison lowercased values and dropped `-` and `_`, so a `ca_file` of `/etc/ingest-ca.pem` changed to
+  `/etc/ingestca.pem`, or an `insecure: ${env:TLS_FLAG}` changed to `${env:tls_flag}`, still had the server's
+  credentials restored although either can name another CA or setting. Values now match only byte for byte; only the
+  known boolean, mode and TLS version literals are read without case, and a version must be a TLS version literal
+  (a reference such as `${env:V12}` no longer reads as 1.2).
 - **Withheld credentials are never restored over weaker TLS** (`pkg/openobserve`, used by `o2 apply`). Restoring
   compared only the endpoint's origin, so a `FleetConfig` that kept its endpoint but set `tls.insecure: true` got the
   server's credentials, which then travelled in clear text or to an unverified peer. `FleetConfigYAMLRestore` now

@@ -36,7 +36,12 @@ A `FleetConfig` manages a collector configuration and publishes its versions.
   `ca_pem`, `ca`, `server_name_override` and the like) changed, added or
   removed. The whole document is compared, since a shared authenticator's
   token can go to any exporter; put the real credentials in the file to apply
-  such a change. Every document of multi-document YAML is checked. An `${env:...}` or `${file:...}` reference in an endpoint is
+  such a change. A TLS setting's value is compared byte for byte: a trust
+  anchor path or an `${env:...}` / `${file:...}` reference that differs only in
+  case, `-` or `_` counts as changed, and an unrecognised value (a reference
+  included) counts as weaker unless the server's value was already the
+  weakest. Only the known boolean, mode and TLS version literals are read
+  without case (`True`, `verify_full`, `TLSv1.2`). Every document of multi-document YAML is checked. An `${env:...}` or `${file:...}` reference in an endpoint is
   compared exactly (another variable can resolve to another host); only literal
   scheme and host text ignores case.
 - **Export redaction is classification-based, so review exported YAML before

@@ -1,6 +1,7 @@
 package openobserve
 
 import (
+	"regexp"
 	"sort"
 	"strings"
 
@@ -67,6 +68,9 @@ var transportModeRanks = map[string]int{"disable": 0, "disabled": 0, "false": 0,
 	"skipverify": 2, "true": 3, "on": 3, "yes": 3, "1": 3, "enable": 3, "enabled": 3, "verifyca": 3, "mandatory": 3, "ssl": 3, "tls": 3,
 	"starttls": 3, "verifyfull": 4, "verifyidentity": 4, "strict": 4}
 
+// transportVersion is a TLS version literal such as 1.2, TLSv1.2, tls1_2 or VersionTLS12; its last digit is the minor version.
+var transportVersion = regexp.MustCompile(`^(?i:versiontls|tls\s*v?|v)?1[._]?([0-3])$`)
+
 // transportWeakened reports whether changing the setting key (under parent) from the server's value to file's weakens transport security.
 func transportWeakened(key, parent, file string, fok bool, server string, sok bool) bool {
 	kind := transportClass(key, parent)
@@ -76,7 +80,8 @@ func transportWeakened(key, parent, file string, fok bool, server string, sok bo
 // weaker reports whether file's value, or its absence, is less safe than the server's; an unknown value counts as weaker.
 func (k transportKind) weaker(file string, fok bool, server string, sok bool) bool {
 	fok, sok = fok && !transportNull(file), sok && !transportNull(server)
-	if fok == sok && (!fok || transportKey(file) == transportKey(server)) {
+	// Values match only byte for byte: a path or ${env:...} reference that differs in case or punctuation can name another file or setting.
+	if fok == sok && (!fok || file == server) {
 		return false
 	}
 	if k == transportTrust {
@@ -147,14 +152,14 @@ func transportTrustKey(k string) bool {
 	return false
 }
 
-// transportKey lowercases a name or value and drops - and _, so insecure_skip_verify matches insecureSkipVerify and verify-full verify_full.
+// transportKey lowercases a setting name, or a mode looked up in transportModeRanks, and drops - and _; never use it to compare other values.
 func transportKey(k string) string {
 	return strings.NewReplacer("-", "", "_", "").Replace(strings.ToLower(strings.TrimSpace(k)))
 }
 
 // transportNull is a YAML null, which a collector reads as the setting left out.
 func transportNull(v string) bool {
-	switch transportKey(v) {
+	switch strings.ToLower(strings.TrimSpace(v)) {
 	case "", "null", "~":
 		return true
 	}
@@ -162,7 +167,7 @@ func transportNull(v string) bool {
 }
 
 func transportBool(v string) (bool, bool) {
-	switch transportKey(v) {
+	switch strings.ToLower(strings.TrimSpace(v)) {
 	case "true", "yes", "on", "1":
 		return true, true
 	case "false", "no", "off", "0":
@@ -183,22 +188,13 @@ func transportModeRank(v string) (int, bool) {
 	return r, ok
 }
 
-// transportVersionRank reads 1.2, TLSv1.2 or tls1_2 as 12; a value without digits is unknown.
+// transportVersionRank reads a TLS version literal as 10 plus its minor version (1.2 is 12); anything else, a reference included, is unknown.
 func transportVersionRank(v string) (int, bool) {
-	var digits strings.Builder
-	for _, c := range v {
-		if '0' <= c && c <= '9' {
-			digits.WriteRune(c)
-		}
-	}
-	if digits.Len() == 0 || digits.Len() > 3 {
+	m := transportVersion.FindStringSubmatch(strings.TrimSpace(v))
+	if m == nil {
 		return 0, false
 	}
-	n := 0
-	for _, c := range digits.String() {
-		n = n*10 + int(c-'0')
-	}
-	return n, true
+	return 10 + int(m[1][0]-'0'), true
 }
 
 // transportQueryChanges names the query parameters of file's URL that weaken TLS or change trust against server's URL at the same origin.
