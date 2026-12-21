@@ -181,4 +181,5 @@ the controller concurrency.
 | `IngestionTokenExists` | Names are never freed (no delete API): use a new name, or `spec.adopt: true` |
 | `SelfReference` | Do not manage the Config's own account; on delete, point the Config at another account first |
 | `TokenNotDisabled` (event) | The Config or its credentials Secret was deleted first; disable the token in OpenObserve |
+| `IntegrationNotDeleted` (event) | The Config or its credentials Secret was deleted first; delete the incident integration in OpenObserve |
 | Others | [identity.md](identity.md#reasons) |

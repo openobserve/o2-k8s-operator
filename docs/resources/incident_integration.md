@@ -42,7 +42,10 @@ open or join incidents.
   whose Secret was deleted, makes the server create the organization's
   built-in `default` integration when it has none.
 - A name that exists is reported as `IncidentIntegrationExists` until
-  `spec.adopt: true`. Deleting the resource deletes the integration.
+  `spec.adopt: true`. Deleting the resource deletes the integration, which
+  revokes its token. While the `Config` is not `Ready`, deletion waits; only a
+  deleted `Config` or credentials Secret lets the resource go without deleting
+  it, with a `Warning` event `IntegrationNotDeleted`.
 
 Short names: `o2incidentint`. Scope: Namespaced.
 

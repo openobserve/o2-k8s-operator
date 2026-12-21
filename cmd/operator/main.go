@@ -400,6 +400,7 @@ func main() {
 	if err = (&o2controller.IncidentIntegrationReconciler{
 		Client:         mgr.GetClient(),
 		Scheme:         mgr.GetScheme(),
+		Recorder:       mgr.GetEventRecorderFor("incidentintegration-controller"), //nolint:staticcheck // controllers use the record.EventRecorder interface
 		Concurrency:    incidentIntegrationConcurrency,
 		ResyncInterval: resyncInterval,
 	}).SetupWithManager(mgr); err != nil {

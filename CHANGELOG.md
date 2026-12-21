@@ -23,9 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   on removal once any sync had been attempted, even one OpenObserve refused; they now delete only after a successful
   create or update.
 - **Credentials are not released while their `Config` is unready.** Deleting an `IngestionToken`,
-  `OpenObserveServiceAccount` or `FleetToken` while its `Config` was `Ready=False` removed the finalizer and reported
-  `TokenDisabled` without calling OpenObserve, leaving the credential working. Deletion now waits; only a deleted
-  `Config` or credentials Secret releases it, with a `Warning` event `TokenNotDisabled` for an ingestion token.
+  `OpenObserveServiceAccount`, `FleetToken` or `IncidentIntegration` while its `Config` was `Ready=False` removed the
+  finalizer (an ingestion token also reported `TokenDisabled`) without calling OpenObserve, leaving the credential
+  working. Deletion now waits; only a deleted `Config` or credentials Secret releases it, with a `Warning` event
+  `TokenNotDisabled` for an ingestion token and `IntegrationNotDeleted` for an incident integration.
 - **A `FleetToken` keeps the token it issued.** A status write lost to a concurrent edit left the issued token
   unrecorded, the retry hit `TokenNameTaken` and deletion revoked nothing. The write is retried on a fresh read, a
   lost status is recovered from the owned Secret, and deletion also revokes the token that Secret names.

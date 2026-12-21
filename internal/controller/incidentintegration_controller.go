@@ -11,6 +11,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/record"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
@@ -27,6 +28,7 @@ const incidentIntegrationFinalizer = "openobserve.ai/incidentintegration-finaliz
 type IncidentIntegrationReconciler struct {
 	client.Client
 	Scheme         *runtime.Scheme
+	Recorder       record.EventRecorder
 	Concurrency    int
 	ResyncInterval time.Duration
 }
@@ -272,11 +274,24 @@ func (r *IncidentIntegrationReconciler) finalize(ctx context.Context, ii *o2oper
 		return ctrl.Result{}, nil
 	}
 	if ii.Status.IntegrationID != "" {
-		reason, err := remoteDelete(ctx, r.Client, ii.Spec.ConfigRef, ii.Namespace, ii.Spec.Org, "incident integration", func(o2 *openobserve.Client) error {
+		reached := false
+		reason, err := remoteRevoke(ctx, r.Client, ii.Spec.ConfigRef, ii.Namespace, ii.Spec.Org, "incident integration", func(o2 *openobserve.Client, _ string) error {
+			reached = true
 			return o2.DeleteIncidentIntegration(ctx, ii.Status.Organization, ii.Status.IntegrationID)
 		})
 		if err != nil {
 			return ctrl.Result{RequeueAfter: enterpriseRetry}, r.fail(ctx, ii, reason, err)
+		}
+		if !reached {
+			msg := fmt.Sprintf("incident integration %s was not deleted and its token still works: its Config or credentials Secret is gone; delete it in OpenObserve",
+				ii.Status.IntegrationID)
+			if r.Recorder != nil {
+				r.Recorder.Event(ii, "Warning", "IntegrationNotDeleted", msg)
+			}
+			readyCondition(&ii.Status.Conditions, ii.Generation, metav1.ConditionFalse, "NotDeleted", msg)
+			if err := r.Status().Update(ctx, ii); err != nil && !errors.IsConflict(err) && !errors.IsNotFound(err) {
+				return ctrl.Result{}, err
+			}
 		}
 	}
 	controllerutil.RemoveFinalizer(ii, incidentIntegrationFinalizer)

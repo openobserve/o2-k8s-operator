@@ -299,6 +299,51 @@ func TestIngestionTokenDeletedWithItsConfigGoneSaysItWasNotDisabled(t *testing.T
 	}
 }
 
+func TestIncidentIntegrationDeleteWaitsForAnUnreadyConfig(t *testing.T) {
+	ii, owned := syncedIntegration(map[string][]byte{"token": []byte("o2iat_one")})
+	k8s, o2 := driftFixture(t, map[string]http.HandlerFunc{
+		"DELETE /api/v2/default/incidents/integrations/I1": answer(`{}`),
+	}, ii, owned)
+	setConfigReady(t, k8s, metav1.ConditionFalse)
+	r := &IncidentIntegrationReconciler{Client: k8s, Scheme: k8s.Scheme()}
+	_ = deleteAndReconcile(t, k8s, &o2operator.OpenObserveIncidentIntegration{ObjectMeta: metav1.ObjectMeta{Name: "e1", Namespace: "ns"}}, r)
+	got := &o2operator.OpenObserveIncidentIntegration{}
+	if err := k8s.Get(context.Background(), entKey, got); err != nil || len(got.Finalizers) != 1 {
+		t.Fatalf("the integration and its token were not deleted, so the finalizer must stay: %v", err)
+	}
+	if methodCount(o2, "DELETE") != 0 {
+		t.Fatal("nothing can be deleted while the Config is not ready")
+	}
+	setConfigReady(t, k8s, metav1.ConditionTrue)
+	_, _ = r.Reconcile(context.Background(), ctrl.Request{NamespacedName: entKey})
+	if o2.count("DELETE", "/api/v2/default/incidents/integrations/I1") != 1 {
+		t.Fatal("once the Config is ready again the integration is deleted")
+	}
+	if err := k8s.Get(context.Background(), entKey, got); !apierrors.IsNotFound(err) {
+		t.Fatalf("the finalizer goes after the delete: %v", err)
+	}
+}
+
+func TestIncidentIntegrationDeletedWithItsConfigGoneSaysItWasNotDeleted(t *testing.T) {
+	ii, owned := syncedIntegration(map[string][]byte{"token": []byte("o2iat_one")})
+	k8s, o2 := driftFixture(t, nil, ii, owned)
+	if err := k8s.Delete(context.Background(), &o2operator.OpenObserveConfig{ObjectMeta: metav1.ObjectMeta{Name: "o2", Namespace: "ns"}}); err != nil {
+		t.Fatal(err)
+	}
+	rec := record.NewFakeRecorder(10)
+	_ = deleteAndReconcile(t, k8s, &o2operator.OpenObserveIncidentIntegration{ObjectMeta: metav1.ObjectMeta{Name: "e1", Namespace: "ns"}},
+		&IncidentIntegrationReconciler{Client: k8s, Scheme: k8s.Scheme(), Recorder: rec})
+	if err := k8s.Get(context.Background(), entKey, &o2operator.OpenObserveIncidentIntegration{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("with the Config gone the integration cannot be deleted, so the resource goes: %v", err)
+	}
+	if len(rec.Events) != 1 || o2.total() != 0 {
+		t.Fatalf("want one warning that the integration and its token remain, got %d events", len(rec.Events))
+	}
+	if ev := <-rec.Events; !strings.HasPrefix(ev, "Warning IntegrationNotDeleted") {
+		t.Fatalf("event = %q", ev)
+	}
+}
+
 func fleetTokenIssuer(t *testing.T) (client.Client, *driftO2) {
 	t.Helper()
 	var n atomic.Int32
