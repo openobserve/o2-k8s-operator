@@ -86,7 +86,8 @@ kubectl describe configs.openobserve.ai openobserve-account -n o2operator
   [Security](security.md).
 - **Secret problems**: the Secret must be in the `Config`'s namespace. With
   `key: token` it needs `username` and `token`; otherwise `username` and
-  `password`. `key` must be `token`, `username`, `password` or empty.
+  `password`. None of them may be empty. `key` must be `token`, `username`,
+  `password` or empty.
 - **`forbidden`** reading the Secret: Secret access was narrowed
   (`rbac.secretsClusterWide=false`) and this namespace is not granted.
 - **`authentication failed: invalid credentials`**: OpenObserve answered 401 or

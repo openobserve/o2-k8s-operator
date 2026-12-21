@@ -34,6 +34,8 @@ var (
 	ErrEndpointRefused = errors.New("endpoint refused by operator policy")
 	// ErrUnresolvedCredentials marks a credentials Secret that still holds the placeholder of an o2 export.
 	ErrUnresolvedCredentials = errors.New("still holds " + openobserve.SecretPlaceholder + " from o2 export")
+	// ErrEmptyCredentials marks a credentials Secret whose username, password or token is present but empty.
+	ErrEmptyCredentials = errors.New("empty")
 )
 
 // Policy is the operator-wide endpoint policy, set by the operator's administrator.
@@ -189,6 +191,9 @@ func ReadCredentials(ctx context.Context, c client.Reader, config *v1.OpenObserv
 		}
 		creds.Username, creds.Password = string(username), string(password)
 	}
+	if err := emptyCredentials(name, creds, config.Spec.CredentialsSecretRef.Key == "token"); err != nil {
+		return nil, err
+	}
 	if err := unresolvedCredentials(name, creds); err != nil {
 		return nil, err
 	}
@@ -214,6 +219,34 @@ func ReadCredentials(ctx context.Context, c client.Reader, config *v1.OpenObserv
 // IsUnresolvedCredentials reports whether err comes from a credentials Secret that holds an o2 export placeholder.
 func IsUnresolvedCredentials(err error) bool {
 	return errors.Is(err, ErrUnresolvedCredentials)
+}
+
+// IsEmptyCredentials reports whether err comes from a credentials Secret with an empty username, password or token.
+func IsEmptyCredentials(err error) bool {
+	return errors.Is(err, ErrEmptyCredentials)
+}
+
+// emptyCredentials refuses an empty username or secret, which would build a client that sends no Authorization header.
+func emptyCredentials(name string, creds *Credentials, token bool) error {
+	var keys []string
+	if creds.Username == "" {
+		keys = append(keys, "username")
+	}
+	switch {
+	case token && creds.Token == "":
+		keys = append(keys, "token")
+	case !token && creds.Password == "":
+		keys = append(keys, "password")
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	label, verb := "key", "is"
+	if len(keys) > 1 {
+		label, verb = "keys", "are"
+	}
+	return fmt.Errorf("credentialsSecretRef: Secret %s, %s %s %s %w: put the credential in the Secret; nothing is sent to OpenObserve until then",
+		name, label, strings.Join(keys, ", "), verb, ErrEmptyCredentials)
 }
 
 // unresolvedCredentials refuses credentials holding the export placeholder, naming the Secret's keys but never their values.

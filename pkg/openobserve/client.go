@@ -414,6 +414,49 @@ func (c *Client) doRequest(ctx context.Context, req *http.Request) (*http.Respon
 	if ctx == nil {
 		ctx = req.Context()
 	}
+	req, release := bindContext(ctx, req)
+	resp, err := c.doWithRetry(ctx, req)
+	if err != nil || resp == nil || resp.Body == nil {
+		release()
+		return resp, err
+	}
+	resp.Body = &releaseBody{ReadCloser: resp.Body, release: release}
+	return resp, nil
+}
+
+// bindContext sends req under ctx while keeping the request's own cancellation and deadline; release frees the link.
+func bindContext(ctx context.Context, req *http.Request) (*http.Request, func()) {
+	reqCtx := req.Context()
+	if reqCtx.Done() == nil || reqCtx.Done() == ctx.Done() {
+		return req.WithContext(ctx), func() {}
+	}
+	bound, cancel := context.WithCancelCause(ctx)
+	cancelDeadline := context.CancelFunc(func() {})
+	if deadline, ok := reqCtx.Deadline(); ok {
+		bound, cancelDeadline = context.WithDeadline(bound, deadline)
+	}
+	stop := context.AfterFunc(reqCtx, func() { cancel(context.Cause(reqCtx)) })
+	return req.WithContext(bound), func() {
+		stop()
+		cancelDeadline()
+		cancel(nil)
+	}
+}
+
+// releaseBody frees the request's context link once the caller closes the body, so reading it is never cut short.
+type releaseBody struct {
+	io.ReadCloser
+	release func()
+}
+
+func (b *releaseBody) Close() error {
+	err := b.ReadCloser.Close()
+	b.release()
+	return err
+}
+
+// doWithRetry is doRequest's loop: pacing, the send, and the 429 retries.
+func (c *Client) doWithRetry(ctx context.Context, req *http.Request) (*http.Response, error) {
 	c.SetAuthHeaders(req)
 
 	for attempt := 0; ; attempt++ {

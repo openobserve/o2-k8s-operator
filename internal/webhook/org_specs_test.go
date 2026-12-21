@@ -184,3 +184,15 @@ func TestFleetConfigDescriptionAndTokenFieldsAreFixed(t *testing.T) {
 		t.Fatal("a token rename must be refused")
 	}
 }
+
+func TestOrgWebhookOnePerOrganizationIgnoresTheDefaultPort(t *testing.T) {
+	port := &v1.OpenObserveConfig{ObjectMeta: metav1.ObjectMeta{Name: "o2", Namespace: "ns3", Annotations: map[string]string{orgWebhookConsentAnnotation: "org"}},
+		Spec: v1.OpenObserveConfigSpec{Endpoint: "https://o2.example.com:443", Organization: "default", CredentialsSecretRef: v1.SecretReference{Name: "creds"}}}
+	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "creds", Namespace: "ns3"}, Data: map[string][]byte{"username": []byte("u"), "password": []byte("p")}}
+	c := orgWebhookClient(t, settings("ns", "first", "o2"), port, secret)
+	v := orgValidatorFor(t, c, NewOrgSettingsValidator(c, true))
+	resp := v.Handle(context.Background(), orgRequest(t, admissionv1.Create, settings("ns3", "second", "o2"), nil))
+	if resp.Allowed || !strings.Contains(resp.Result.Message, "ns/first") {
+		t.Fatalf("https://o2.example.com:443 is the server of ns/first: %+v", resp.Result)
+	}
+}

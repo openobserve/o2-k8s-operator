@@ -282,3 +282,47 @@ func TestUnresolvedOutboundNamesARequestFieldWithoutASecret(t *testing.T) {
 		t.Fatalf("a resolved body without a placeholder must pass: %+v", b)
 	}
 }
+
+// emptyCredentials leaves the credentials Secret's password key present but empty.
+func emptyCredentials(t *testing.T, k8s client.Client) {
+	t.Helper()
+	sec := &corev1.Secret{}
+	if err := k8s.Get(context.Background(), types.NamespacedName{Namespace: "ns", Name: "creds"}, sec); err != nil {
+		t.Fatal(err)
+	}
+	sec.Data["password"] = []byte{}
+	if err := k8s.Update(context.Background(), sec); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestConfigWhoseSecretHasAnEmptyPasswordIsNeverContacted(t *testing.T) {
+	k8s, o2 := driftFixture(t, map[string]http.HandlerFunc{"GET /api/organizations": answer(orgsBody)})
+	emptyCredentials(t, k8s)
+	key := types.NamespacedName{Name: "o2", Namespace: "ns"}
+	_, _ = (&OpenObserveConfigReconciler{Client: k8s, Scheme: k8s.Scheme()}).Reconcile(context.Background(), ctrl.Request{NamespacedName: key})
+	got := &o2operator.OpenObserveConfig{}
+	_ = k8s.Get(context.Background(), key, got)
+	ready := meta.FindStatusCondition(got.Status.Conditions, "Ready")
+	if ready == nil || ready.Status != metav1.ConditionFalse || !strings.Contains(ready.Message, "credentialsSecretRef: Secret creds, key password is empty") {
+		t.Fatalf("Ready = %+v", ready)
+	}
+	if o2.total() != 0 {
+		t.Fatalf("an empty password reached OpenObserve: %+v", o2.calls)
+	}
+}
+
+func TestResourceOnAConfigWithAnEmptyPasswordKeepsItsFinalizer(t *testing.T) {
+	k8s, o2 := driftFixture(t, map[string]http.HandlerFunc{"GET /api/organizations": answer(orgsBody)}, newSynthetic(false), probeSecret())
+	emptyCredentials(t, k8s)
+	_, _ = reconcileSynthetic(t, k8s)
+	syn := &o2operator.OpenObserveSynthetic{}
+	_ = k8s.Get(context.Background(), syntheticKey, syn)
+	syn.Status = o2operator.OpenObserveSyntheticStatus{SyntheticID: "SYN1", Organization: "default"}
+	_ = k8s.Status().Update(context.Background(), syn)
+	_ = k8s.Delete(context.Background(), syn)
+	_, _ = reconcileSynthetic(t, k8s)
+	if err := k8s.Get(context.Background(), syntheticKey, syn); err != nil || o2.total() != 0 {
+		t.Fatalf("a delete without usable credentials must keep the resource and send nothing: %v, %+v", err, o2.calls)
+	}
+}
