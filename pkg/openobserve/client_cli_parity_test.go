@@ -146,24 +146,28 @@ func TestRawUpdateKeepsLargeIntegersExact(t *testing.T) {
 	ctx := context.Background()
 	v := int64(9007199254740993)
 	const big = `1700000000000000001`
-	calls := map[string]func() error{
-		"pipeline": func() error {
+	// Each request is checked right after it is sent, since got records only the last one.
+	calls := []struct {
+		name, want string
+		call       func() error
+	}{
+		{"pipeline", `"pipeline_id":"77"`, func() error {
 			return c.UpdatePipelineRaw(ctx, "org1", "77", &v, []byte(`{"name":"p","nodes":[{"data":{"ts":`+big+`}}]}`))
-		},
-		"dashboard": func() error {
+		}},
+		{"dashboard", `"dashboardId":"D1"`, func() error {
 			return c.UpdateDashboardRaw(ctx, "org1", "D1", "", "", []byte(`{"title":"x","tabs":[{"panels":[{"config":{"timestampNs":`+big+`}}]}]}`))
-		},
+		}},
 	}
-	for name, call := range calls {
-		if err := call(); err != nil {
-			t.Fatalf("%s: %v", name, err)
+	for _, tc := range calls {
+		if err := tc.call(); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
 		}
 		if !strings.Contains(got[2], big) {
-			t.Fatalf("%s: %s changed in the raw update: %s", name, big, got[2])
+			t.Fatalf("%s: %s changed in the raw update: %s", tc.name, big, got[2])
 		}
-	}
-	if !strings.Contains(got[2], `"dashboardId":"D1"`) {
-		t.Fatalf("dashboardId not set: %s", got[2])
+		if !strings.Contains(got[2], tc.want) {
+			t.Fatalf("%s: %s not set: %s", tc.name, tc.want, got[2])
+		}
 	}
 	if err := c.UpdatePipelineRaw(ctx, "org1", "77", &v, []byte(`{"name":"p"}`)); err != nil || !strings.Contains(got[2], `"version":9007199254740993`) {
 		t.Fatalf("pipeline version not exact: %v %s", err, got[2])
