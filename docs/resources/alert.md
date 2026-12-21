@@ -539,6 +539,7 @@ spec:
 | `status.conditions[].status` | string | yes |  |  |  |
 | `status.conditions[].type` | string | yes |  |  |  |
 | `status.deletionRetryCount` | integer |  |  |  | Tracks the number of deletion attempts. |
+| `status.endpoint` | string |  |  |  | Normalized Config endpoint of the server the alert was written to; deletion never reaches another server. |
 | `status.folderId` | string |  |  |  | Folder ID the alert was last synced into. |
 | `status.lastSyncTime` | string |  |  |  |  |
 | `status.observedGeneration` | integer (int64) |  |  |  |  |
@@ -554,7 +555,12 @@ spec:
   that the server did not keep is reported as condition `FieldsDropped=True`
   and a `Warning` event, without failing the sync.
 - Changing `folderName` or `folderId` moves the alert; it is not recreated.
-- On create, an alert with the same name in the target folder is adopted.
+- On create, an alert with the same name in the target folder is adopted. Its
+  ID is recorded only once the update is accepted, so deleting the resource
+  after a rejected adoption leaves the alert alone.
+- The alert is deleted only on the server it was written to
+  (`status.endpoint`); after the `Config` points at another server it is
+  synced there as a new alert and the old server's is left in place.
 - Changing the organization deletes the alert from the old organization and
   creates it in the new one.
 - Deprecated, still accepted with a webhook warning: `frequencyType: hours`

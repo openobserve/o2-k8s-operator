@@ -530,6 +530,9 @@ spec:
                 organization:
                   type: string
                   description: Organization where the alert was created
+                endpoint:
+                  type: string
+                  description: Normalized Config endpoint of the server the alert was written to; deletion never reaches another server
                 appliedOrg:
                   type: string
                   description: Unresolved org (spec.org or the config's) the alert was last synced for
@@ -664,6 +667,12 @@ spec:
                       observedGeneration:
                         type: integer
                         format: int64
+                organization:
+                  type: string
+                  description: Organization the template was last written to successfully
+                endpoint:
+                  type: string
+                  description: Normalized Config endpoint of the server the template was written to; deletion never reaches another server
                 lastSyncTime:
                   type: string
                   format: date-time
@@ -1602,7 +1611,10 @@ spec:
                         format: int64
                 organization:
                   type: string
-                  description: Organization where the destination was created
+                  description: Organization the destination was last written to successfully
+                endpoint:
+                  type: string
+                  description: Normalized Config endpoint of the server the destination was written to; deletion never reaches another server
                 lastSyncTime:
                   type: string
                   format: date-time
@@ -2899,6 +2911,9 @@ spec:
                 organization:
                   type: string
                   description: Organization where the function was created
+                endpoint:
+                  type: string
+                  description: Normalized Config endpoint of the server the function was written to; deletion never reaches another server
                 lastSyncTime:
                   type: string
                   format: date-time
@@ -4860,6 +4875,9 @@ spec:
                 organization:
                   type: string
                   description: Organization where the pipeline was created
+                endpoint:
+                  type: string
+                  description: Normalized Config endpoint of the server the pipeline was written to; deletion never reaches another server
                 lastSyncTime:
                   type: string
                   format: date-time
@@ -6151,6 +6169,9 @@ spec:
                 organization:
                   type: string
                   description: Organization identifier the stream lives in
+                endpoint:
+                  type: string
+                  description: Normalized Config endpoint of the server the stream was written to; deletion never reaches another server
                 adopted:
                   type: boolean
                   description: True when the stream existed before the resource and was taken over with spec.adopt

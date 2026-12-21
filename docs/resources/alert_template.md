@@ -23,6 +23,11 @@ afterwards. It needs OpenObserve v1.0.0 or later.
 
 `spec.name` is immutable: to rename a template, create a new resource and
 delete the old one. A template cannot be deleted while a `Destination` uses it.
+Deletion removes only what the last successful write created or adopted, in
+the organization and on the server (`status.organization`, `status.endpoint`)
+it was written to: a rejected adoption or organization move grants nothing,
+and after the `Config` points at another server the template there is synced as a
+new one while the old server's is left in place.
 
 Short names: `o2alerttemplate`, `alerttemplate`. Scope: Namespaced.
 
@@ -131,5 +136,7 @@ spec:
 | `status.conditions[].status` | string |  |  |  |  |
 | `status.conditions[].type` | string |  |  |  |  |
 | `status.deletionRetryCount` | integer |  |  |  | Tracks the number of deletion attempts. |
+| `status.endpoint` | string |  |  |  | Normalized Config endpoint of the server the template was written to; deletion never reaches another server. |
 | `status.lastSyncTime` | string |  |  |  |  |
 | `status.observedGeneration` | integer (int64) |  |  |  |  |
+| `status.organization` | string |  |  |  | Organization the template was last written to successfully. |

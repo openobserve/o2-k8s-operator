@@ -184,6 +184,13 @@ func (r *FunctionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 
 	log.Info("Resolved organization", "orgName", orgName, "orgIdentifier", org)
 
+	server := serverOf(config)
+	if function.Status.OpenObserveFunctionID != "" && !sameServer(function.Status.Endpoint, server) {
+		// The recorded function is on another server, which this client cannot reach; it is left there, not moved or deleted.
+		log.Info("Config points at another server; the function is synced there as a new one", "previousEndpoint", function.Status.Endpoint)
+		function.Status.OpenObserveFunctionID, function.Status.Endpoint = "", ""
+	}
+
 	// Check if organization has changed
 	orgChanged := function.Status.Organization != "" && function.Status.Organization != org
 	if orgChanged {
@@ -195,8 +202,8 @@ func (r *FunctionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 			oldClient := o2Client
 			log.Info("Deleting function from old organization",
 				"org", function.Status.Organization,
-				"functionName", function.Spec.Name)
-			if err := oldClient.DeleteFunction(ctx, function.Status.Organization, function.Spec.Name); err != nil {
+				"functionName", function.Status.OpenObserveFunctionID)
+			if err := oldClient.DeleteFunction(ctx, function.Status.Organization, function.Status.OpenObserveFunctionID); err != nil {
 				if !openobserve.IsNotFoundError(err) {
 					log.Error(err, "Failed to delete function from old organization", "org", function.Status.Organization)
 					// Continue with creation in new org even if deletion fails
@@ -264,7 +271,7 @@ func (r *FunctionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	}
 
 	// Check if function needs to be synced (created or updated)
-	needsSync := function.Status.OpenObserveFunctionID == "" || function.Status.ObservedGeneration != function.Generation ||
+	needsSync := function.Status.OpenObserveFunctionID == "" || function.Status.Endpoint == "" || function.Status.ObservedGeneration != function.Generation ||
 		resyncDue(function.Status.LastSyncTime, r.ResyncInterval)
 
 	if needsSync {
@@ -285,15 +292,12 @@ func (r *FunctionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 					}
 					return ctrl.Result{}, err
 				}
-				function.Status.OpenObserveFunctionID = function.Spec.Name
+				function.Status.OpenObserveFunctionID, function.Status.Endpoint = function.Spec.Name, server
 				r.setCondition(function, "Synced", metav1.ConditionTrue, "Created", "Function created in OpenObserve")
 			} else {
 				// Function already exists - adopt it and update
-				log.Info("Found existing function, adopting it", "functionName", function.Spec.Name)
-				function.Status.OpenObserveFunctionID = function.Spec.Name
-
-				// Update the function with current spec
-				log.Info("Updating existing function", "functionName", function.Spec.Name, "organization", org)
+				log.Info("Found existing function, adopting it", "functionName", function.Spec.Name, "organization", org)
+				// Its name is recorded only once the update is accepted, so deleting the resource meanwhile leaves it alone.
 				if err := o2Client.UpdateFunction(ctx, org, function.Spec.Name, function); err != nil {
 					log.Error(err, "Failed to update function in OpenObserve")
 					r.setCondition(function, "Ready", metav1.ConditionFalse, "UpdateFailed", err.Error())
@@ -303,6 +307,7 @@ func (r *FunctionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 					}
 					return ctrl.Result{}, err
 				}
+				function.Status.OpenObserveFunctionID, function.Status.Endpoint = function.Spec.Name, server
 				r.setCondition(function, "Synced", metav1.ConditionTrue, "Updated", "Function updated in OpenObserve")
 			}
 		} else {
@@ -317,6 +322,7 @@ func (r *FunctionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 				}
 				return ctrl.Result{}, err
 			}
+			function.Status.Endpoint = server
 			r.setCondition(function, "Synced", metav1.ConditionTrue, "Updated", "Function updated in OpenObserve")
 		}
 
@@ -388,23 +394,28 @@ func (r *FunctionReconciler) checkAndDeleteFunction(ctx context.Context, functio
 	if err != nil {
 		return fmt.Errorf("failed to create client: %w", err)
 	}
-
-	// Determine organization
-	orgName := function.Spec.Org
-	if orgName == "" {
-		orgName = config.Spec.Organization
-	}
-	if orgName == "" {
-		orgName = "default"
+	if !sameServer(function.Status.Endpoint, serverOf(config)) {
+		log.Info("The function was written to another server than the Config's, skipping external deletion", "endpoint", function.Status.Endpoint)
+		return nil
 	}
 
-	org, err := o2Client.ResolveOrgIdentifier(ctx, orgName)
-	if err != nil {
-		return fmt.Errorf("failed to resolve organization: %w", err)
+	// The organization and name last written successfully are deleted; the spec may already name another organization.
+	org, name := function.Status.Organization, function.Status.OpenObserveFunctionID
+	if org == "" {
+		orgName := function.Spec.Org
+		if orgName == "" {
+			orgName = config.Spec.Organization
+		}
+		if orgName == "" {
+			orgName = "default"
+		}
+		if org, err = o2Client.ResolveOrgIdentifier(ctx, orgName); err != nil {
+			return fmt.Errorf("failed to resolve organization: %w", err)
+		}
 	}
 
 	// Check for dependencies before deletion
-	deps, err := o2Client.GetFunctionDependencies(ctx, org, function.Spec.Name)
+	deps, err := o2Client.GetFunctionDependencies(ctx, org, name)
 	if err != nil {
 		log.Error(err, "Failed to check dependencies, proceeding with deletion")
 	} else if len(deps) > 0 {
@@ -418,21 +429,21 @@ func (r *FunctionReconciler) checkAndDeleteFunction(ctx context.Context, functio
 
 	// Delete the function
 	log.Info("Deleting function from OpenObserve",
-		"functionName", function.Spec.Name,
+		"functionName", name,
 		"organization", org)
 
-	if err := o2Client.DeleteFunction(ctx, org, function.Spec.Name); err != nil {
+	if err := o2Client.DeleteFunction(ctx, org, name); err != nil {
 		// If function doesn't exist, that's fine - consider it deleted
 		if strings.Contains(err.Error(), "not found") || strings.Contains(err.Error(), "404") {
 			log.Info("Function not found in OpenObserve, considering it already deleted",
-				"functionName", function.Spec.Name)
+				"functionName", name)
 			return nil
 		}
 
 		// If deletion fails due to dependencies (409 conflict)
 		if strings.Contains(err.Error(), "dependencies") {
 			log.Info("Function has dependencies that must be removed first",
-				"functionName", function.Spec.Name)
+				"functionName", name)
 			return fmt.Errorf("failed to delete function: %w", err)
 		}
 

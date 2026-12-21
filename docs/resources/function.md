@@ -21,6 +21,11 @@ and stores the function only once the current generation's test passed.
 
 `spec.name` is immutable. A function cannot be deleted while OpenObserve
 reports pipelines using it; `status.dependencies` lists them.
+Deletion removes only what the last successful write created or adopted, in
+the organization and on the server (`status.organization`, `status.endpoint`)
+it was written to: a rejected adoption or organization move grants nothing,
+and after the `Config` points at another server the function there is synced as a
+new one while the old server's is left in place.
 
 Short names: `o2function`, `o2func`. Scope: Namespaced.
 
@@ -145,6 +150,7 @@ spec:
 | `status.dependencies` | []object |  |  |  | List of dependencies for this function. |
 | `status.dependencies[].id` | string |  |  |  | Dependency ID. |
 | `status.dependencies[].name` | string |  |  |  | Dependency name. |
+| `status.endpoint` | string |  |  |  | Normalized Config endpoint of the server the function was written to; deletion never reaches another server. |
 | `status.lastError` | string |  |  |  | Last error encountered during reconciliation. |
 | `status.lastSyncTime` | string |  |  |  | Last time the function was synced with OpenObserve. |
 | `status.observedGeneration` | integer (int64) |  |  |  | Generation observed by the controller. |

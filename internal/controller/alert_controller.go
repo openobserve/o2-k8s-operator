@@ -182,6 +182,13 @@ func (r *AlertReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 
 	log.Info("Resolved organization", "orgName", orgName, "orgIdentifier", org)
 
+	server := serverOf(config)
+	if alert.Status.OpenObserveID != "" && !sameServer(alert.Status.Endpoint, server) {
+		// The recorded alert is on another server, which this client cannot reach; it is left there, not moved or deleted.
+		log.Info("Config points at another server; the alert is synced there as a new one", "previousEndpoint", alert.Status.Endpoint)
+		alert.Status.OpenObserveID, alert.Status.FolderID, alert.Status.Endpoint = "", "", ""
+	}
+
 	org, orgChanged := syncOrg(alert.Status.Organization, alert.Status.AppliedOrg, orgName, org)
 	if orgChanged {
 		log.Info("Organization changed, need to recreate alert",
@@ -230,7 +237,7 @@ func (r *AlertReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	// 2. Update if generation changed (spec was modified)
 	// The controller will reconcile based on ReconcileInterval (default 1 minute)
 	// External deletions will be detected during update (404 error)
-	needsSync := alert.Status.OpenObserveID == "" || alert.Status.ObservedGeneration != alert.Generation ||
+	needsSync := alert.Status.OpenObserveID == "" || alert.Status.Endpoint == "" || alert.Status.ObservedGeneration != alert.Generation ||
 		alert.Status.SloID != sloID || resyncDue(alert.Status.LastSyncTime, r.ResyncInterval)
 
 	if !needsSync {
@@ -256,14 +263,11 @@ func (r *AlertReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 
 			if existing != nil {
 				log.Info("Found existing alert, adopting it", "alertID", existing.AlertID, "alertName", alert.Spec.Name)
-				alert.Status.OpenObserveID = existing.AlertID
-				alert.Status.FolderID = folderID
-
-				log.Info("Updating adopted alert", "alertID", existing.AlertID, "organization", org)
 				if err := o2Client.UpdateAlert(ctx, org, existing.AlertID, alert); err != nil {
-					// The ID is kept but the generation is not marked observed, so the next reconcile retries the update.
+					// Its ID is recorded only once the update is accepted, so deleting the resource meanwhile leaves it alone.
 					return r.failSync(ctx, alert, "UpdateFailed", err)
 				}
+				alert.Status.OpenObserveID, alert.Status.FolderID, alert.Status.Endpoint = existing.AlertID, folderID, server
 				alert.Status.LastSyncTime = &metav1.Time{Time: metav1.Now().Time}
 				alert.Status.ObservedGeneration = alert.Generation
 				r.setCondition(alert, "Ready", metav1.ConditionTrue, "Synced", "Adopted existing alert in OpenObserve")
@@ -293,8 +297,7 @@ func (r *AlertReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 				if alertID == "" {
 					alertID = alert.Spec.Name // Fallback to using the name as ID
 				}
-				alert.Status.OpenObserveID = alertID
-				alert.Status.FolderID = folderID
+				alert.Status.OpenObserveID, alert.Status.FolderID, alert.Status.Endpoint = alertID, folderID, server
 				alert.Status.LastSyncTime = &metav1.Time{Time: metav1.Now().Time}
 				alert.Status.ObservedGeneration = alert.Generation
 				r.setCondition(alert, "Ready", metav1.ConditionTrue, "Synced", "Alert created successfully in OpenObserve")
@@ -346,7 +349,7 @@ func (r *AlertReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 					if alertID == "" {
 						alertID = alert.Spec.Name // Fallback to using the name as ID
 					}
-					alert.Status.OpenObserveID = alertID
+					alert.Status.OpenObserveID, alert.Status.Endpoint = alertID, server
 					alert.Status.LastSyncTime = &metav1.Time{Time: metav1.Now().Time}
 					alert.Status.ObservedGeneration = alert.Generation
 					r.setCondition(alert, "Ready", metav1.ConditionTrue, "Synced", "Alert recreated successfully in OpenObserve")
@@ -371,6 +374,7 @@ func (r *AlertReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 				}
 			} else {
 				// Update successful
+				alert.Status.Endpoint = server
 				alert.Status.LastSyncTime = &metav1.Time{Time: metav1.Now().Time}
 				alert.Status.ObservedGeneration = alert.Generation
 				r.setCondition(alert, "Ready", metav1.ConditionTrue, "Synced", "Alert updated successfully in OpenObserve")
@@ -544,6 +548,11 @@ func (r *AlertReconciler) deleteExternalAlert(ctx context.Context, alert *o2oper
 	}
 	if orgName == "" {
 		orgName = "default"
+	}
+
+	if !sameServer(alert.Status.Endpoint, serverOf(config)) {
+		log.Info("The alert was written to another server than the Config's, skipping deletion", "endpoint", alert.Status.Endpoint)
+		return nil
 	}
 
 	// The org the alert was synced into is authoritative; re-resolving the name could point elsewhere.

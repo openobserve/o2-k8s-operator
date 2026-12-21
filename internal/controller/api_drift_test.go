@@ -54,8 +54,8 @@ func (f *driftO2) find(method, path string) []driftCall {
 	return out
 }
 
-// driftFixture builds a fake cluster with a Ready Config pointing at a fake OpenObserve
-func driftFixture(t *testing.T, handlers map[string]http.HandlerFunc, objs ...client.Object) (client.Client, *driftO2) {
+// driftServer starts a fake OpenObserve that answers from handlers and records every call
+func driftServer(t *testing.T, handlers map[string]http.HandlerFunc) (*driftO2, string) {
 	t.Helper()
 	o2 := &driftO2{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -72,6 +72,13 @@ func driftFixture(t *testing.T, handlers map[string]http.HandlerFunc, objs ...cl
 		http.NotFound(w, r)
 	}))
 	t.Cleanup(srv.Close)
+	return o2, srv.URL
+}
+
+// driftFixture builds a fake cluster with a Ready Config pointing at a fake OpenObserve
+func driftFixture(t *testing.T, handlers map[string]http.HandlerFunc, objs ...client.Object) (client.Client, *driftO2) {
+	t.Helper()
+	o2, url := driftServer(t, handlers)
 
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
@@ -79,7 +86,7 @@ func driftFixture(t *testing.T, handlers map[string]http.HandlerFunc, objs ...cl
 	config := &o2operator.OpenObserveConfig{
 		ObjectMeta: metav1.ObjectMeta{Name: "o2", Namespace: "ns"},
 		Spec: o2operator.OpenObserveConfigSpec{
-			Endpoint:             srv.URL,
+			Endpoint:             url,
 			Organization:         "default",
 			CredentialsSecretRef: o2operator.SecretReference{Name: "creds"},
 		},
@@ -452,8 +459,8 @@ func TestAdoptedAlertUpdateFailureIsRetried(t *testing.T) {
 	}
 	got := &o2operator.OpenObserveAlert{}
 	_ = k8s.Get(context.Background(), key, got)
-	if got.Status.OpenObserveID != "A1" || got.Status.ObservedGeneration == got.Generation {
-		t.Fatalf("a failed adoption must keep the ID but not mark the generation observed: %+v", got.Status)
+	if got.Status.OpenObserveID != "" || got.Status.ObservedGeneration == got.Generation {
+		t.Fatalf("a failed adoption must neither record the ID nor mark the generation observed: %+v", got.Status)
 	}
 
 	failPut = false
@@ -461,8 +468,8 @@ func TestAdoptedAlertUpdateFailureIsRetried(t *testing.T) {
 		t.Fatalf("retry: %v", err)
 	}
 	_ = k8s.Get(context.Background(), key, got)
-	if got.Status.ObservedGeneration != got.Generation {
-		t.Fatalf("the retried update must mark the generation observed: %+v", got.Status)
+	if got.Status.OpenObserveID != "A1" || got.Status.ObservedGeneration != got.Generation {
+		t.Fatalf("the retried adoption must record the ID and mark the generation observed: %+v", got.Status)
 	}
 }
 

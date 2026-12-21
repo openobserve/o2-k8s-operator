@@ -199,37 +199,22 @@ func (r *DestinationReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 
 	log.Info("Resolved organization", "orgName", orgName, "orgIdentifier", org)
 
-	// Check if organization has changed
+	// Only a successful write records the organization and server; nothing else is this resource's to move or delete.
+	server := serverOf(config)
+	if destination.Status.ObservedGeneration == 0 || !sameServer(destination.Status.Endpoint, server) {
+		forgetDestinationTarget(destination)
+	}
 	orgChanged := destination.Status.Organization != "" && destination.Status.Organization != org
 	if orgChanged {
-		log.Info("Organization changed, need to recreate destination",
-			"oldOrg", destination.Status.Organization,
-			"newOrg", org)
-		// Delete from old organization if destination exists
-		oldClient := o2Client
-		log.Info("Deleting destination from old organization",
-			"org", destination.Status.Organization,
-			"destinationName", destination.Spec.Name)
-		if err := oldClient.DeleteDestination(ctx, destination.Status.Organization, destination.Spec.Name); err != nil {
+		log.Info("Organization changed, deleting the destination from the old organization",
+			"oldOrg", destination.Status.Organization, "newOrg", org, "destinationName", destination.Spec.Name)
+		if err := o2Client.DeleteDestination(ctx, destination.Status.Organization, destination.Spec.Name); err != nil {
 			if !openobserve.IsNotFoundError(err) {
 				log.Error(err, "Failed to delete destination from old organization", "org", destination.Status.Organization)
 				// Continue with creation in new org even if deletion fails
 			}
 		}
-		// Reset observed generation to force recreation
-		destination.Status.ObservedGeneration = 0
-		destination.Status.Organization = org
-	}
-
-	// Update organization in status if not set
-	if destination.Status.Organization == "" {
-		destination.Status.Organization = org
-		log.Info("Setting initial organization in status", "org", org)
-		// Save the status immediately so it persists for next reconciliation
-		if err := r.Status().Update(ctx, destination); err != nil {
-			log.Error(err, "Failed to update status with initial organization")
-			return ctrl.Result{}, err
-		}
+		forgetDestinationTarget(destination)
 	}
 
 	// Log if this is an alert destination with a template
@@ -239,7 +224,7 @@ func (r *DestinationReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	}
 
 	// Check if destination needs to be synced (created or updated)
-	needsSync := destination.Status.ObservedGeneration != destination.Generation || orgChanged ||
+	needsSync := destination.Status.ObservedGeneration != destination.Generation || orgChanged || destination.Status.Endpoint == "" ||
 		resyncDue(destination.Status.LastSyncTime, r.ResyncInterval)
 
 	if needsSync {
@@ -307,6 +292,7 @@ func (r *DestinationReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 
 		// Update status to reflect successful sync
 		r.setCondition(destination, "Ready", metav1.ConditionTrue, "Synced", fmt.Sprintf("Destination synced successfully as %s destination", category))
+		destination.Status.Organization, destination.Status.Endpoint = org, server
 		destination.Status.ObservedGeneration = destination.Generation
 		destination.Status.LastSyncTime = &metav1.Time{Time: metav1.Now().Time}
 
@@ -439,21 +425,26 @@ func (r *DestinationReconciler) deleteExternalDestination(ctx context.Context, d
 		// Consider this non-fatal during deletion
 		return nil
 	}
-
-	// Determine the organization
-	orgName := destination.Spec.Org
-	if orgName == "" {
-		orgName = config.Spec.Organization
-	}
-	if orgName == "" {
-		orgName = "default"
-	}
-
-	org, err := o2Client.ResolveOrgIdentifier(ctx, orgName)
-	if err != nil {
-		log.Error(err, "Failed to resolve organization during deletion")
-		// Consider this non-fatal during deletion
+	if !sameServer(destination.Status.Endpoint, serverOf(config)) {
+		log.Info("The destination was written to another server than the Config's, skipping external deletion", "endpoint", destination.Status.Endpoint)
 		return nil
+	}
+
+	// The organization last written successfully is the one deleted from; the spec may already name another.
+	org := destination.Status.Organization
+	if org == "" {
+		orgName := destination.Spec.Org
+		if orgName == "" {
+			orgName = config.Spec.Organization
+		}
+		if orgName == "" {
+			orgName = "default"
+		}
+		if org, err = o2Client.ResolveOrgIdentifier(ctx, orgName); err != nil {
+			log.Error(err, "Failed to resolve organization during deletion")
+			// Consider this non-fatal during deletion
+			return nil
+		}
 	}
 
 	// Delete the destination from OpenObserve
@@ -472,6 +463,12 @@ func (r *DestinationReconciler) deleteExternalDestination(ctx context.Context, d
 
 	log.Info("Successfully deleted destination from OpenObserve", "destination", destination.Spec.Name)
 	return nil
+}
+
+// forgetDestinationTarget drops the recorded target, so the next successful write records a new one.
+func forgetDestinationTarget(destination *o2operator.OpenObserveDestination) {
+	destination.Status.ObservedGeneration = 0
+	destination.Status.Organization, destination.Status.Endpoint = "", ""
 }
 
 func (r *DestinationReconciler) setCondition(destination *o2operator.OpenObserveDestination, conditionType string, status metav1.ConditionStatus, reason, message string) {

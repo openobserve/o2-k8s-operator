@@ -87,9 +87,13 @@ type OpenObserveDestinationStatus struct {
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 
-	// Organization is the organization where the destination was created
+	// Organization is the organization the destination was last written to successfully
 	// +optional
 	Organization string `json:"organization,omitempty"`
+
+	// Endpoint is the normalized Config endpoint of the server the destination was written to; deletion never reaches another server
+	// +optional
+	Endpoint string `json:"endpoint,omitempty"`
 
 	// LastSyncTime is when the destination was last synced
 	// +optional

@@ -152,6 +152,13 @@ func (r *PrometheusRuleBindingReconciler) Reconcile(ctx context.Context, req ctr
 	}
 	// The old organization's alerts go only once the new one's desired set is known, so a failed read changes nothing.
 	if previousOrg != "" && previousOrg != s.org {
+		if !s.pruneSafe || len(s.failures) > 0 {
+			// A zero selection or an untranslated rule would lose its alert, so the move waits and the old organization stays.
+			r.setReady(binding, metav1.ConditionFalse, "OrgChangeWaiting", fmt.Sprintf("the organization changed from %s to %s, "+
+				"but %d PrometheusRule objects are selected and %d rules failed to translate for %s; the alerts in %s are kept "+
+				"until the selection is non-empty and every rule translates", previousOrg, s.org, s.selected, len(s.failures), s.org, previousOrg))
+			return r.finish(ctx, binding, nil, nil)
+		}
 		if err := r.deleteOwned(ctx, s.o2, previousOrg, binding); err != nil {
 			r.setReady(binding, metav1.ConditionFalse, "OrgChangeFailed", err.Error())
 			return r.finish(ctx, binding, nil, err)

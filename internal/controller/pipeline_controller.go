@@ -179,6 +179,13 @@ func (r *PipelineReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 
 	log.Info("Resolved organization", "orgName", orgName, "orgIdentifier", org)
 
+	server := serverOf(config)
+	if pipeline.Status.OpenObservePipelineID != "" && !sameServer(pipeline.Status.Endpoint, server) {
+		// The recorded pipeline is on another server, which this client cannot reach; it is left there, not moved or deleted.
+		log.Info("Config points at another server; the pipeline is synced there as a new one", "previousEndpoint", pipeline.Status.Endpoint)
+		pipeline.Status.OpenObservePipelineID, pipeline.Status.Endpoint = "", ""
+	}
+
 	// Check if organization has changed
 	orgChanged := pipeline.Status.Organization != "" && pipeline.Status.Organization != org
 	if orgChanged {
@@ -215,7 +222,7 @@ func (r *PipelineReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	}
 
 	// Check if pipeline needs to be synced (created or updated)
-	needsSync := pipeline.Status.OpenObservePipelineID == "" || pipeline.Status.ObservedGeneration != pipeline.Generation ||
+	needsSync := pipeline.Status.OpenObservePipelineID == "" || pipeline.Status.Endpoint == "" || pipeline.Status.ObservedGeneration != pipeline.Generation ||
 		resyncDue(pipeline.Status.LastSyncTime, r.ResyncInterval)
 
 	if needsSync {
@@ -252,13 +259,7 @@ func (r *PipelineReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 			// Pipeline already exists in OpenObserve - UPDATE it (or sync our status)
 			log.Info("Pipeline already exists in OpenObserve", "pipeline", pipeline.Spec.Name, "pipelineID", existingPipelineID, "version", existingVersion)
 
-			// Update our status to reflect the existing pipeline
-			if pipeline.Status.OpenObservePipelineID == "" {
-				log.Info("Syncing status with existing pipeline", "pipelineID", existingPipelineID)
-				pipeline.Status.OpenObservePipelineID = existingPipelineID
-			}
-
-			// Now update the pipeline configuration
+			// An adopted pipeline's ID is recorded only once the update is accepted, so deleting the resource meanwhile leaves it alone.
 			err = o2Client.UpdatePipeline(ctx, org, existingPipelineID, existingVersion, pipeline)
 			if err != nil {
 				log.Error(err, "Failed to update pipeline in OpenObserve")
@@ -312,6 +313,7 @@ func (r *PipelineReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 			pipeline.Status.OpenObservePipelineID = pipeline.Spec.Name
 		}
 
+		pipeline.Status.Endpoint = server
 		pipeline.Status.LastSyncTime = &metav1.Time{Time: metav1.Now().Time}
 		pipeline.Status.ObservedGeneration = pipeline.Generation
 		pipeline.Status.LastError = ""
@@ -438,6 +440,10 @@ func (r *PipelineReconciler) deleteExternalPipeline(ctx context.Context, pipelin
 	if err != nil {
 		log.Error(err, "Failed to create client for deletion, skipping")
 		// Don't block deletion if we can't create client
+		return nil
+	}
+	if !sameServer(pipeline.Status.Endpoint, serverOf(config)) {
+		log.Info("The pipeline was written to another server than the Config's, skipping deletion", "endpoint", pipeline.Status.Endpoint)
 		return nil
 	}
 

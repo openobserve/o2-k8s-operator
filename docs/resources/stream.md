@@ -24,10 +24,14 @@ original-data and log-pattern switches.
   over silently: the resource reports `Ready=False` with reason `StreamExists`
   until `spec.adopt: true` is set. An adopted stream is changed only in the
   settings its spec sets.
-- The stream the resource owns is the organization and name in its status. If
-  the `Config`'s organization changes, a stream that already exists in the new
-  organization is reported as `StreamExists` too, and the status keeps naming
-  the old stream, so `deletionPolicy: Delete` never reaches the other one.
+- The stream the resource owns is the server, organization and name in its
+  status (`status.endpoint`, `status.organization`, `status.effectiveName`). If
+  the `Config`'s organization or endpoint changes, a stream that already exists
+  in the new place is reported as `StreamExists` too, and the status keeps
+  naming the old stream, so `deletionPolicy: Delete` never reaches the other
+  one. An adopted stream is recorded only once its settings write succeeds.
+  Deleting the resource after the `Config` moved to another server leaves the
+  stream on the old server in place.
 - `spec.deletionPolicy` decides what deleting the resource does: `Retain`
   (default) leaves the stream, its settings and its data in OpenObserve;
   `Delete` deletes the stream and all its data. OpenObserve deletes streams in
@@ -137,6 +141,7 @@ spec:
 | `status.conditions[].status` | string | yes |  |  |  |
 | `status.conditions[].type` | string | yes |  |  |  |
 | `status.effectiveName` | string |  |  |  | Name OpenObserve stored the stream under; set once the operator manages the stream. |
+| `status.endpoint` | string |  |  |  | Normalized Config endpoint of the server the stream was written to; deletion never reaches another server. |
 | `status.lastSyncTime` | string |  |  |  |  |
 | `status.observedGeneration` | integer (int64) |  |  |  |  |
 | `status.organization` | string |  |  |  | Organization identifier the stream lives in. |

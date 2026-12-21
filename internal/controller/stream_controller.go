@@ -55,15 +55,16 @@ func (r *StreamReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 		}
 	}
 
-	c, org, reason, err := r.connect(ctx, stream)
+	c, org, server, reason, err := r.connect(ctx, stream)
 	if err != nil {
 		return ctrl.Result{}, r.fail(ctx, stream, reason, err)
 	}
 	s := stream.Spec
-	// Ownership is the organization and name the operator recorded; a changed target is another stream until adopted.
-	managed := stream.Status.EffectiveName == s.Name && stream.Status.Organization == org
-	if managed && meta.IsStatusConditionTrue(stream.Status.Conditions, "Ready") && stream.Status.ObservedGeneration == stream.Generation &&
-		!resyncDue(stream.Status.LastSyncTime, r.ResyncInterval) {
+	// Ownership is the server, organization and name the operator recorded; a changed target is another stream until adopted.
+	managed := stream.Status.EffectiveName == s.Name && stream.Status.Organization == org && sameServer(stream.Status.Endpoint, server)
+	// A status from before endpoints were recorded is synced once so its server is recorded.
+	if managed && stream.Status.Endpoint != "" && meta.IsStatusConditionTrue(stream.Status.Conditions, "Ready") &&
+		stream.Status.ObservedGeneration == stream.Generation && !resyncDue(stream.Status.LastSyncTime, r.ResyncInterval) {
 		return resyncResult(r.ResyncInterval), nil
 	}
 
@@ -92,8 +93,10 @@ func (r *StreamReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 		case !managed:
 			adopted = true
 		}
-		// Recorded at once so a failure below cannot make the operator's own stream look like a foreign one.
-		stream.Status.EffectiveName, stream.Status.Organization, stream.Status.Adopted = s.Name, org, adopted
+		if err == nil {
+			// Recorded at once so a failure below cannot make the operator's own stream look like a foreign one.
+			stream.Status.EffectiveName, stream.Status.Organization, stream.Status.Endpoint, stream.Status.Adopted = s.Name, org, server, adopted
+		}
 		if current, err = c.GetStreamDetails(ctx, org, s.StreamType, s.Name); err != nil || current == nil {
 			if err == nil {
 				err = fmt.Errorf("stream %s was created but cannot be read back yet", s.Name)
@@ -101,14 +104,14 @@ func (r *StreamReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 			return ctrl.Result{}, r.fail(ctx, stream, "LookupFailed", err)
 		}
 	}
-	stream.Status.EffectiveName, stream.Status.Organization, stream.Status.Adopted = current.Name, org, adopted
-
 	update, changed := openobserve.StreamSettingsDelta(&stream.Spec, &current.Settings)
 	if len(changed) > 0 {
 		if err := c.UpdateStreamSettings(ctx, org, s.StreamType, s.Name, update); err != nil {
 			return ctrl.Result{}, r.fail(ctx, stream, "SettingsFailed", err)
 		}
 	}
+	// An adopted stream becomes this resource's only once its settings write is accepted.
+	stream.Status.EffectiveName, stream.Status.Organization, stream.Status.Endpoint, stream.Status.Adopted = current.Name, org, server, adopted
 
 	stream.Status.ObservedGeneration = stream.Generation
 	stream.Status.LastSyncTime = &metav1.Time{Time: time.Now()}
@@ -132,13 +135,16 @@ func (r *StreamReconciler) finalize(ctx context.Context, stream *o2operator.Open
 		return ctrl.Result{}, nil
 	}
 	if stream.Spec.DeletionPolicy == "Delete" && stream.Status.EffectiveName != "" {
-		c, org, reason, err := r.connect(ctx, stream)
+		c, org, server, reason, err := r.connect(ctx, stream)
 		switch {
 		case err != nil && keepForDelete(err, reason):
 			// Without the grant or the organization the stream cannot be deleted, so the resource is kept rather than orphaning it.
 			return ctrl.Result{RequeueAfter: streamRetry}, r.fail(ctx, stream, reason, err)
 		case err != nil:
 			log.FromContext(ctx).Info("Config unavailable; removing the finalizer without deleting the stream", "error", err.Error())
+		case !sameServer(stream.Status.Endpoint, server):
+			log.FromContext(ctx).Info("The stream was written to another server than the Config's; removing the finalizer without deleting it",
+				"endpoint", stream.Status.Endpoint)
 		default:
 			if stream.Status.Organization != "" {
 				org = stream.Status.Organization
@@ -153,15 +159,15 @@ func (r *StreamReconciler) finalize(ctx context.Context, stream *o2operator.Open
 	return ctrl.Result{}, r.Update(ctx, stream)
 }
 
-// connect resolves the Config, client and organization; the reason names what failed.
-func (r *StreamReconciler) connect(ctx context.Context, stream *o2operator.OpenObserveStream) (*openobserve.Client, string, string, error) {
+// connect resolves the Config, client, organization and server; the reason names what failed.
+func (r *StreamReconciler) connect(ctx context.Context, stream *o2operator.OpenObserveStream) (*openobserve.Client, string, string, string, error) {
 	config, err := resolveReadyConfig(ctx, r.Client, stream.Spec.ConfigRef, stream.Namespace)
 	if err != nil {
-		return nil, "", configErrorReason(err), err
+		return nil, "", "", configErrorReason(err), err
 	}
 	c, err := newClientFromConfig(ctx, r.Client, config)
 	if err != nil {
-		return nil, "", credentialsReason(err, "ClientError"), err
+		return nil, "", "", credentialsReason(err, "ClientError"), err
 	}
 	orgName := stream.Spec.Org
 	if orgName == "" {
@@ -169,9 +175,9 @@ func (r *StreamReconciler) connect(ctx context.Context, stream *o2operator.OpenO
 	}
 	org, err := c.ResolveOrgIdentifier(ctx, orgName)
 	if err != nil {
-		return nil, "", "OrgResolveFailed", err
+		return nil, "", "", "OrgResolveFailed", err
 	}
-	return c, org, "", nil
+	return c, org, serverOf(config), "", nil
 }
 
 // fail records a Ready=False condition and returns err for a retry.

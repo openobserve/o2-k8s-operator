@@ -146,6 +146,7 @@ condition (`kubectl describe`).
 |---|---|
 | `CrossNamespaceNotAllowed` | Add the binding's namespace to `config.promruleCrossNamespaceBindings`, or drop `namespaceSelector` |
 | `NoRulesSelected` | Label the PrometheusRules to match `ruleSelector` |
+| `OrgChangeWaiting` | The organization changed but the selector matches nothing or a rule failed to translate; fix the selector or rule, and the old organization's alerts are moved then |
 | `DuplicateIgnored` | Delete all but one of the duplicated alerts in OpenObserve |
 | `PartiallySynced` with a `(removed rule)` failure | Deleting the alert of a removed rule failed; it is retried every sync |
 | `TranslationWarning` event | A Prometheus template construct with no OpenObserve equivalent; alert still created |
