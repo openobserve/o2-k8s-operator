@@ -14,8 +14,10 @@ permissions:
 
 env:
   HELM_VERSION: v3.18.2
-  # The Helm chart lives in openobserve/openobserve-helm-chart; operator changes are tested against its main.
+  # The Helm chart lives in openobserve/openobserve-helm-chart; operator changes are tested against its main
+  # (or the repository variable O2_CHART_REF). Until main has the chart, its pull-request branch is used.
   CHART_REPO: openobserve/openobserve-helm-chart
+  CHART_FALLBACK_REF: feat/o2-k8s-operator-chart
 
 jobs:
   build:
@@ -77,8 +79,14 @@ jobs:
             git diff manifests/
             exit 1
           fi
-      - name: Validate against the Kubernetes schema
-        run: kubectl apply --dry-run=client --validate=false -f manifests/crds.yaml
+      # Offline: a client dry-run still needs an API server. The e2e jobs apply the CRDs to a real cluster.
+      - name: crds.yaml holds one v1 CustomResourceDefinition per CRD file
+        run: |
+          bad=$(yq ea -N 'select(.kind != "CustomResourceDefinition" or .apiVersion != "apiextensions.k8s.io/v1") | .metadata.name // "unnamed"' manifests/crds.yaml)
+          [[ -z "$bad" ]] || { echo "::error::not a v1 CustomResourceDefinition: ${bad}"; exit 1; }
+          want=$(find manifests -maxdepth 1 -name '01-*.crd.yaml' | wc -l)
+          got=$(yq ea -N '.metadata.name' manifests/crds.yaml | grep -c .)
+          [[ "$got" == "$want" ]] || { echo "::error::crds.yaml holds ${got} CRDs, manifests/ has ${want}"; exit 1; }
 
   docs:
     name: Docs Check
@@ -110,9 +118,15 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: ${{ env.CHART_REPO }}
-          ref: main
+          ref: ${{ vars.O2_CHART_REF || 'main' }}
           path: openobserve-helm-chart
           persist-credentials: false
+      - name: Use the chart's pull-request branch until main has the chart
+        run: |
+          if [[ ! -f openobserve-helm-chart/charts/o2-k8s-operator/Chart.yaml ]]; then
+            git -C openobserve-helm-chart fetch --depth 1 origin "$CHART_FALLBACK_REF"
+            git -C openobserve-helm-chart checkout --detach FETCH_HEAD
+          fi
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: ${{ env.HELM_VERSION }}
@@ -152,9 +166,16 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: ${{ env.CHART_REPO }}
-          ref: main
+          ref: ${{ vars.O2_CHART_REF || 'main' }}
           path: openobserve-helm-chart
           persist-credentials: false
+      - name: Use the chart's pull-request branch until main has the chart
+        if: matrix.install-method == 'helm'
+        run: |
+          if [[ ! -f openobserve-helm-chart/charts/o2-k8s-operator/Chart.yaml ]]; then
+            git -C openobserve-helm-chart fetch --depth 1 origin "$CHART_FALLBACK_REF"
+            git -C openobserve-helm-chart checkout --detach FETCH_HEAD
+          fi
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: ${{ env.HELM_VERSION }}
