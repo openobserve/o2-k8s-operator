@@ -1,0 +1,28 @@
+# A status page kept in draft, so nothing is published until visibility changes. Its Homepage row shows the synthetic
+# check of the Synthetic example-homepage (examples/synthetics/http-check.yaml); syntheticIds would name a check by ID.
+apiVersion: openobserve.ai/v1alpha1
+kind: StatusPage
+metadata:
+  name: example-status
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-account
+  name: Example status
+  description: Live status of the example services
+  visibility: draft              # draft, public, or password with passwordSecretRef
+  branding:
+    brandName: Example
+    accentColor: "#1a2b3c"
+    # logoImage and faviconImage take base64 images up to 256 KiB; OpenObserve Enterprise only
+  display:
+    noindex: true
+    showUptimePercent: true
+    showTimelineBars: true
+    showResponseTime: false
+  confirmFailures: 2             # failed runs in a row before a component shows down
+  confirmRecovery: 2
+  components:                    # display order; a component keeps its history while its name stays
+    - name: Homepage
+      description: The example.com homepage
+      syntheticRefs: [example-homepage]

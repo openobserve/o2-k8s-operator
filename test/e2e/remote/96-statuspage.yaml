@@ -1,0 +1,15 @@
+# A status page of this run, kept in draft so nothing is ever published; its one component shows the run's disabled
+# synthetic check.
+apiVersion: openobserve.ai/v1alpha1
+kind: StatusPage
+metadata:
+  name: __K__-status
+spec:
+  configRef:
+    name: __K__-config
+  name: __P___status
+  description: o2e2e status page, never published
+  visibility: draft
+  components:
+    - name: __P___component
+      syntheticRefs: [__K__-synthetic]

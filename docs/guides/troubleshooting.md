@@ -36,6 +36,8 @@ The examples below use the Helm names. Use full resource names such as
 | `CompositeAlert` | `compositealerts.openobserve.ai` | `o2composite` |
 | `SLO` | `slos.openobserve.ai` | `o2slo` |
 | `Synthetic` | `synthetics.openobserve.ai` | `o2synthetic` |
+| `StatusPage` | `statuspages.openobserve.ai` | `o2statuspage` |
+| `StatusPageDomain` | `statuspagedomains.openobserve.ai` | `o2statuspagedomain` |
 
 ## Checking status
 
@@ -66,6 +68,8 @@ kubectl get alerts.openobserve.ai -A -o json | \
 | `CompositeAlert` | `alertId`, `expression` (over IDs), `children`; condition `Validated`; `Ready` reasons `ChildNotReady`, `ValidationFailed`, `CompositeAlertExists` |
 | `SLO` | `sloId`, `sliType`, `definitionGeneration`; `Ready` reasons `AlertNotReady`, `SLOExists` |
 | `Synthetic` | `syntheticId`, `folderId`; `Ready` reasons `SecretError`, `SyntheticsDisabled`, `SyntheticExists` |
+| `StatusPage` | `statusPageId`, `slug`, `publicURL`, `components`; `Ready` reasons `ChildNotReady`, `SecretError`, `SyntheticsDisabled`, `StatusPageExists`, `ServerChanged`, `EnterpriseRequired` (logo or favicon dropped) |
+| `StatusPageDomain` | `domainId`, `dnsRecord`, `verificationState`, `servingState`; conditions `Synced` and `Verified`; `Ready` reasons `AwaitingDNS`, `DomainExists`, `ServerChanged`, `EnterpriseRequired`, `FeatureDisabled` |
 
 If `metadata.generation` is ahead of `status.observedGeneration`, the latest
 spec has not been synced yet; the `Ready` message says why.

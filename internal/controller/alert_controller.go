@@ -185,7 +185,7 @@ func (r *AlertReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	server := serverOf(config)
 	if alert.Status.OpenObserveID != "" && !sameServer(alert.Status.Endpoint, server) {
 		// The recorded alert is on another server, which this client cannot reach; it is left there, not moved or deleted.
-		log.Info("Config points at another server; the alert is synced there as a new one", "previousEndpoint", alert.Status.Endpoint)
+		log.Info("Config points at another server; the alert is synced there as a new one", "previousEndpoint", openobserve.CanonicalEndpoint(alert.Status.Endpoint))
 		alert.Status.OpenObserveID, alert.Status.FolderID, alert.Status.Endpoint = "", "", ""
 	}
 
@@ -542,7 +542,7 @@ func (r *AlertReconciler) deleteExternalAlert(ctx context.Context, alert *o2oper
 	}
 
 	if !sameServer(alert.Status.Endpoint, serverOf(config)) {
-		log.Info("The alert was written to another server than the Config's, skipping deletion", "endpoint", alert.Status.Endpoint)
+		log.Info("The alert was written to another server than the Config's, skipping deletion", "endpoint", openobserve.CanonicalEndpoint(alert.Status.Endpoint))
 		return nil
 	}
 

@@ -182,7 +182,7 @@ func (r *PipelineReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	server := serverOf(config)
 	if pipeline.Status.OpenObservePipelineID != "" && !sameServer(pipeline.Status.Endpoint, server) {
 		// The recorded pipeline is on another server, which this client cannot reach; it is left there, not moved or deleted.
-		log.Info("Config points at another server; the pipeline is synced there as a new one", "previousEndpoint", pipeline.Status.Endpoint)
+		log.Info("Config points at another server; the pipeline is synced there as a new one", "previousEndpoint", openobserve.CanonicalEndpoint(pipeline.Status.Endpoint))
 		pipeline.Status.OpenObservePipelineID, pipeline.Status.Endpoint = "", ""
 	}
 
@@ -443,7 +443,7 @@ func (r *PipelineReconciler) deleteExternalPipeline(ctx context.Context, pipelin
 		return nil
 	}
 	if !sameServer(pipeline.Status.Endpoint, serverOf(config)) {
-		log.Info("The pipeline was written to another server than the Config's, skipping deletion", "endpoint", pipeline.Status.Endpoint)
+		log.Info("The pipeline was written to another server than the Config's, skipping deletion", "endpoint", openobserve.CanonicalEndpoint(pipeline.Status.Endpoint))
 		return nil
 	}
 

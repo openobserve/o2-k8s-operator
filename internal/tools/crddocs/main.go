@@ -34,6 +34,8 @@ var resourceCRDs = map[string]string{
 	"composite_alert":            "01-o2compositealerts.crd.yaml",
 	"slo":                        "01-o2slos.crd.yaml",
 	"synthetic":                  "01-o2synthetics.crd.yaml",
+	"status_page":                "01-o2statuspages.crd.yaml",
+	"status_page_domain":         "01-o2statuspagedomains.crd.yaml",
 	"ingestion_token":            "01-o2ingestiontokens.crd.yaml",
 	"service_account":            "01-o2openobserveserviceaccounts.crd.yaml",
 	"role":                       "01-o2openobserveroles.crd.yaml",

@@ -1,0 +1,171 @@
+---
+page_title: "StatusPage"
+subcategory: "Resources"
+description: |-
+  An OpenObserve status page showing the state of synthetic checks.
+---
+
+# StatusPage ({{ .Group }}/{{ .Version }})
+
+A `StatusPage` manages one status page: its title, visibility, branding,
+display options and components, the rows that each show one or more synthetic
+checks.
+
+- **Requires OpenObserve v1.1.0 or later with synthetics switched on**
+  (`ZO_SYNTHETICS_ENABLED`, on by default). Otherwise the server does not
+  serve the status page API and the resource reports `Ready=False` with
+  reason `SyntheticsDisabled`, rechecked every 5 minutes; on an open source
+  server the message says the cause may also be an older release.
+- `components[].syntheticRefs` name `Synthetic` resources in this namespace.
+  A Synthetic is used once its current spec has synced (`status.syntheticId`
+  set and `Synced=True` for its generation); until then the page reports
+  `ChildNotReady`, and a Synthetic blocked by `SyntheticsDisabled` or
+  `EnterpriseRequired` passes its reason on. The Synthetic's `Config` must name
+  the page's server, and its organization must resolve to the page's;
+  otherwise the reference is refused with `InvalidReference`.
+- Before a write, the operator reads each referenced check from the page's
+  server by its ID, and uses it only when that check has the Synthetic's name
+  and, when the Synthetic sets a folder, its folder. A Synthetic whose
+  `Config` was re-pointed but has not synced since is therefore not ready
+  (`ChildNotReady`) and nothing is written, even if the new server has an
+  unrelated check with the same ID.
+- `syntheticIds` name checks the operator does not manage. On Enterprise the
+  `Config`'s account must be able to read every check's folder, or OpenObserve
+  refuses the components. Each component takes at most 100 `syntheticRefs`
+  and 100 `syntheticIds`.
+- Components are matched to the server's by name and keep their IDs, which
+  `status.components` records. Renaming a component creates a new one and its
+  history starts again; a component left out of the list is deleted.
+- **A published page is never edited in place.** When anything differs from
+  the spec (settings, components, visibility, password or its Secret), the
+  operator:
+  1. sets the page to `draft` with a write that changes only the visibility
+     and sends no password, and reads it back to confirm it is `draft`
+     (a page that reads as `draft` is set to `draft` too, because a read can
+     be stale; only a page created in the same sync skips this);
+  2. writes the settings and, when needed, the password while the page is
+     `draft`. A new password replaces an old one in two confirmed steps: the
+     password is cleared and read back as cleared, then set and read back as
+     set;
+  3. writes the components, always, so a stale read cannot hide rows;
+  4. reads the page back and checks its ID, name, settings, components, check
+     IDs and password state against what was written;
+  5. rereads the resource and the password Secret past any cache, and goes on
+     only when neither changed while the page was written;
+  6. only then sets the target visibility, with a write that sends no
+     password, and reads it back.
+
+  Any failure or doubt leaves the page `draft` and reports `Ready=False`; the
+  page is never put back to a wider state. **The cost is that a published page
+  is offline for a few seconds while it changes.** A page whose server state
+  already matches the spec is not written at all.
+- When the spec or the password Secret is known to change the page but the
+  change cannot be applied (a component that does not resolve, a Secret that
+  is missing, has no such key, is empty, is not UTF-8, is not labelled, or
+  still holds an export placeholder), the page is set to `draft` at once with
+  a `Warning` event `Restricted`, and the resource reports why. While the
+  cause stays, each recheck sends the same visibility-only draft write again,
+  since a read showing `draft` can be stale; no further event is sent and the
+  status does not change. When the spec or Secret changed and the page cannot
+  be read at all, it is set to `draft` the same way.
+- `visibility` is `draft` (the default: nothing is published), `public`, or
+  `password` with `passwordSecretRef`, the Secret key holding the password.
+  **The Secret must carry the label `openobserve.ai/status-page-password:
+  "true"`**; any other Secret, such as a `Config`'s credentials, is refused
+  with `SecretError`. The password is sent when the page is created, when the
+  Secret's `uid` or `resourceVersion` or the key changes, and when OpenObserve
+  reports the page has no password; the status records only that version and
+  key. **Any update to the Secret object, a label or annotation included,
+  changes its `resourceVersion` and so runs the offline edit sequence above on
+  a published page:** do not manage the Secret with tooling that rewrites it
+  periodically. Before a write that sends the password, the recorded version is cleared
+  in the status, because such a write can take effect even when its reply is
+  lost. The reply to a write that carries the password is never read: only
+  its HTTP status counts, and the page is read again with a request that
+  carries no password. A password changed in the UI cannot be detected,
+  because OpenObserve never returns it. A missing Secret or key reports
+  `SecretError` and is retried every 30 seconds.
+- Errors from the status page API keep only the HTTP status, a
+  classification and fixed text: no reply body, header or echoed field
+  reaches the status, conditions, events or log.
+- `branding.logoImage` and `faviconImage` take standard base64 images on one
+  line, of at most 256 KiB (349528 base64 characters), which the CRD and the
+  webhook check. They need OpenObserve Enterprise: an open source server
+  ignores them, and the page reports `Ready=False` with reason
+  `EnterpriseRequired` naming the field while the rest stays synced. An
+  image the server does not keep is never treated as drift, so it never
+  takes a published page offline; after an upgrade to Enterprise it is
+  written with the next change to the spec, or with any other edit.
+  `/config` is read only when a missing image is the sole difference from the
+  spec, so no other change waits on it; when it cannot be read on the first
+  sync of that spec change, the sync is retried rather than the image taken
+  as dropped.
+- A removed optional string (description, brand name, accent color, images) is
+  cleared on the server. `confirmAfterSecs` cannot be unset once set.
+- A page read is used only when it is the page asked for, with its
+  visibility, its password state and its components, each with its ID, name
+  and checks. A reply for another page, or one missing any of these, is an
+  error and nothing is written. A page found by name for `spec.adopt` must
+  still have that name when it is read.
+- The page is created as a draft. OpenObserve's reply must name a new page
+  (an ID the page list taken just before did not have) with the spec's name;
+  only then is it recorded in the status, before its settings and components
+  are written. Any other reply is refused and nothing is recorded. The
+  webhook refuses a page or component name that starts or ends with
+  whitespace, so the name the page is found by is the name it was created
+  with. `status.publicURL` is `<endpoint>/status/<slug>` while the page is public
+  or password, and empty while it is draft.
+- Names are not unique in OpenObserve, but the operator does not take over a
+  page with the same name: the resource reports `StatusPageExists` until
+  `spec.adopt: true` is set, and adopting needs exactly one match. The page
+  may be the resource's own, if it created the page but could not record it
+  (a create reply it could not confirm, or the operator stopped in between);
+  `spec.adopt: true` takes it back.
+- A page with `passwordSecretRef` that is synced or blocked on its Secret
+  rereads its Secret every 2 minutes (spread by up to a tenth), whatever
+  `RESYNC_INTERVAL_SECONDS` is (also when it is `0`). The operator does not
+  watch Secrets, so a rotation takes up to about 2 minutes. A page whose last
+  sync failed retries with controller-runtime's backoff instead.
+- On a page whose last sync succeeded and whose spec and Secret are not known
+  to have changed, a check that cannot read the Secret, a referenced
+  Synthetic, the `Config` or the organization for a transient reason (a
+  timeout, a reset connection, a 429 or 5xx) is retried after 30 seconds, at
+  most 3 times in a row, each with a `Warning` event `CheckRetrying`, and
+  leaves the page as it is. The fourth failure in a row, and every other
+  error (a deleted, unready or refused `Config`, rejected credentials, a
+  Secret without the key), is reported on `Ready`; for a password page whose
+  Secret stays unreadable, the page is set to `draft` then.
+- Each spec change, Secret change seen at such a check, and every
+  `RESYNC_INTERVAL_SECONDS` compares the page with the spec and edits it as
+  above when it differs, undoing changes made in the UI. A page that answers
+  404 is treated as deleted only when the page list from the same server no
+  longer shows it; it is then created again.
+- Deleting the resource deletes the page, which also releases its custom
+  domains. The finalizer stays until the page is deleted or the page list
+  confirms it gone: a 404 alone, a server that now refuses the feature, a
+  `Config` that cannot be used, or a `Config` that now points at another
+  server all keep it, and the deletion is retried. Only a deleted `Config`
+  releases the finalizer without deleting the page; to leave a page behind
+  deliberately, remove the finalizer.
+- `spec.org` cannot be changed. When the `Config` points at another server or
+  organization than the one recorded, the resource reports `Ready=False`
+  `ServerChanged` and writes nothing: point the `Config` back, or delete the
+  resource while it still points at the recorded server.
+
+Short names: {{ range $i, $n := .ShortNames }}{{ if $i }}, {{ end }}`{{ $n }}`{{ end }}. Scope: {{ .Scope }}.
+
+## Example Usage
+
+{{ example "examples/statuspages/draft-page.yaml" }}
+
+A page behind a password:
+
+{{ example "examples/statuspages/password-page.yaml" }}
+
+## Spec
+
+{{ fields }}
+
+## Status
+
+{{ status }}

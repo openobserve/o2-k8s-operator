@@ -1272,6 +1272,8 @@ spec:
               properties:
                 endpoint:
                   type: string
+                  description: OpenObserve API endpoint URL, without a user name or password; credentials belong in credentialsSecretRef
+                  pattern: '^https?://[^/?#@]+([/?#].*)?$'
                 organization:
                   type: string
                 credentialsSecretRef:
@@ -5809,6 +5811,481 @@ spec:
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
+  name: statuspagedomains.openobserve.ai
+spec:
+  group: openobserve.ai
+  names:
+    kind: StatusPageDomain
+    listKind: StatusPageDomainList
+    plural: statuspagedomains
+    singular: statuspagedomain
+    shortNames:
+      - o2statuspagedomain
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          required:
+            - spec
+          properties:
+            spec:
+              type: object
+              x-kubernetes-validations:
+                - rule: has(self.org) == has(oldSelf.org)
+                  message: spec.org cannot be added or removed; create a new StatusPageDomain instead
+                - rule: has(self.statusPageRef) == has(oldSelf.statusPageRef)
+                  message: spec.statusPageRef cannot be added or removed; a claim cannot move, so create a new StatusPageDomain
+                - rule: has(self.statusPageId) == has(oldSelf.statusPageId)
+                  message: spec.statusPageId cannot be added or removed; a claim cannot move, so create a new StatusPageDomain
+                - rule: has(self.statusPageRef) != has(self.statusPageId)
+                  message: set exactly one of spec.statusPageRef and spec.statusPageId
+              required:
+                - configRef
+                - domain
+              properties:
+                configRef:
+                  type: object
+                  required:
+                    - name
+                  properties:
+                    name:
+                      type: string
+                      description: Name of the OpenObserveConfig resource
+                    namespace:
+                      type: string
+                      description: Namespace of the OpenObserveConfig resource (defaults to the domain's namespace; the Config must grant it)
+                  description: ConfigRef references the OpenObserveConfig containing connection details.
+                org:
+                  type: string
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: spec.org cannot be changed; create a new StatusPageDomain instead
+                  description: Organization the page lives in. If not specified, uses the organization from ConfigRef.
+                statusPageRef:
+                  type: string
+                  minLength: 1
+                  maxLength: 253
+                  pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$'
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: spec.statusPageRef cannot be changed; a claim cannot move, so create a new StatusPageDomain
+                  description: A StatusPage resource in this namespace whose page the hostname serves.
+                statusPageId:
+                  type: string
+                  minLength: 1
+                  pattern: '^([!-\-/-~]|[!-\-/-~][!-~]|\.[!-\-/-~]|[!-~]{3,})$'
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: spec.statusPageId cannot be changed; a claim cannot move, so create a new StatusPageDomain
+                  description: The ID of a status page the operator does not manage, as OpenObserve shows it (printable ASCII, no spaces, not . or ..).
+                domain:
+                  type: string
+                  minLength: 3
+                  maxLength: 253
+                  pattern: '^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\.)+[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$'
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: spec.domain cannot be changed; create a new StatusPageDomain instead
+                  description: The hostname to serve the page on, such as status.example.com. Lowercase, with at least one dot and no trailing dot; each label is letters, digits and inner hyphens.
+                adopt:
+                  type: boolean
+                  default: false
+                  description: Take over this organization's existing claim on the hostname for the page instead of reporting DomainExists.
+            status:
+              type: object
+              properties:
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    required:
+                      - type
+                      - status
+                      - lastTransitionTime
+                      - reason
+                      - message
+                    properties:
+                      type:
+                        type: string
+                      status:
+                        type: string
+                      observedGeneration:
+                        type: integer
+                        format: int64
+                      lastTransitionTime:
+                        type: string
+                        format: date-time
+                      reason:
+                        type: string
+                      message:
+                        type: string
+                domainId:
+                  type: string
+                  description: ID OpenObserve assigned to the claim
+                statusPageId:
+                  type: string
+                  description: Page the claim serves
+                organization:
+                  type: string
+                  description: Organization identifier the claim lives in
+                endpoint:
+                  type: string
+                  description: Normalized Config endpoint of the server the claim was made on; deletion never reaches another server
+                dnsRecord:
+                  type: object
+                  required:
+                    - type
+                    - name
+                    - value
+                  properties:
+                    type:
+                      type: string
+                      description: TXT in proxy TLS mode, CNAME with built-in TLS
+                    name:
+                      type: string
+                    value:
+                      type: string
+                  description: The DNS record to publish. It is kept from the claim, so a later read never clears it.
+                verificationState:
+                  type: string
+                  description: pending, verified or failed
+                failureReason:
+                  type: string
+                  description: Why the last verification failed, such as record_missing, value_mismatch or cname_elsewhere
+                servingState:
+                  type: string
+                  description: Where serving the page on the hostname stands, such as pending, waiting_for_dns, setting_up, serving or expired
+                isHolder:
+                  type: boolean
+                  description: This organization holds the hostname; only a holder is served
+                lastCheckedAt:
+                  type: string
+                  format: date-time
+                  description: When OpenObserve last checked the record
+                verifiedAt:
+                  type: string
+                  format: date-time
+                  description: When the claim was verified
+                expiresAt:
+                  type: string
+                  format: date-time
+                  description: When an unverified claim is released
+                lastVerifyTime:
+                  type: string
+                  format: date-time
+                  description: When the operator last asked OpenObserve to verify the claim; it does so every 15 minutes until the claim is verified
+                lastSyncTime:
+                  type: string
+                  format: date-time
+                observedGeneration:
+                  type: integer
+                  format: int64
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Domain
+          type: string
+          jsonPath: .spec.domain
+        - name: Record
+          type: string
+          jsonPath: .status.dnsRecord.type
+        - name: Verification
+          type: string
+          jsonPath: .status.verificationState
+        - name: Serving
+          type: string
+          jsonPath: .status.servingState
+        - name: Ready
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Ready")].status
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: statuspages.openobserve.ai
+spec:
+  group: openobserve.ai
+  names:
+    kind: StatusPage
+    listKind: StatusPageList
+    plural: statuspages
+    singular: statuspage
+    shortNames:
+      - o2statuspage
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          required:
+            - spec
+          properties:
+            spec:
+              type: object
+              x-kubernetes-validations:
+                - rule: has(self.org) == has(oldSelf.org)
+                  message: spec.org cannot be added or removed; create a new StatusPage instead
+                - rule: "(has(self.visibility) && self.visibility == 'password') == has(self.passwordSecretRef)"
+                  message: spec.passwordSecretRef is required when visibility is password, and only then
+              required:
+                - configRef
+                - name
+              properties:
+                configRef:
+                  type: object
+                  required:
+                    - name
+                  properties:
+                    name:
+                      type: string
+                      description: Name of the OpenObserveConfig resource
+                    namespace:
+                      type: string
+                      description: Namespace of the OpenObserveConfig resource (defaults to the page's namespace; the Config must grant it)
+                  description: ConfigRef references the OpenObserveConfig containing connection details.
+                org:
+                  type: string
+                  x-kubernetes-validations:
+                    - rule: self == oldSelf
+                      message: spec.org cannot be changed; create a new StatusPage instead
+                  description: Organization to create the page in. If not specified, uses the organization from ConfigRef.
+                adopt:
+                  type: boolean
+                  default: false
+                  description: Take over an existing page with this name instead of reporting StatusPageExists. Names are not unique in OpenObserve, so adopt needs exactly one page with the name.
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 256
+                  description: The page's title. Changing it renames the page and keeps its ID and public address.
+                description:
+                  type: string
+                  description: Shown under the title.
+                visibility:
+                  type: string
+                  enum:
+                    - draft
+                    - public
+                    - password
+                  default: draft
+                  description: draft keeps the page unpublished; public publishes it; password publishes it behind the password in passwordSecretRef.
+                passwordSecretRef:
+                  type: object
+                  required:
+                    - name
+                  properties:
+                    name:
+                      type: string
+                      minLength: 1
+                      description: Name of a Secret in the page's namespace
+                    key:
+                      type: string
+                      default: password
+                      description: Key holding the password
+                  description: The Secret key holding the page password; set exactly when visibility is password. While the page is synced or blocked on the Secret, the operator rereads the Secret every 2 minutes, whatever RESYNC_INTERVAL_SECONDS is (a failed sync retries with backoff, other blocks every 5 minutes), and sends the password when the Secret's uid, resourceVersion or key changes, and records only those. A password changed in the OpenObserve UI is not detected, because OpenObserve never returns it.
+                branding:
+                  type: object
+                  properties:
+                    brandName:
+                      type: string
+                      description: Replaces the organization name in the page header
+                    accentColor:
+                      type: string
+                      pattern: "^#[0-9A-Fa-f]{6}$"
+                      description: "A #RRGGBB color"
+                    logoImage:
+                      type: string
+                      maxLength: 349528
+                      pattern: '^[A-Za-z0-9+/]*={0,2}$'
+                      description: The logo as standard base64 (the file's bytes, no data prefix), at most 256 KiB. OpenObserve Enterprise only; an open source server ignores it and the page reports EnterpriseRequired.
+                    faviconImage:
+                      type: string
+                      maxLength: 349528
+                      pattern: '^[A-Za-z0-9+/]*={0,2}$'
+                      description: The browser tab icon as standard base64, at most 256 KiB. OpenObserve Enterprise only.
+                  description: Brand name, accent color, logo and favicon. A removed field is cleared on the server.
+                display:
+                  type: object
+                  properties:
+                    noindex:
+                      type: boolean
+                      description: Ask search engines not to index the page (default true)
+                    showUptimePercent:
+                      type: boolean
+                      description: Show each component's uptime percentage (default true)
+                    showTimelineBars:
+                      type: boolean
+                      description: Show each component's daily history bars (default true)
+                    showResponseTime:
+                      type: boolean
+                      description: Show each component's response time (default false)
+                  description: What the public page shows.
+                confirmFailures:
+                  type: integer
+                  format: int32
+                  minimum: 1
+                  maximum: 10
+                  default: 2
+                  description: Consecutive failed runs that mark a component down.
+                confirmRecovery:
+                  type: integer
+                  format: int32
+                  minimum: 1
+                  maximum: 10
+                  default: 2
+                  description: Consecutive passing runs that mark a component up again.
+                confirmAfterSecs:
+                  type: integer
+                  format: int64
+                  minimum: 0
+                  description: How long a failure must last before it counts. OpenObserve cannot unset it once set, so removing it keeps the server's value.
+                components:
+                  type: array
+                  maxItems: 100
+                  items:
+                    type: object
+                    required:
+                      - name
+                    properties:
+                      name:
+                        type: string
+                        minLength: 1
+                        maxLength: 256
+                        description: The row's label, unique in the page. A component is matched to the server's by name, so renaming one starts its history again.
+                      description:
+                        type: string
+                        description: Shown with the row.
+                      syntheticRefs:
+                        type: array
+                        maxItems: 100
+                        items:
+                          type: string
+                          minLength: 1
+                          maxLength: 253
+                          pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$'
+                        description: Synthetic resources in this namespace whose checks the row shows. Each must be synced, and its Config must name the page's server and organization.
+                      syntheticIds:
+                        type: array
+                        maxItems: 100
+                        items:
+                          type: string
+                          pattern: '^([!-\-/-~]|[!-\-/-~][!-~]|\.[!-\-/-~]|[!-~]{3,})$'
+                        description: IDs of synthetic checks the operator does not manage, as OpenObserve shows them (printable ASCII, no spaces, not . or ..).
+                  x-kubernetes-validations:
+                    - rule: self.all(c, self.exists_one(d, d.name == c.name))
+                      message: component names must be unique; a component keeps its server ID and history by name
+                  description: The page's rows, in display order. The list replaces the server's components; one left out is deleted with its history.
+            status:
+              type: object
+              properties:
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    required:
+                      - type
+                      - status
+                      - lastTransitionTime
+                      - reason
+                      - message
+                    properties:
+                      type:
+                        type: string
+                      status:
+                        type: string
+                      observedGeneration:
+                        type: integer
+                        format: int64
+                      lastTransitionTime:
+                        type: string
+                        format: date-time
+                      reason:
+                        type: string
+                      message:
+                        type: string
+                statusPageId:
+                  type: string
+                  description: ID OpenObserve assigned to the page
+                slug:
+                  type: string
+                  description: Random part of the page's public address
+                publicURL:
+                  type: string
+                  description: Where the page is published once its visibility is public or password
+                organization:
+                  type: string
+                  description: Organization identifier the page lives in
+                endpoint:
+                  type: string
+                  description: Normalized Config endpoint of the server the page was written to; deletion never reaches another server
+                components:
+                  type: array
+                  items:
+                    type: object
+                    required:
+                      - name
+                    properties:
+                      name:
+                        type: string
+                      id:
+                        type: string
+                      checkIds:
+                        type: array
+                        items:
+                          type: string
+                  description: Server IDs and check IDs of the page's components, kept so a sync updates them rather than recreating them
+                componentCount:
+                  type: integer
+                  format: int32
+                  description: How many components the page has
+                passwordSecret:
+                  type: object
+                  properties:
+                    uid:
+                      type: string
+                    resourceVersion:
+                      type: string
+                    key:
+                      type: string
+                  description: Version and key of the password Secret last sent, never its value
+                lastSyncTime:
+                  type: string
+                  format: date-time
+                observedGeneration:
+                  type: integer
+                  format: int64
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Page
+          type: string
+          jsonPath: .spec.name
+        - name: Visibility
+          type: string
+          jsonPath: .spec.visibility
+        - name: Components
+          type: integer
+          jsonPath: .status.componentCount
+        - name: Ready
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Ready")].status
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
   name: streampatternassociations.openobserve.ai
 spec:
   group: openobserve.ai
@@ -6589,7 +7066,7 @@ metadata:
   labels:
     app: openobserve-operator
 rules:
-  # Every controller watches its kind (For in SetupWithManager); composites, SLOs, alerts and downtimes also watch the alerts and SLOs they reference, associations their RegexPatterns, ownership rules their OncallTeams; webhooks list alerts, pipelines and destinations; Update adds and removes finalizers
+  # Every controller watches its kind (For in SetupWithManager); composites, SLOs, alerts and downtimes also watch the alerts and SLOs they reference, associations their RegexPatterns, ownership rules their OncallTeams, status pages their Synthetics, status page domains their StatusPages; webhooks list alerts, pipelines and destinations; Update adds and removes finalizers
   - apiGroups:
       - openobserve.ai
     resources:
@@ -6614,6 +7091,8 @@ rules:
       - oncallteams
       - oncallownershiprules
       - incidentintegrations
+      - statuspages
+      - statuspagedomains
     verbs:
       - get
       - list
@@ -6644,6 +7123,8 @@ rules:
       - oncallteams/status
       - oncallownershiprules/status
       - incidentintegrations/status
+      - statuspages/status
+      - statuspagedomains/status
     verbs:
       - update
   # Finalizer changes where the OwnerReferencesPermissionEnforcement admission plugin is on
@@ -6671,6 +7152,8 @@ rules:
       - oncallteams/finalizers
       - oncallownershiprules/finalizers
       - incidentintegrations/finalizers
+      - statuspages/finalizers
+      - statuspagedomains/finalizers
     verbs:
       - update
   # Identity kinds (opt-in, O2_ENABLE_IDENTITY_KINDS): real or dormant controllers watch them; groups also watch the roles they reference; Update adds and removes finalizers
@@ -6909,6 +7392,8 @@ data:
   ONCALLTEAM_CONTROLLER_CONCURRENCY: "1" # Default: 1, Recommended: 1-5
   ONCALLOWNERSHIPRULE_CONTROLLER_CONCURRENCY: "1" # Default: 1, Recommended: 1-5
   INCIDENTINTEGRATION_CONTROLLER_CONCURRENCY: "1" # Default: 1, Recommended: 1-5
+  STATUSPAGE_CONTROLLER_CONCURRENCY: "1" # Default: 1, Recommended: 1-5
+  STATUSPAGEDOMAIN_CONTROLLER_CONCURRENCY: "1" # Default: 1, Recommended: 1-5
   # Org-wide identity kinds, off by default: "all" or a comma list of IngestionToken, OpenObserveServiceAccount,
   # OpenObserveRole, OpenObserveGroup. Each Config they use also needs the annotation openobserve.ai/org-wide-kinds: identity.
   O2_ENABLE_IDENTITY_KINDS: ""
@@ -7767,6 +8252,52 @@ webhooks:
           - v1alpha1
         resources:
           - incidentintegrations
+        operations:
+          - CREATE
+          - UPDATE
+    admissionReviewVersions:
+      - v1
+      - v1beta1
+    sideEffects: None
+    failurePolicy: Fail
+    timeoutSeconds: 10
+  - name: validate.statuspages.openobserve.ai
+    clientConfig:
+      service:
+        name: openobserve-webhook-service
+        namespace: o2operator
+        path: /validate-openobserve-ai-v1alpha1-openobservestatuspage
+      caBundle: Cg==
+    rules:
+      - apiGroups:
+          - openobserve.ai
+        apiVersions:
+          - v1alpha1
+        resources:
+          - statuspages
+        operations:
+          - CREATE
+          - UPDATE
+    admissionReviewVersions:
+      - v1
+      - v1beta1
+    sideEffects: None
+    failurePolicy: Fail
+    timeoutSeconds: 10
+  - name: validate.statuspagedomains.openobserve.ai
+    clientConfig:
+      service:
+        name: openobserve-webhook-service
+        namespace: o2operator
+        path: /validate-openobserve-ai-v1alpha1-openobservestatuspagedomain
+      caBundle: Cg==
+    rules:
+      - apiGroups:
+          - openobserve.ai
+        apiVersions:
+          - v1alpha1
+        resources:
+          - statuspagedomains
         operations:
           - CREATE
           - UPDATE

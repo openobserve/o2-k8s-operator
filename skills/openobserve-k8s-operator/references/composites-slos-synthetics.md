@@ -1,4 +1,4 @@
-# Composite alerts, SLOs and synthetic checks
+# Composite alerts, SLOs, synthetic checks and status pages
 
 Source of truth: `api/v1/compositealert_types.go`, `api/v1/slo_types.go`, `api/v1/synthetic_types.go`, their
 controllers in `internal/controller/` and webhooks in `internal/webhook/`; verified files:
@@ -115,3 +115,65 @@ spec:
 - Names are not unique on the server; the operator still refuses to create a
   second check with an existing name (`SyntheticExists`), and adopt needs
   exactly one match.
+
+## StatusPage
+
+```yaml
+apiVersion: openobserve.ai/v1alpha1
+kind: StatusPage
+metadata:
+  name: public-status
+spec:
+  configRef:
+    name: openobserve-account
+  name: Acme status
+  visibility: draft             # draft | public | password
+  # passwordSecretRef: {name: status-pw, key: password}   # exactly when visibility is password; Secret labelled openobserve.ai/status-page-password=true
+  branding: {brandName: Acme, accentColor: "#1a2b3c"}     # logoImage/faviconImage: base64, <= 256 KiB, Enterprise
+  display: {noindex: true, showUptimePercent: true, showTimelineBars: true, showResponseTime: false}
+  confirmFailures: 2            # 1-10
+  confirmRecovery: 2
+  components:                   # display order
+    - name: API                 # unique; renaming starts the component's history again
+      syntheticRefs: [homepage] # Synthetic resources in this namespace
+    - name: Docs
+      syntheticIds: [2zK1abc]   # checks the operator does not manage
+```
+
+- Needs OpenObserve v1.1.0+ with synthetics on; otherwise `SyntheticsDisabled`.
+- A component waits (`ChildNotReady`) until each `syntheticRefs` Synthetic has
+  synced its current generation; a Synthetic blocked by `SyntheticsDisabled` or
+  `EnterpriseRequired` passes its reason on. Before a write each check is read
+  from the page's server by ID and must carry the Synthetic's name (and pinned
+  folder), so one whose `Config` was re-pointed but not re-synced waits too.
+- The password is sent only when the Secret's uid, resourceVersion or the key
+  changes (or the server lost it), checked every 2 minutes even with resync
+  off while the page is synced or blocked on its Secret (a failed sync retries with backoff); status records only that version and key.
+  A password changed in the UI is not detected.
+- A `syntheticRefs` Synthetic whose `Config` names another server, or whose
+  organization differs, is refused (`InvalidReference`).
+- A published page is never edited in place: any difference sets it to
+  `draft` (visibility-only write, confirmed by a read), writes the settings and
+  password, then the components, reads everything back, rereads the resource
+  and Secret, and only then publishes it. Any failure leaves it `draft` and not
+  `Ready`; a published page is offline for a few seconds while it changes. A
+  rotated password is confirmed cleared, then set.
+- When a spec or Secret change is known but cannot be applied (unresolved
+  components, unusable or unlabelled Secret), the page goes to `draft` (event
+  `Restricted`). A `Config` moved to another server or organization reports
+  `ServerChanged` and writes nothing.
+- The spec is the whole page: unset settings go back to their defaults and
+  unlisted components are deleted at each resync, except `confirmAfterSecs`,
+  which OpenObserve cannot unset once set.
+- Errors keep only the HTTP status, a classification and fixed text, never
+  OpenObserve's reply; the reply to a write carrying the password is never
+  read. A read that is another page, or lacks its visibility, password state or
+  components, is an error and nothing is written.
+- On an open source server the logo and favicon are dropped: the page reports
+  `EnterpriseRequired` naming the field, the rest stays synced. A dropped
+  image is never drift; after an upgrade it is written with the next spec
+  change.
+- `status.publicURL` is `<endpoint>/status/<slug>` while the page is public or
+  password, and empty while it is draft. Same-name pages need
+  `spec.adopt: true` (`StatusPageExists`). Deleting the page releases its
+  custom domains.

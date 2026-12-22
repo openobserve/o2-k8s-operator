@@ -31,6 +31,8 @@ spec:
             properties:
               endpoint:
                 type: string
+                description: OpenObserve API endpoint URL, without a user name or password; credentials belong in credentialsSecretRef
+                pattern: '^https?://[^/?#@]+([/?#].*)?$'
               organization:
                 type: string
               credentialsSecretRef:

@@ -64,7 +64,11 @@ The alert examples all notify `webhook-alert-dest` from
 
 - `spec.name` is the destination's name in OpenObserve and cannot be changed.
   To rename, create a new resource and delete the old one.
-- A destination cannot be deleted while an `Alert` uses it. Delete the alerts first.
+- A destination cannot be deleted while an `Alert`, or a `Pipeline` whose
+  `remote_stream` node names it, uses it on the same server and organization.
+  Delete those first.
+- Pipeline destinations need OpenObserve Enterprise or Cloud; an open source
+  server refuses them.
 - Common rejections: `Alert template '...' does not exist in organization '...'`
   (create the template first) and `Email destinations require SMTP to be
   configured in OpenObserve`.

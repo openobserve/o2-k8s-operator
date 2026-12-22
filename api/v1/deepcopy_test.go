@@ -87,7 +87,8 @@ func TestDeepCopyCopiesEveryField(t *testing.T) {
 		&OpenObserveDestination{}, &OpenObserveFunction{}, &OpenObservePipeline{}, &OpenObserveDashboard{}, &PrometheusRuleBinding{},
 		&OpenObserveStream{}, &OpenObserveSavedView{}, &OpenObserveCompositeAlert{}, &OpenObserveSLO{}, &OpenObserveSynthetic{},
 		&OpenObserveAnomalyAlert{}, &OpenObserveDowntime{}, &OpenObserveRegexPattern{}, &OpenObserveStreamPatternAssociation{},
-		&OpenObserveOncallTeam{}, &OpenObserveOncallOwnershipRule{}, &OpenObserveIncidentIntegration{}}
+		&OpenObserveOncallTeam{}, &OpenObserveOncallOwnershipRule{}, &OpenObserveIncidentIntegration{}, &OpenObserveStatusPage{},
+		&OpenObserveStatusPageDomain{}}
 	for _, obj := range objs {
 		v := reflect.ValueOf(obj)
 		fill(v.Elem().FieldByName("Spec"), 0)

@@ -187,7 +187,7 @@ func (r *FunctionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	server := serverOf(config)
 	if function.Status.OpenObserveFunctionID != "" && !sameServer(function.Status.Endpoint, server) {
 		// The recorded function is on another server, which this client cannot reach; it is left there, not moved or deleted.
-		log.Info("Config points at another server; the function is synced there as a new one", "previousEndpoint", function.Status.Endpoint)
+		log.Info("Config points at another server; the function is synced there as a new one", "previousEndpoint", openobserve.CanonicalEndpoint(function.Status.Endpoint))
 		function.Status.OpenObserveFunctionID, function.Status.Endpoint = "", ""
 	}
 
@@ -403,7 +403,7 @@ func (r *FunctionReconciler) checkAndDeleteFunction(ctx context.Context, functio
 		return fmt.Errorf("failed to create client: %w", err)
 	}
 	if !sameServer(function.Status.Endpoint, serverOf(config)) {
-		log.Info("The function was written to another server than the Config's, skipping external deletion", "endpoint", function.Status.Endpoint)
+		log.Info("The function was written to another server than the Config's, skipping external deletion", "endpoint", openobserve.CanonicalEndpoint(function.Status.Endpoint))
 		return nil
 	}
 

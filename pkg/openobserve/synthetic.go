@@ -121,6 +121,10 @@ func (c *Client) GetSynthetic(ctx context.Context, org, id string) (*Synthetic, 
 	if out.ID == "" {
 		return nil, nil
 	}
+	// A reply for another check must never stand in for the one requested.
+	if out.ID != id {
+		return nil, fmt.Errorf("failed to read synthetic %s: OpenObserve returned another check", id)
+	}
 	return &out, nil
 }
 

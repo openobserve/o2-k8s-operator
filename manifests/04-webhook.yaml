@@ -592,6 +592,54 @@ webhooks:
   failurePolicy: Fail
   timeoutSeconds: 10
 
+- name: validate.statuspages.openobserve.ai
+  clientConfig:
+    service:
+      name: openobserve-webhook-service
+      namespace: o2operator
+      path: /validate-openobserve-ai-v1alpha1-openobservestatuspage
+    caBundle: Cg==
+  rules:
+  - apiGroups:
+    - openobserve.ai
+    apiVersions:
+    - v1alpha1
+    resources:
+    - statuspages
+    operations:
+    - CREATE
+    - UPDATE
+  admissionReviewVersions:
+  - v1
+  - v1beta1
+  sideEffects: None
+  failurePolicy: Fail
+  timeoutSeconds: 10
+
+- name: validate.statuspagedomains.openobserve.ai
+  clientConfig:
+    service:
+      name: openobserve-webhook-service
+      namespace: o2operator
+      path: /validate-openobserve-ai-v1alpha1-openobservestatuspagedomain
+    caBundle: Cg==
+  rules:
+  - apiGroups:
+    - openobserve.ai
+    apiVersions:
+    - v1alpha1
+    resources:
+    - statuspagedomains
+    operations:
+    - CREATE
+    - UPDATE
+  admissionReviewVersions:
+  - v1
+  - v1beta1
+  sideEffects: None
+  failurePolicy: Fail
+  timeoutSeconds: 10
+
 - name: validate.orgsettings.openobserve.ai
   clientConfig:
     service:

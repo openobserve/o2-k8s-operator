@@ -58,6 +58,10 @@ func APIStatus(err error) (int, string) {
 	if err == nil {
 		return 0, ""
 	}
+	var statusErr *StatusPageAPIError
+	if errors.As(err, &statusErr) {
+		return statusErr.Code, statusErr.Error()
+	}
 	m := apiErrorPattern.FindStringSubmatch(err.Error())
 	if m == nil {
 		return 0, ""
@@ -73,6 +77,12 @@ type enterpriseFeature struct {
 	ownNotFound func(body string) bool
 	// disabled maps a 403 body marker to the server setting that switches the feature off.
 	disabled map[string]string
+	// required are 403 body markers, besides "not supported", of an edition without the feature.
+	required []string
+	// badRequest maps a 400 body marker to why the server has the feature switched off.
+	badRequest map[string]string
+	// missingRoute, when set, is the hint for a route the server does not serve, which then never means EnterpriseRequired.
+	missingRoute string
 }
 
 // classify wraps err as EnterpriseRequired or FeatureDisabled when the server lacks the feature, else returns it.
@@ -82,8 +92,15 @@ func (c *Client) classify(ctx context.Context, f enterpriseFeature, err error) e
 	switch {
 	case code == 0:
 		return err
-	case code == http.StatusForbidden && strings.Contains(lower, "not supported"):
+	case code == http.StatusForbidden && (strings.Contains(lower, "not supported") || containsAny(lower, f.required)):
 		return &EnterpriseRequiredError{Feature: f.name, Err: err}
+	case code == http.StatusBadRequest:
+		for marker, hint := range f.badRequest {
+			if strings.Contains(lower, marker) {
+				return &FeatureDisabledError{Feature: f.name, Hint: hint, Err: err}
+			}
+		}
+		return err
 	case code == http.StatusForbidden:
 		for marker, hint := range f.disabled {
 			if strings.Contains(body, marker) {
@@ -94,6 +111,10 @@ func (c *Client) classify(ctx context.Context, f enterpriseFeature, err error) e
 	case code == http.StatusNotFound && f.ownNotFound != nil && f.ownNotFound(body):
 		return err
 	case code != http.StatusNotFound && code != http.StatusUnauthorized:
+		return err
+	case f.missingRoute != "" && code == http.StatusNotFound:
+		return &FeatureDisabledError{Feature: f.name, Hint: f.missingRoute, Err: err}
+	case f.missingRoute != "":
 		return err
 	}
 	// An open source server has no such route and answers 404, or 401 from its catch-all; /config tells it apart.
@@ -143,6 +164,16 @@ func (c *Client) buildType(ctx context.Context) string {
 		return ""
 	}
 	return info.BuildType
+}
+
+// containsAny reports whether s contains one of the markers.
+func containsAny(s string, markers []string) bool {
+	for _, m := range markers {
+		if strings.Contains(s, m) {
+			return true
+		}
+	}
+	return false
 }
 
 // jsonMessage returns the message of an OpenObserve JSON error body, or "" when the body is not one.

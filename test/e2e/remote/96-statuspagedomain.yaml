@@ -1,0 +1,11 @@
+# A custom domain claim for the run's draft page on a hostname under .invalid, which no DNS can ever verify, so the
+# claim is never served; the run's prefix with hyphens keeps it apart from other runs' claims.
+apiVersion: openobserve.ai/v1alpha1
+kind: StatusPageDomain
+metadata:
+  name: __K__-domain
+spec:
+  configRef:
+    name: __K__-config
+  statusPageRef: __K__-status
+  domain: __K__.o2e2e.invalid

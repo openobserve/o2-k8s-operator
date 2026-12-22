@@ -35,12 +35,12 @@ openobserve-k8s-operator/
 │   ├── dashboards.md                 dashboard JSON, panels, variables
 │   ├── folders.md                    Folder: types, adopt, icons, non-empty deletion
 │   ├── streams-and-saved-views.md    Stream settings, adopt, deletionPolicy; SavedView data and adopt
-│   ├── composites-slos-synthetics.md CompositeAlert expressions, SLO indicators and sloRef, Synthetic credentials
-│   ├── enterprise.md                 AnomalyAlert, Downtime, RegexPattern + association, on-call team + ownership rule, IncidentIntegration
+│   ├── composites-slos-synthetics.md CompositeAlert expressions, SLO indicators and sloRef, Synthetic credentials, StatusPage
+│   ├── enterprise.md                 AnomalyAlert, Downtime, RegexPattern + association, on-call team + ownership rule, IncidentIntegration, StatusPageDomain
 │   ├── prometheus-rules.md           PrometheusRuleBinding
 │   └── errors.md                     webhook rejections and Ready=False reasons, with fixes
 └── examples/
-    ├── complete-stack/               Config -> folder -> template -> destinations -> function -> alerts -> pipelines -> dashboard -> stream -> saved view -> composite -> SLO -> synthetic -> Enterprise kinds
+    ├── complete-stack/               Config -> folder -> template -> destinations -> function -> alerts -> pipelines -> dashboard -> stream -> saved view -> composite -> SLO -> synthetic -> status page -> Enterprise kinds
     ├── rejected/                     a Function the webhook must reject
     └── prometheus-rules/             a PrometheusRule and its binding
 ```

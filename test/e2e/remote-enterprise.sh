@@ -108,6 +108,7 @@ if ent_on "$feat_incidents" "incident integration"; then
     failc "integration: not synced: $(kget "$ires" -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}')"
   else
     printf '%s\t%s\n' "${P}_incident" "$iid" >> "${work}/incidents"
+    ledger_add incident "$iid" "${P}_incident" || true
     call GET "/api/v2/${org}/incidents/integrations/${iid}/senders"
     expect "integration: on the server (senders route)" "\"${CODE}\"" . '"200"'
     tok=$(kubectl -n "$ns" get secret "${K}-incident-token" -o jsonpath='{.data.token}' 2>/dev/null | base64 -d 2>/dev/null || true)
@@ -117,6 +118,7 @@ if ent_on "$feat_incidents" "incident integration"; then
     if [[ -n "$tok" ]] && kubectl -n "$ns" get "$ires" -o json | grep -qF "$tok"; then failc "integration: the token appears in the resource"; else pass "integration: the token is not in the resource or its status"; fi
     kubectl -n "$ns" patch "$ires" --type=merge -p "{\"spec\":{\"rotateToken\":1,\"name\":\"${P}_incident2\"}}" >/dev/null 2>&1 || true
     printf '%s\t%s\n' "${P}_incident2" "$iid" >> "${work}/incidents"
+    ledger_add incident "$iid" "${P}_incident2" || true
     wait_synced "$ires" || true
     tok2=$(kubectl -n "$ns" get secret "${K}-incident-token" -o jsonpath='{.data.token}' 2>/dev/null | base64 -d 2>/dev/null || true)
     if [[ -n "$tok2" && "$tok2" != "$tok" ]]; then pass "integration: rotateToken wrote a new token to the Secret"; else failc "integration: the token did not change"; fi

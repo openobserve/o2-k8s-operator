@@ -1,4 +1,5 @@
-# OpenObserve Enterprise for the Enterprise kinds (anomaly alerts, downtimes, regex patterns, on-call, incident integrations).
+# OpenObserve Enterprise for the Enterprise kinds (anomaly alerts, downtimes, regex patterns, on-call, incident integrations,
+# status page domains).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -26,6 +27,8 @@ spec:
         - {name: ZO_SMTP_FROM_EMAIL, value: alerts@example.com}
         # Incident integrations are off unless switched on; anomaly detection, downtimes and on-call are on by default.
         - {name: O2_INCIDENTS_ENABLED, value: "true"}
+        # Custom status page domains are off without a TLS mode; proxy mode proves a claim by TXT record and needs no target.
+        - {name: ZO_STATUS_PAGE_DOMAIN_TLS, value: proxy}
         ports:
         - containerPort: 5080
         readinessProbe:

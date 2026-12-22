@@ -426,7 +426,7 @@ func (r *DestinationReconciler) deleteExternalDestination(ctx context.Context, d
 		return nil
 	}
 	if !sameServer(destination.Status.Endpoint, serverOf(config)) {
-		log.Info("The destination was written to another server than the Config's, skipping external deletion", "endpoint", destination.Status.Endpoint)
+		log.Info("The destination was written to another server than the Config's, skipping external deletion", "endpoint", openobserve.CanonicalEndpoint(destination.Status.Endpoint))
 		return nil
 	}
 

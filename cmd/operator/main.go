@@ -170,6 +170,8 @@ func main() {
 	oncallTeamConcurrency := getEnvAsInt("ONCALLTEAM_CONTROLLER_CONCURRENCY", 1)
 	oncallOwnershipRuleConcurrency := getEnvAsInt("ONCALLOWNERSHIPRULE_CONTROLLER_CONCURRENCY", 1)
 	incidentIntegrationConcurrency := getEnvAsInt("INCIDENTINTEGRATION_CONTROLLER_CONCURRENCY", 1)
+	statusPageConcurrency := getEnvAsInt("STATUSPAGE_CONTROLLER_CONCURRENCY", 1)
+	statusPageDomainConcurrency := getEnvAsInt("STATUSPAGEDOMAIN_CONTROLLER_CONCURRENCY", 1)
 
 	// Log concurrency settings
 	setupLog.Info("Controller concurrency settings",
@@ -193,6 +195,8 @@ func main() {
 		"oncallTeam", oncallTeamConcurrency,
 		"oncallOwnershipRule", oncallOwnershipRuleConcurrency,
 		"incidentIntegration", incidentIntegrationConcurrency,
+		"statusPage", statusPageConcurrency,
+		"statusPageDomain", statusPageDomainConcurrency,
 		"reconcileInterval", reconcileInterval.String(),
 		"resyncInterval", resyncInterval.String(),
 	)
@@ -333,6 +337,29 @@ func main() {
 		ResyncInterval: resyncInterval,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "Synthetic")
+		os.Exit(1)
+	}
+
+	if err = (&o2controller.StatusPageReconciler{
+		Client:         mgr.GetClient(),
+		APIReader:      mgr.GetAPIReader(),
+		Scheme:         mgr.GetScheme(),
+		Recorder:       mgr.GetEventRecorderFor("statuspage-controller"), //nolint:staticcheck // controllers use the record.EventRecorder interface
+		Concurrency:    statusPageConcurrency,
+		ResyncInterval: resyncInterval,
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", "StatusPage")
+		os.Exit(1)
+	}
+
+	if err = (&o2controller.StatusPageDomainReconciler{
+		Client:         mgr.GetClient(),
+		Scheme:         mgr.GetScheme(),
+		Recorder:       mgr.GetEventRecorderFor("statuspagedomain-controller"), //nolint:staticcheck // controllers use the record.EventRecorder interface
+		Concurrency:    statusPageDomainConcurrency,
+		ResyncInterval: resyncInterval,
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", "StatusPageDomain")
 		os.Exit(1)
 	}
 
@@ -569,6 +596,8 @@ func main() {
 			{"/validate-openobserve-ai-v1alpha1-openobserveoncallteam", o2webhook.NewOncallTeamValidator(mgr.GetClient())},
 			{"/validate-openobserve-ai-v1alpha1-openobserveoncallownershiprule", o2webhook.NewOncallOwnershipRuleValidator(mgr.GetClient())},
 			{"/validate-openobserve-ai-v1alpha1-openobserveincidentintegration", o2webhook.NewIncidentIntegrationValidator(mgr.GetClient())},
+			{"/validate-openobserve-ai-v1alpha1-openobservestatuspage", o2webhook.NewStatusPageValidator(mgr.GetClient())},
+			{"/validate-openobserve-ai-v1alpha1-openobservestatuspagedomain", o2webhook.NewStatusPageDomainValidator(mgr.GetClient())},
 		} {
 			if err := wh.validator.InjectDecoder(decoder); err != nil {
 				setupLog.Error(err, "unable to inject decoder", "path", wh.path)

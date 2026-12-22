@@ -16,7 +16,7 @@ metadata:
   labels:
     app: openobserve-operator
 rules:
-# Every controller watches its kind (For in SetupWithManager); composites, SLOs, alerts and downtimes also watch the alerts and SLOs they reference, associations their RegexPatterns, ownership rules their OncallTeams; webhooks list alerts, pipelines and destinations; Update adds and removes finalizers
+# Every controller watches its kind (For in SetupWithManager); composites, SLOs, alerts and downtimes also watch the alerts and SLOs they reference, associations their RegexPatterns, ownership rules their OncallTeams, status pages their Synthetics, status page domains their StatusPages; webhooks list alerts, pipelines and destinations; Update adds and removes finalizers
 - apiGroups:
   - openobserve.ai
   resources:
@@ -41,6 +41,8 @@ rules:
   - oncallteams
   - oncallownershiprules
   - incidentintegrations
+  - statuspages
+  - statuspagedomains
   verbs:
   - get
   - list
@@ -71,6 +73,8 @@ rules:
   - oncallteams/status
   - oncallownershiprules/status
   - incidentintegrations/status
+  - statuspages/status
+  - statuspagedomains/status
   verbs:
   - update
 # Finalizer changes where the OwnerReferencesPermissionEnforcement admission plugin is on
@@ -98,6 +102,8 @@ rules:
   - oncallteams/finalizers
   - oncallownershiprules/finalizers
   - incidentintegrations/finalizers
+  - statuspages/finalizers
+  - statuspagedomains/finalizers
   verbs:
   - update
 # Identity kinds (opt-in, O2_ENABLE_IDENTITY_KINDS): real or dormant controllers watch them; groups also watch the roles they reference; Update adds and removes finalizers

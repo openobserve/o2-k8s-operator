@@ -45,12 +45,14 @@ func SameCredentialOrigin(file, server string) bool {
 	return fu.origin().sameAs(su.origin())
 }
 
-// CanonicalEndpoint is the one key for a server endpoint: lowercase scheme and host, no default port, no trailing slash.
+// CanonicalEndpoint is the one key for a server endpoint: lowercase scheme and host, no default port, no trailing slash,
+// and no user name or password, so it can be stored and shown.
 func CanonicalEndpoint(raw string) string {
 	u, err := neturl.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Host == "" {
-		return strings.TrimRight(strings.ToLower(strings.TrimSpace(raw)), "/")
+		return strings.TrimRight(strings.ToLower(withoutUserinfo(strings.TrimSpace(raw))), "/")
 	}
+	u.User = nil
 	u.Scheme = strings.ToLower(u.Scheme)
 	host, port := strings.ToLower(u.Hostname()), u.Port()
 	switch {
@@ -211,4 +213,20 @@ func pathUnescape(s string) string {
 		return v
 	}
 	return s
+}
+
+// withoutUserinfo drops a user name and password from an endpoint that does not parse as a URL with a host.
+func withoutUserinfo(raw string) string {
+	rest, scheme := raw, ""
+	if i := strings.Index(raw, "://"); i >= 0 {
+		scheme, rest = raw[:i+3], raw[i+3:]
+	}
+	authority := rest
+	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
+		authority = rest[:i]
+	}
+	if i := strings.LastIndex(authority, "@"); i >= 0 {
+		rest = rest[i+1:]
+	}
+	return scheme + rest
 }

@@ -76,6 +76,10 @@ func addToScheme(s *runtime.Scheme) error {
 	s.AddKnownTypeWithName(GroupVersion.WithKind("FleetList"), &OpenObserveFleetList{})
 	s.AddKnownTypeWithName(GroupVersion.WithKind("FleetToken"), &OpenObserveFleetToken{})
 	s.AddKnownTypeWithName(GroupVersion.WithKind("FleetTokenList"), &OpenObserveFleetTokenList{})
+	s.AddKnownTypeWithName(GroupVersion.WithKind("StatusPage"), &OpenObserveStatusPage{})
+	s.AddKnownTypeWithName(GroupVersion.WithKind("StatusPageList"), &OpenObserveStatusPageList{})
+	s.AddKnownTypeWithName(GroupVersion.WithKind("StatusPageDomain"), &OpenObserveStatusPageDomain{})
+	s.AddKnownTypeWithName(GroupVersion.WithKind("StatusPageDomainList"), &OpenObserveStatusPageDomainList{})
 	metav1.AddToGroupVersion(s, GroupVersion)
 	return nil
 }

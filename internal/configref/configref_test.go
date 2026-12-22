@@ -71,6 +71,8 @@ func TestPolicyCheck(t *testing.T) {
 		{"other scheme", Policy{AllowInsecure: true, AllowedEndpoints: listed.AllowedEndpoints}, "http://o2.example.com", true, false},
 		{"unlisted host", listed, "https://evil.example.com", true, false},
 		{"userinfo trick", listed, "https://o2.example.com@evil.example.com", true, false},
+		{"user name and password", strict, "https://user:s3cret@o2.example.com", true, false},
+		{"user name only", strict, "https://user@o2.example.com", true, false},
 		{"suffix trick", listed, "https://o2.example.com.evil.example.com", true, false},
 		{"path prefix", listed, "https://gw.example.com:8443/o2/api", true, true},
 		{"path prefix not on a segment", listed, "https://gw.example.com:8443/o2evil", true, false},
@@ -83,6 +85,24 @@ func TestPolicyCheck(t *testing.T) {
 		}
 		if err != nil && !errors.Is(err, ErrEndpointRefused) {
 			t.Errorf("%s: error must wrap ErrEndpointRefused: %v", tc.name, err)
+		}
+	}
+}
+
+func TestPolicyCheckNeverPrintsCredentials(t *testing.T) {
+	// A refused endpoint is shown in conditions and logs, so a user name or password in it must never be printed.
+	for _, tc := range []struct {
+		policy   Policy
+		endpoint string
+	}{
+		{Policy{AllowAny: true}, "https://user:s3cret@o2.example.com"},
+		{Policy{AllowAny: true}, "http://user:s3cret@o2.example.com"},
+		{Policy{AllowedEndpoints: []string{"https://other.example.com"}}, "https://user:s3cret@o2.example.com"},
+		{Policy{AllowAny: true}, "ftp://user:s3cret@o2.example.com"},
+	} {
+		err := tc.policy.Check(tc.endpoint, true)
+		if err == nil || strings.Contains(err.Error(), "s3cret") || strings.Contains(err.Error(), "user:") {
+			t.Errorf("Check(%q) = %v; want a refusal without the credentials", tc.endpoint, err)
 		}
 	}
 }

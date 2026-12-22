@@ -1,0 +1,104 @@
+---
+page_title: "StatusPageDomain"
+subcategory: "Resources"
+description: |-
+  An OpenObserve Enterprise custom hostname for a status page.
+---
+
+# StatusPageDomain ({{ .Group }}/{{ .Version }})
+
+A `StatusPageDomain` claims a hostname for a status page. OpenObserve serves
+the page on it once a DNS record proves you own the hostname.
+
+- **Requires OpenObserve Enterprise or Cloud with custom domains switched
+  on.** An open source server reports `EnterpriseRequired`. An Enterprise
+  server without `ZO_STATUS_PAGE_DOMAIN_TLS` (and, for built-in TLS,
+  `ZO_STATUS_PAGE_DOMAIN_TARGET`), a Cloud region without custom domains, and
+  a Cloud organization without a paid plan report `FeatureDisabled`. Each is
+  rechecked every 5 minutes. An organization may have at most 20 claims.
+- `statusPageRef` names a `StatusPage` in this namespace; `statusPageId` names
+  a page the operator does not manage. Set exactly one. Until the referenced
+  page is synced (its settings written, not only created) no hostname is claimed
+  or adopted for it, and the domain reports `ChildNotReady`. A `StatusPage` on
+  another server or organization than the domain's `Config` is refused. The
+  CRD itself refuses an empty reference, a page ID that is not printable ASCII
+  without spaces or is `.` or `..`, and a hostname
+  outside the rules below, so they cannot be stored while the webhook is off.
+- `status.dnsRecord` is the record to publish: a TXT record
+  `_o2-verify.<domain>` in proxy TLS mode, or a CNAME from the domain to the
+  target OpenObserve gives with built-in TLS. It is kept from the claim, so a
+  later read never clears it. The record's value, a verification token, appears
+  only there: conditions and events point at `status.dnsRecord` instead.
+- Conditions: `Synced` once the claim exists; `Verified` once OpenObserve
+  found the record and this organization holds the hostname; `Ready` when
+  both hold. Until then `Ready` is `False` with reason `AwaitingDNS`.
+- While the claim is pending or failed, the operator asks OpenObserve to
+  verify it every 15 minutes (`status.lastVerifyTime`). Each verification
+  also moves the claim's 7-day expiry, so an unverified claim lives as long as
+  the resource. Once verified, the operator only reads the claim: every 15
+  minutes until this organization holds the hostname and the page is served,
+  then at each resync.
+- The hostname is claimed again when the claim is gone (expired, released in
+  the UI, or its page deleted), and when the `StatusPage` now has another page
+  ID (the old claim is released first, and only once that page has synced).
+  A claim is gone only when OpenObserve refuses its ID and the page's complete
+  claim list then leaves it out or shows it released; a verification reply
+  that shows the claim released counts the same. A claim found gone is claimed
+  again by a later reconcile, not the same one. Each emits a `Warning`
+  event `DomainReclaimed`, clears the old claim's record and state, and sets
+  `Verified=False` with reason `ClaimReleased` until the next claim is read: a
+  new claim has a new record, so publish the one in `status.dnsRecord`.
+- A recorded claim the page's list leaves out is read by its ID before it is
+  given up, so a list that lags or answers `null` never makes the resource
+  forget its claim and claim the hostname again. A claim OpenObserve returns
+  is used only when it has the ID asked for, its hostname is the spec's, and
+  it carries its verification state; anything else is an error that records
+  nothing, and a verification that returns no claim does not count. A new
+  claim whose ID the page already listed before the claim was made is another
+  claim: it is neither recorded nor verified.
+- When the `Config` points at another server or organization than the one
+  recorded, the resource reports `Ready=False` `ServerChanged` and claims
+  nothing: point the `Config` back, or delete the resource while it still
+  points at the recorded server.
+- While the next claim is made, `Ready` and `Synced` are `False` (reason
+  `ClaimReleased`, then `Claimed`), never left from the claim that is gone.
+- `domain`, `statusPageRef` and `statusPageId` cannot change: a claim cannot
+  move, so create a new resource. The hostname must be lowercase, with at
+  least one dot and no trailing dot, at most 253 characters, and labels of
+  letters, digits and inner hyphens.
+- This organization's existing claim on the hostname for the page is taken
+  over only with `spec.adopt: true`; otherwise the resource reports
+  `DomainExists`. That claim may be the resource's own, made but not recorded
+  because the operator stopped in between; `spec.adopt: true` takes it back.
+  When another page of the organization claims the hostname,
+  the resource reports `DomainExists` whatever `spec.adopt` says: adoption
+  cannot move a claim to another page, so release it there or point the
+  resource at that page.
+- While the `StatusPage` reference does not resolve (the page is missing,
+  not synced, blocked or wrong), `Verified` is `Unknown` with the same reason
+  and `status.verificationState`, `servingState` and `isHolder` are cleared,
+  since deleting a page releases its claims; the next read records them again.
+- Deleting the resource releases the claim and frees the hostname, but only
+  after the page's claim list shows the recorded claim ID for the spec's
+  hostname; a claim the list leaves out or shows released, or a page the page
+  list confirms gone, counts as released, and a claim listed for another
+  hostname is never deleted. A delete answered not found counts only when
+  the page's claim list then leaves the claim out or shows it released; while
+  the list still shows it live, the finalizer stays. As for a `StatusPage`, the finalizer stays and
+  the delete is retried while the `Config` cannot be used for any reason
+  other than being deleted, while it points at another server, and while
+  OpenObserve refuses the delete for any reason.
+
+Short names: {{ range $i, $n := .ShortNames }}{{ if $i }}, {{ end }}`{{ $n }}`{{ end }}. Scope: {{ .Scope }}.
+
+## Example Usage
+
+{{ example "examples/statuspagedomains/custom-domain.yaml" }}
+
+## Spec
+
+{{ fields }}
+
+## Status
+
+{{ status }}

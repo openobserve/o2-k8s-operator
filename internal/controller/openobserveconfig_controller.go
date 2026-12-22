@@ -17,6 +17,7 @@ import (
 
 	o2operator "github.com/openobserve/o2-k8s-operator/v2/api/v1"
 	"github.com/openobserve/o2-k8s-operator/v2/internal/configref"
+	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
 )
 
 // OpenObserveConfigReconciler reconciles an OpenObserveConfig object
@@ -92,9 +93,9 @@ func (r *OpenObserveConfigReconciler) Reconcile(ctx context.Context, req ctrl.Re
 
 	// Only log at INFO level if this is a new validation or configuration change
 	if isNewValidation {
-		log.Info("OpenObserve config validated successfully", "endpoint", config.Spec.Endpoint, "organization", config.Spec.Organization)
+		log.Info("OpenObserve config validated successfully", "endpoint", openobserve.CanonicalEndpoint(config.Spec.Endpoint), "organization", config.Spec.Organization)
 	} else {
-		log.V(1).Info("OpenObserve config revalidated", "endpoint", config.Spec.Endpoint, "organization", config.Spec.Organization)
+		log.V(1).Info("OpenObserve config revalidated", "endpoint", openobserve.CanonicalEndpoint(config.Spec.Endpoint), "organization", config.Spec.Organization)
 	}
 
 	// Revalidate periodically

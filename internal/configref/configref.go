@@ -65,8 +65,14 @@ func PolicyFromEnv() Policy {
 func (p Policy) Check(endpoint string, tlsVerify bool) error {
 	u, err := url.Parse(endpoint)
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
-		return fmt.Errorf("%w: endpoint %q is not an http(s) URL", ErrEndpointRefused, endpoint)
+		return fmt.Errorf("%w: the endpoint is not an http(s) URL", ErrEndpointRefused)
 	}
+	// Credentials in the URL would reach status, conditions and logs wherever the endpoint is shown.
+	if u.User != nil {
+		return fmt.Errorf("%w: the endpoint holds a user name or password; put credentials in credentialsSecretRef "+
+			"and remove them from the endpoint", ErrEndpointRefused)
+	}
+	endpoint = openobserve.CanonicalEndpoint(endpoint)
 	if !p.AllowInsecure {
 		if u.Scheme == "http" {
 			return fmt.Errorf("%w: endpoint %q uses plain http, which sends credentials unencrypted; "+

@@ -1,0 +1,24 @@
+# A custom hostname for a status page (OpenObserve Enterprise, with custom domains switched on by
+# ZO_STATUS_PAGE_DOMAIN_TLS). The operator claims the hostname, shows the DNS record to publish in status.dnsRecord,
+# and asks OpenObserve to verify the claim every 15 minutes until the record is found.
+apiVersion: openobserve.ai/v1alpha1
+kind: StatusPage
+metadata:
+  name: enterprise-status
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-enterprise   # a Config pointing at an OpenObserve Enterprise server
+  name: Enterprise status
+  visibility: draft
+---
+apiVersion: openobserve.ai/v1alpha1
+kind: StatusPageDomain
+metadata:
+  name: status-example-com
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-enterprise
+  statusPageRef: enterprise-status   # or statusPageId for a page the operator does not manage
+  domain: status.example.com         # cannot be changed; create a new resource to move it
