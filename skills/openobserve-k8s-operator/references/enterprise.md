@@ -75,3 +75,32 @@ spec:
   sourceType: grafana
   tokenSecretRef: {name: grafana-incidents-token}
 ```
+
+## StatusPageDomain
+
+```yaml
+apiVersion: openobserve.ai/v1alpha1
+kind: StatusPageDomain
+metadata:
+  name: status-acme-com
+spec:
+  configRef:
+    name: openobserve-enterprise
+  statusPageRef: public-status  # or statusPageId; exactly one; immutable
+  domain: status.acme.com       # lowercase, a dot, no trailing dot; immutable
+```
+
+- Publish `status.dnsRecord` (TXT `_o2-verify.<domain>` in proxy TLS mode,
+  CNAME with built-in TLS). Until OpenObserve finds it, `Ready=False`
+  `AwaitingDNS`; `Synced` is true once the claim exists.
+- The operator verifies a pending or failed claim every 15 minutes, which also
+  keeps it from expiring; a verified claim is only read.
+- A claim that is gone, whose page was replaced (once that page has synced),
+  or whose Config moved to another server or organization is claimed again
+  (`DomainReclaimed` event): publish the record in `status.dnsRecord`. A claim
+  missing from the list is read by its ID first, so a lagging list keeps it.
+- `DomainExists` with another page's claim cannot be fixed with `adopt`:
+  release that claim or point the resource at that page.
+- Custom domains off: `FeatureDisabled` (`ZO_STATUS_PAGE_DOMAIN_TLS` unset, a
+  Cloud region without them, or no paid Cloud plan). At most 20 claims per
+  organization.

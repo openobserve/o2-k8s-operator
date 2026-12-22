@@ -203,6 +203,10 @@ func TestCanonicalEndpoint(t *testing.T) {
 		"https://[::1]:443":             "https://[::1]",
 		"https://[::1]:5080/":           "https://[::1]:5080",
 		" https://o2.example/base/api/": "https://o2.example/base/api",
+		"https://user:pass@o2.example/": "https://o2.example",
+		"https://user@O2.example:5080":  "https://o2.example:5080",
+		"user:pass@o2.example/base":     "o2.example/base",
+		"https://u:p@[::1/":             "https://[::1",
 	}
 	for in, want := range cases {
 		if got := CanonicalEndpoint(in); got != want {

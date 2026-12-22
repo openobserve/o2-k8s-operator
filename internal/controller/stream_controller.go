@@ -144,7 +144,7 @@ func (r *StreamReconciler) finalize(ctx context.Context, stream *o2operator.Open
 			log.FromContext(ctx).Info("Config unavailable; removing the finalizer without deleting the stream", "error", err.Error())
 		case !sameServer(stream.Status.Endpoint, server):
 			log.FromContext(ctx).Info("The stream was written to another server than the Config's; removing the finalizer without deleting it",
-				"endpoint", stream.Status.Endpoint)
+				"endpoint", openobserve.CanonicalEndpoint(stream.Status.Endpoint))
 		default:
 			if stream.Status.Organization != "" {
 				org = stream.Status.Organization

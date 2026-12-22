@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -60,6 +61,7 @@ func driftServer(t *testing.T, handlers map[string]http.HandlerFunc) (*driftO2, 
 	o2 := &driftO2{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(raw))
 		var body map[string]interface{}
 		_ = json.Unmarshal(raw, &body)
 		o2.mu.Lock()

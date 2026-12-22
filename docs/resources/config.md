@@ -25,7 +25,10 @@ The endpoint must match the operator's allowlist (`config.allowedEndpoints` in
 the Helm chart, `O2_ALLOWED_ENDPOINTS` in the manifests). Until it does, the
 `Config` is `Ready=False` with reason `EndpointRefused` and no credentials are
 read. `http://` endpoints and `tlsVerify: false` also need
-`allowInsecureEndpoints`. See [Security](../guides/security.md).
+`allowInsecureEndpoints`. An endpoint with a user name or password
+(`https://user:pass@host`) is refused the same way, by the CRD and the webhook
+too: credentials belong in `credentialsSecretRef`, and the endpoint is shown in
+every resource's status. See [Security](../guides/security.md).
 
 A resource may use only a `Config` in its own namespace, unless the `Config`
 lists the resource's namespace in `spec.allowedNamespaces` (`"*"` for all).
@@ -106,7 +109,7 @@ spec:
 | `spec.credentialsSecretRef` | object | yes |  |  | Secret in this Config's namespace holding the credentials. |
 | `spec.credentialsSecretRef.key` | string |  |  |  |  |
 | `spec.credentialsSecretRef.name` | string | yes |  |  |  |
-| `spec.endpoint` | string | yes |  |  |  |
+| `spec.endpoint` | string | yes |  |  | OpenObserve API endpoint URL, without a user name or password; credentials belong in credentialsSecretRef. Constraints: pattern `^https?://[^/?#@]+([/?#].*)?$`. |
 | `spec.organization` | string | yes |  |  |  |
 | `spec.tlsVerify` | boolean |  |  |  | Verify the endpoint's TLS certificate; false needs O2_ALLOW_INSECURE_ENDPOINTS=true on the operator. |
 

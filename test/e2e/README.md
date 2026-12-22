@@ -44,10 +44,19 @@
    Secret, update keeping the ID, immutable type, `SyntheticExists`). The
    synthetics example needs the location `aws-us-east-1`, which the suite
    registers on the local server as root; on a server without synthetics the
-   synthetic checks are reported as SKIP.
+   synthetic and status page checks are reported as SKIP.
+   `statuspages.sh` checks the `StatusPage` examples: the draft page and its
+   component over the Synthetic's check ID, an edit that reorders and adds
+   components while keeping the page and component IDs, a logo reported as
+   `EnterpriseRequired` on the open source server, the password page unlocked
+   by its Secret's password and, after the Secret changes, by the new one only,
+   the password cleared when the page is made public, `StatusPageExists`, and
+   deletion. It also checks the webhook refuses to delete a pipeline
+   destination a `Pipeline` still uses.
    `enterprise.sh` covers the Enterprise kinds against a second server in the
    cluster, `openobserve-enterprise.yaml` (`ENTERPRISE_IMAGE`, with
-   `O2_INCIDENTS_ENABLED=true`) and its `openobserve-enterprise` Config: one
+   `O2_INCIDENTS_ENABLED=true` and `ZO_STATUS_PAGE_DOMAIN_TLS=proxy`) and its
+   `openobserve-enterprise` Config: one
    object of each kind against the open source Config must report
    `EnterpriseRequired` and write nothing; the `AnomalyAlert`, `Downtime`,
    `RegexPattern`/`StreamPatternAssociation`, `OncallTeam`/`OncallOwnershipRule`
@@ -61,8 +70,12 @@
    `rbac.secretsWrite=true` or `manifests/06-secrets-write.yaml`, an
    IncidentIntegration must report `SecretWriteForbidden` and create nothing on
    the server), a Secret the operator did not create is refused (`SecretNotOwned`),
-   every kind's `...Exists` refusal, and deleting every Enterprise resource
-   leaves the server clean.
+   every kind's `...Exists` refusal, a status page made public with a logo
+   and favicon, then password-protected and rotated through its Secret, a
+   `StatusPageDomain` claimed in proxy mode with its TXT record in the status,
+   waiting for DNS after the operator's verification, immutable, and released
+   with its resource, and deleting every Enterprise resource leaves the server
+   clean.
 7. Deletes every resource and confirms OpenObserve is clean. In Helm mode it
    then runs `helm uninstall` and checks every openobserve.ai CRD is kept
    (`helm.sh/resource-policy: keep`) and no cluster-scoped object of the
@@ -119,6 +132,7 @@ real OpenObserve:
 | `O2_E2E_USERNAME`, `O2_E2E_PASSWORD` | User or service account; the password may be a token |
 | `CHART_DIR`, `KIND_CLUSTER` | As above |
 | `KEEP_CLUSTER=1` | Keep the kind cluster (server objects are always removed) |
+| `O2_E2E_CA_FILE` | PEM CA to trust for the endpoint (a server with a private CA): curl uses it, and the `Config` gets it through `caBundleSecretRef` |
 
 The target is usually shared, so the script enforces its own safety rules:
 
@@ -126,19 +140,49 @@ The target is usually shared, so the script enforces its own safety rules:
   folders, dashboards, functions, templates, destinations, pipelines, streams,
   saved views) is named with a fresh prefix
   `o2e2e_<UTC yyyymmddHHMMSS>_<4 hex>`. Preflight snapshots every object type
-  and aborts if anything with that prefix already exists.
+  and aborts if anything with that prefix already exists. The snapshot is
+  kept only when every listing was read in full as exactly one JSON document
+  holding its list, and nothing has the prefix; a failed, partial or
+  malformed snapshot, or a collision, aborts with nothing created and nothing
+  deleted.
+- **Cleanup deletes only from the run's ledger** (`remote-ledger.sh`). Each
+  object the server confirms creating is recorded by its server ID, kind,
+  organization and prefixed name: the IDs the operator wrote into the status
+  of the run's resources (read after the fixtures are ready, before the
+  deletes and at teardown), and the streams the run ingested into, with the
+  server's bookkeeping entries for them. Teardown deletes only ledger
+  objects, by ID, and only after a fresh read shows the object still carries
+  a name recorded for it; nothing is chosen by prefix, name or listing. A
+  missing, unreadable or malformed ledger, or a read that cannot tell
+  whether an object is there, deletes nothing and fails the run. Incident
+  integrations are the one kind checked by ID alone (their senders route),
+  since the only read that names one is the list, which creates the
+  organization's default integration. Listings are read only to report
+  leftovers.
 - Alerts, composites, SLOs, synthetic checks and pipelines are created
   disabled, destinations and the synthetic's target point at
   `https://example.com/`, and data is ingested only into the run's own streams.
   No users, roles, email destinations or organization settings are touched.
+- The run's status page (`remote/96-statuspage.yaml`) stays in draft, so it is
+  never published, and shows only the run's disabled synthetic check. Its
+  custom domain claim (`remote/96-statuspagedomain.yaml`) is for
+  `<run prefix with hyphens>.o2e2e.invalid`, a hostname no DNS can verify, so
+  it is never served; the domain is recorded as `SKIP` where custom domains
+  are off, and must report `EnterpriseRequired` on an open source server. The
+  snapshot lists status pages, and each page's live claims under the page's
+  name; a reply that is not exactly one complete list, a page without its ID
+  or name, or a claim without its ID or hostname fails the snapshot. The
+  ledger records the run's claims; a page of the run is deleted only while
+  every live claim on it is one of them, since deleting a page releases its
+  claims.
 - SLOs are created only when the account may also read, update and delete one
   by ID (a request for a missing ID answers 404); otherwise the SLO checks are
   recorded as `DIFF ... SKIP` with the reason, since a test SLO could not be
-  removed. The server's own objects tied to the run are cleaned up too: the
-  metadata stream `trace_time_index_<run stream>` (guarded by the run prefix
-  of the stream it indexes), and `logs/slo_slices`, which the server creates
-  with an organization's first SLO and which is deleted only when the
-  preflight did not have it and no SLO is left.
+  removed. The server's own objects tied to the run are in the ledger too:
+  the metadata stream `trace_time_index_<run stream>`, recorded when the
+  run's traces are accepted. The organization-wide `logs/slo_slices` stream,
+  which the server creates with an organization's first SLO, is never
+  recorded or deleted; if it appears during the run it is reported as `DIFF`.
 - The Enterprise kinds are probed read-only first (a list route; for incident
   integrations the senders route of a missing ID, because listing them makes
   the server create the organization's built-in `default` integration). A kind
@@ -153,26 +197,39 @@ The target is usually shared, so the script enforces its own safety rules:
   rule on a service value only the run uses, and a disabled incident
   integration whose token goes to a Secret the operator owns (the run installs
   the chart with `rbac.secretsWrite=true`, which is off by default). Incident
-  integrations are swept by the IDs the run recorded, never by listing them.
-- Teardown always runs: it deletes the custom resources through the operator,
-  then sweeps the server for objects whose name starts with the prefix (every
-  delete is guarded by that check), takes a second snapshot and fails unless
-  every other object, names and counts per type, is exactly as before. Objects
-  that appeared or disappeared meanwhile are listed as `NEW` or `GONE`.
+  integrations are deleted through their resources only; no read confirms an
+  integration's name without listing, so one still there after its resource
+  is gone fails the run for manual cleanup and is never deleted by the sweep.
+- Teardown always runs: it records the status IDs of the resources of the
+  run's `Config` whose recorded server and organization are the run's,
+  deletes the custom resources through the operator, deletes what is left of
+  the ledger's objects, and takes a second snapshot. A ledger object is
+  deleted only after a fresh read shows its exact recorded ID (compared as a
+  string, and listed once) under a name recorded for it; IDs that are not
+  plain identifiers are never recorded, so they never reach a URL. Only
+  pattern associations of the run's own patterns are removed. A refused delete
+  fails the run. It fails if any object of the run is left (only a stream the
+  run's delete was accepted for may still be listed), or if any other object
+  that was there before is gone (`GONE`). Objects others created during the
+  run are listed as `NEW` and reported as `DIFF`: the run creates only
+  prefixed objects and deletes nothing outside its ledger, so on a shared
+  server they are someone else's.
 - Credentials reach curl only on its standard input and the cluster only as a
   Secret; everything the script prints is scrubbed of the endpoint, host,
-  organization, username and password. Requests are spaced and HTTP 429
-  responses are retried with backoff and counted.
+  organization, username and password. Reply bodies of authenticated requests
+  stay in memory: they are never written to a file or printed, only parsed.
+  Requests are spaced and HTTP 429 responses are retried with backoff and
+  counted.
 
 It checks, per run: the server's `build_type` is accepted and the `Config` is
-Ready; every kind (`remote/*.yaml`: two folders, a custom and a content
+Ready; every kind (`remote/*.yaml`: three folders (the third is the binding's, so the ledger records it), a custom and a content
 template, alert and pipeline destinations, a function with test events, six
 alerts including one with every optional notification setting, two pipelines,
 two dashboards, a `PrometheusRule` with its binding, a `Stream` the operator
 creates, a `SavedView`, a `CompositeAlert` over two disabled alerts, an `SLO`
 over a stream of the run with a disabled SLO alert naming it by `sloRef`, and a
 disabled `Synthetic` of https://example.com from a public location the server
-lists) becomes Ready, the composite's expression reaches the server over its
+lists, and a draft `StatusPage` showing it) becomes Ready, the composite's expression reaches the server over its
 children's IDs, the SLO alert carries the SLO's ID, and edits to each keep the
 ID (on a server without synthetics the synthetic is recorded as SKIP); each set setting reaches the server,
 or is reported as `FieldsDropped` when this server drops it, and values set

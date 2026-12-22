@@ -108,6 +108,16 @@ condition (`kubectl describe`).
 | `SecretNotOwned` (IncidentIntegration) | `tokenSecretRef` names a Secret the operator did not create, or it was replaced by one before the write; name a new Secret |
 | `SecretWriteForbidden` (IncidentIntegration) | Secret writes are off by default; set Helm `rbac.secretsWrite=true` or apply `manifests/06-secrets-write.yaml` (`deploy.sh --enable-secret-write`); nothing was created meanwhile |
 | `TokenUnavailable` | The Config's account may not rotate the integration's token, so the server withholds it |
+| `StatusPageExists` | A page with the name exists; adopt it with `spec.adopt: true` (exactly one match), or pick another name. It may be this resource's own page, created but not recorded because the operator stopped in between (the message says it could not record it); `spec.adopt: true` takes it back |
+| `SyntheticsDisabled` (StatusPage) | The server has no status page API: synthetics are off (`ZO_SYNTHETICS_ENABLED`) or it is older than v1.1.0 |
+| `EnterpriseRequired` (StatusPage) ... `did not store spec.branding.logoImage` | Open source servers drop logos and favicons; remove them or use Enterprise. The rest of the page is synced |
+| `SecretError` (StatusPage) | `passwordSecretRef` names a missing Secret or key, or a Secret without the label `openobserve.ai/status-page-password=true`; a published page goes to `draft` meanwhile; retried every 30s |
+| `ServerChanged` (StatusPage, StatusPageDomain) | The `Config` now points at another server or organization than the recorded page or claim; point it back, or delete the resource while it points there |
+| `the credentials cannot read the folder of a check` | Enterprise: the Config's account cannot read a component's check folder, or the check does not exist |
+| `AwaitingDNS` (StatusPageDomain) | Publish `status.dnsRecord`; the operator verifies every 15 minutes |
+| `DomainExists` | This page already claims the hostname: adopt that claim with `spec.adopt: true`; it may be this resource's own claim, made but not recorded (the message says it could not record it). Another page of the organization claims it (`another status page of this organization claims ...`): adoption cannot move a claim to another page, so release it there (delete its StatusPageDomain, or release it in the OpenObserve UI) or point this resource at that page |
+| `FeatureDisabled` (StatusPageDomain) | Set `ZO_STATUS_PAGE_DOMAIN_TLS` (and the target for built-in TLS); on Cloud, a paid plan in a region with custom domains |
+| `an organization may have at most 20 custom domains` | Delete unused StatusPageDomains or claims |
 
 ## Templates and destinations
 
@@ -118,7 +128,8 @@ condition (`kubectl describe`).
 | Email destinations need SMTP | Configure SMTP on the OpenObserve server |
 | `Pipeline destinations cannot have a template` | Remove `template` when `destinationTypeName` is set |
 | `Splunk destination outputFormat must be 'nestedevent'` (and Datadog, Dynatrace, New Relic, OpenObserve `json`) | Use the format in destinations-and-templates.md |
-| `Template is in use by destination ...` / `Destination is in use by alert ...` on delete | Delete the dependants first |
+| `Template is in use by destination ...` / `Destination is in use by alert ...` / `Destination is in use by pipeline ...` on delete | Delete the dependants first |
+| `Not supported in the open source version` (pipeline destination) | Pipeline destinations need OpenObserve Enterprise or Cloud |
 
 ## Functions and pipelines
 

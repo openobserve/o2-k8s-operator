@@ -2,6 +2,7 @@ package webhook
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/mail"
@@ -461,80 +462,107 @@ func (v *DestinationValidator) validateDeletion(ctx context.Context, destination
 		return admission.Allowed("")
 	}
 
-	// Get organization
-	org := destination.Spec.Org
-	if org == "" {
-		org = config.Spec.Organization
-	}
-	if org == "" {
-		org = "default"
-	}
-
-	orgIdentifier, err := o2Client.ResolveOrgIdentifier(ctx, org)
-	if err != nil {
-		log.Error(err, "Failed to resolve organization during deletion", "org", org)
-		// Allow deletion if we can't resolve org
+	// The finalizer deletes from the server and organization last written, so those are the ones checked for users.
+	if destination.Status.ObservedGeneration == 0 || (destination.Status.Endpoint != "" && !sameServer(destination.Status.Endpoint, config.Spec.Endpoint)) {
 		return admission.Allowed("")
 	}
-
-	// Check if destination exists in OpenObserve
-	existing, err := o2Client.GetDestinationByName(ctx, orgIdentifier, destination.Spec.Name)
-	if err != nil {
-		if openobserve.IsNotFoundError(err) {
-			// Destination doesn't exist in OpenObserve, allow deletion
+	orgIdentifier := destination.Status.Organization
+	if orgIdentifier == "" {
+		org := destination.Spec.Org
+		if org == "" {
+			org = config.Spec.Organization
+		}
+		if org == "" {
+			org = "default"
+		}
+		if orgIdentifier, err = o2Client.ResolveOrgIdentifier(ctx, org); err != nil {
+			log.Error(err, "Failed to resolve organization during deletion", "org", org)
+			// Allow deletion if we can't resolve org
 			return admission.Allowed("")
 		}
-		log.Error(err, "Failed to check destination existence", "destination", destination.Spec.Name)
-		// Allow deletion if we can't check
-		return admission.Allowed("")
 	}
 
-	if existing != nil {
-		// Check if the destination is in use by any alerts
-		// For alert destinations only (not pipeline destinations)
-		if destination.IsAlertDestination() {
-			alertList := &o2operator.OpenObserveAlertList{}
-			if err := v.Client.List(ctx, alertList); err != nil {
-				log.Error(err, "Failed to list alerts while checking destination usage")
-				// If we can't check, deny deletion for safety
-				return admission.Denied("Failed to verify if destination is in use: unable to list alerts")
-			}
+	// A 404 from anything between here and OpenObserve proves nothing, so the resources that use the destination are always checked.
+	// Both kinds of user are checked: the server's category may differ from the spec's while an edit is not synced yet.
+	alertList := &o2operator.OpenObserveAlertList{}
+	if err := v.Client.List(ctx, alertList); err != nil {
+		log.Error(err, "Failed to list alerts while checking destination usage")
+		// If we can't check, deny deletion for safety
+		return admission.Denied("Failed to verify if destination is in use: unable to list alerts")
+	}
 
-			// Check each alert to see if it uses this destination
-			for i := range alertList.Items {
-				alert := &alertList.Items[i]
-				// An alert that is itself being deleted no longer holds the destination
-				if alert.DeletionTimestamp != nil || !alertUsesDestination(alert, destination.Spec.Name) {
-					continue
-				}
-				alertEndpoint, alertOrg := v.alertServer(ctx, alert)
-				if alertOrg == org && (alertEndpoint == "" || sameServer(alertEndpoint, config.Spec.Endpoint)) {
-					return admission.Denied(fmt.Sprintf("Destination is in use by alert '%s' in namespace '%s'",
-						alert.Name, alert.Namespace))
-				}
-			}
+	// Check each alert to see if it uses this destination
+	for i := range alertList.Items {
+		alert := &alertList.Items[i]
+		// An alert that is itself being deleted no longer holds the destination
+		if alert.DeletionTimestamp != nil || !alertUsesDestination(alert, destination.Spec.Name) {
+			continue
 		}
-
-		log.V(1).Info("Destination exists in OpenObserve and is not in use, deletion allowed",
-			"destination", destination.Spec.Name)
+		if recordedUse(alert.Status.OpenObserveID, alert.Status.Endpoint, alert.Status.Organization, config.Spec.Endpoint, orgIdentifier) {
+			return admission.Denied(fmt.Sprintf("Destination is in use by alert '%s' in namespace '%s' where it was last written",
+				alert.Name, alert.Namespace))
+		}
+		alertEndpoint, alertOrg := v.alertServer(ctx, alert)
+		if alertEndpoint != "" && !sameServer(alertEndpoint, config.Spec.Endpoint) {
+			continue
+		}
+		if same, err := sameOrg(ctx, o2Client, orgIdentifier, alertOrg); err != nil || same {
+			return admission.Denied(fmt.Sprintf("Destination is in use by alert '%s' in namespace '%s'%s",
+				alert.Name, alert.Namespace, orgDoubt(err)))
+		}
+	}
+	if resp, used := v.pipelineUse(ctx, o2Client, destination.Spec.Name, orgIdentifier, config.Spec.Endpoint); used {
+		return resp
 	}
 
+	log.V(1).Info("Destination is not in use, deletion allowed", "destination", destination.Spec.Name)
 	return admission.Allowed("")
+}
+
+// pipelineUse denies the delete when a same-server, same-org Pipeline sends to the destination from a remote_stream node.
+func (v *DestinationValidator) pipelineUse(ctx context.Context, o2Client *openobserve.Client, name, orgIdentifier, endpoint string) (admission.Response, bool) {
+	pipelines := &o2operator.OpenObservePipelineList{}
+	if err := v.Client.List(ctx, pipelines); err != nil {
+		log.FromContext(ctx).Error(err, "Failed to list pipelines while checking destination usage")
+		return admission.Denied("Failed to verify if destination is in use: unable to list pipelines"), true
+	}
+	for i := range pipelines.Items {
+		p := &pipelines.Items[i]
+		if p.DeletionTimestamp != nil || !pipelineUsesDestination(p, name) {
+			continue
+		}
+		if recordedUse(p.Status.OpenObservePipelineID, p.Status.Endpoint, p.Status.Organization, endpoint, orgIdentifier) {
+			return admission.Denied(fmt.Sprintf("Destination is in use by pipeline '%s' in namespace '%s' where it was last written", p.Name, p.Namespace)), true
+		}
+		pipelineEndpoint, pipelineOrg := v.serverOf(ctx, p.Spec.ConfigRef, p.Namespace, p.Spec.Org)
+		if pipelineEndpoint != "" && !sameServer(pipelineEndpoint, endpoint) {
+			continue
+		}
+		if same, err := sameOrg(ctx, o2Client, orgIdentifier, pipelineOrg); err != nil || same {
+			return admission.Denied(fmt.Sprintf("Destination is in use by pipeline '%s' in namespace '%s'%s", p.Name, p.Namespace, orgDoubt(err))), true
+		}
+	}
+	return admission.Response{}, false
 }
 
 // alertServer returns the endpoint and organization an alert syncs to; the endpoint is empty when its Config cannot be read.
 func (v *DestinationValidator) alertServer(ctx context.Context, alert *o2operator.OpenObserveAlert) (string, string) {
+	return v.serverOf(ctx, alert.Spec.ConfigRef, alert.Namespace, alert.Spec.Org)
+}
+
+// serverOf returns the endpoint and organization a resource syncs to; the endpoint is empty when its Config cannot be read.
+func (v *DestinationValidator) serverOf(ctx context.Context, ref o2operator.ConfigReference, ns, specOrg string) (string, string) {
 	var endpoint, org string
-	alertConfigNamespace := alert.Spec.ConfigRef.Namespace
-	if alertConfigNamespace == "" {
-		alertConfigNamespace = alert.Namespace
+	configNamespace := ref.Namespace
+	if configNamespace == "" {
+		configNamespace = ns
 	}
-	alertConfig := &o2operator.OpenObserveConfig{}
-	if err := v.Client.Get(ctx, types.NamespacedName{Name: alert.Spec.ConfigRef.Name, Namespace: alertConfigNamespace}, alertConfig); err == nil {
-		endpoint, org = alertConfig.Spec.Endpoint, alertConfig.Spec.Organization
+	config := &o2operator.OpenObserveConfig{}
+	if err := v.Client.Get(ctx, types.NamespacedName{Name: ref.Name, Namespace: configNamespace}, config); err == nil {
+		endpoint, org = config.Spec.Endpoint, config.Spec.Organization
 	}
-	if alert.Spec.Org != "" {
-		org = alert.Spec.Org
+	if specOrg != "" {
+		org = specOrg
 	}
 	if org == "" {
 		org = "default"
@@ -591,6 +619,62 @@ func alertUsesDestination(alert *o2operator.OpenObserveAlert, name string) bool 
 	}
 	for _, refs := range []*[]string{alert.Spec.RecoveryDestinations, alert.Spec.WarningDestinations} {
 		if refs != nil && containsString(*refs, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// sameOrg reports whether org, a name or an identifier on the destination's server, resolves to orgIdentifier.
+func sameOrg(ctx context.Context, o2Client *openobserve.Client, orgIdentifier, org string) (bool, error) {
+	// The controller resolves a name before an identifier, so a name equal to another organization's identifier is that other one.
+	if id, err := o2Client.ResolveOrgIdentifier(ctx, org); err == nil {
+		return id == orgIdentifier, nil
+	}
+	// An unknown name is another organization, and an ambiguous one is the same if any of its matches is.
+	orgs, err := o2Client.ListOrganizations(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, o := range orgs.Data {
+		if (o.Name == org || o.Identifier == org) && o.Identifier == orgIdentifier {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// recordedUse reports whether a user with a live remote object was last written to the destination's server and organization;
+// its Config may since point elsewhere, but until it syncs there the object on this server still uses the destination.
+func recordedUse(remoteID, recordedEndpoint, recordedOrg, endpoint, orgIdentifier string) bool {
+	return remoteID != "" && recordedOrg == orgIdentifier && sameServer(recordedEndpoint, endpoint)
+}
+
+// orgDoubt explains a refusal made because a user's organization could not be resolved.
+func orgDoubt(err error) string {
+	if err == nil {
+		return ""
+	}
+	return fmt.Sprintf(" (its organization could not be resolved, so it may be the same one: %v)", err)
+}
+
+// pipelineUsesDestination reports whether a remote_stream node of the pipeline sends to name; the operator sends "openobserve" for a node that names none.
+func pipelineUsesDestination(p *o2operator.OpenObservePipeline, name string) bool {
+	for _, node := range p.Spec.Nodes {
+		if node.Type != "remote_stream" {
+			continue
+		}
+		raw := node.Config
+		if raw == nil || raw.Raw == nil {
+			raw = node.Data
+		}
+		var data struct {
+			DestinationName string `json:"destination_name"`
+		}
+		if raw != nil && raw.Raw != nil {
+			_ = json.Unmarshal(raw.Raw, &data)
+		}
+		if orDefault(data.DestinationName, "openobserve") == name {
 			return true
 		}
 	}

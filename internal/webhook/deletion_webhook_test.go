@@ -127,6 +127,7 @@ func TestDestinationDeleteIgnoresAlertsBeingDeleted(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "dest", Namespace: "ns"},
 		Spec: v1.OpenObserveDestinationSpec{ConfigRef: v1.ConfigReference{Name: "o2"}, Name: "dest",
 			Type: "http", URL: "https://example.com", Template: "tmpl"},
+		Status: v1.OpenObserveDestinationStatus{ObservedGeneration: 1},
 	}
 	alert := func(meta metav1.ObjectMeta) *v1.OpenObserveAlert {
 		return &v1.OpenObserveAlert{ObjectMeta: meta,

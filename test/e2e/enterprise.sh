@@ -102,10 +102,15 @@ apiVersion: openobserve.ai/v1alpha1
 kind: IncidentIntegration
 metadata: {name: oss-integration}
 spec: {configRef: {name: openobserve-account}, name: oss_integration, enabled: false}
+---
+apiVersion: openobserve.ai/v1alpha1
+kind: StatusPageDomain
+metadata: {name: oss-domain}
+spec: {configRef: {name: openobserve-account}, statusPageId: oss-none, domain: oss.o2e2e.invalid}
 YAML
 for res in anomalyalert.openobserve.ai/oss-anomaly downtime.openobserve.ai/oss-downtime regexpattern.openobserve.ai/oss-pattern \
   streampatternassociation.openobserve.ai/oss-association oncallteam.openobserve.ai/oss-team \
-  oncallownershiprule.openobserve.ai/oss-rule incidentintegration.openobserve.ai/oss-integration; do
+  oncallownershiprule.openobserve.ai/oss-rule incidentintegration.openobserve.ai/oss-integration statuspagedomain.openobserve.ai/oss-domain; do
   if wait_reason "$res" EnterpriseRequired; then
     ok "open source: ${res%%.*} reports EnterpriseRequired ($(field "$res" '{.status.conditions[?(@.type=="Ready")].message}' | cut -c1-90))"
   else
@@ -332,6 +337,61 @@ YAML
 if wait_reason incidentintegration.openobserve.ai/foreign-secret SecretNotOwned; then ok "integration: a Secret it did not create is refused (SecretNotOwned)"; else bad "integration: wrote to a Secret it does not own"; fi
 expect "integration: the foreign Secret is untouched" "\"$(kubectl -n "$ns" get secret not-ours -o jsonpath='{.data.token}' | base64 -d)\"" . '"keep"'
 kubectl -n "$ns" delete incidentintegration.openobserve.ai/foreign-secret secret/not-ours --wait=true --timeout=60s >/dev/null
+
+echo "-- status pages: public, password and logo; a custom domain claimed in proxy TLS mode"
+# unlocks SLUG PASSWORD: whether the public page accepts the password.
+unlocks() {
+  [[ "$(curl -sS -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -X POST \
+    "$(url "/api/status_pages_public/$1/auth")" -d "{\"password\":\"$2\"}")" == 2* ]]
+}
+out=$(kubectl -n "$ns" apply -f "${root}/examples/statuspagedomains/custom-domain.yaml" 2>&1) || bad "apply statuspagedomains/custom-domain.yaml: ${out}"
+pres=statuspage.openobserve.ai/enterprise-status
+dres=statuspagedomain.openobserve.ai/status-example-com
+wait_synced "$pres" || rc=1
+pid=$(field "$pres" '{.status.statusPageId}')
+kubectl -n "$ns" patch "$pres" --type=merge -p '{"spec":{"visibility":"public","branding":{"logoImage":"aGVsbG8=","faviconImage":"aGk="}}}' >/dev/null
+wait_synced "$pres" || rc=1
+expect "page: public, logo and favicon stored" "$(api "$(url "/api/default/status_pages/${pid}")")" '[.visibility, .logo_img, .favicon_img]' '[1,"aGVsbG8=","aGk="]'
+kubectl -n "$ns" create secret generic enterprise-status-pw --save-config --from-literal=password=e2e-first >/dev/null
+kubectl -n "$ns" label secret enterprise-status-pw openobserve.ai/status-page-password=true >/dev/null
+kubectl -n "$ns" patch "$pres" --type=merge -p '{"spec":{"visibility":"password","passwordSecretRef":{"name":"enterprise-status-pw"}}}' >/dev/null
+wait_synced "$pres" || rc=1
+p=$(api "$(url "/api/default/status_pages/${pid}")")
+expect "page: password visibility with the Secret's password" "$p" '[.visibility, .password_set]' '[2,true]'
+slug=$(jq -r .slug <<<"$p")
+if unlocks "$slug" e2e-first; then ok "page: the Secret's password unlocks it"; else bad "page: the Secret's password does not unlock it"; fi
+kubectl -n "$ns" create secret generic enterprise-status-pw --from-literal=password=e2e-second --dry-run=client -o yaml |
+  kubectl label --local -f - openobserve.ai/status-page-password=true -o yaml | kubectl -n "$ns" apply -f - >/dev/null
+rv=$(field secret/enterprise-status-pw '{.metadata.resourceVersion}')
+for _ in $(seq 1 60); do
+  [[ "$(field "$pres" '{.status.passwordSecret.resourceVersion}')" == "$rv" ]] && break
+  sleep 3
+done
+if unlocks "$slug" e2e-second && ! unlocks "$slug" e2e-first; then ok "page: a rotated Secret reached the server"; else bad "page: the rotated password was not sent"; fi
+kubectl -n "$ns" patch "$pres" --type=merge -p '{"spec":{"visibility":"draft","passwordSecretRef":null}}' >/dev/null
+wait_synced "$pres" || rc=1
+expect "page: back to draft, password cleared" "$(api "$(url "/api/default/status_pages/${pid}")")" '[.visibility, .password_set]' '[0,false]'
+
+synced=""
+for _ in $(seq 1 45); do
+  synced=$(field "$dres" '{.status.conditions[?(@.type=="Synced")].status}')
+  [[ "$synced" == True ]] && break
+  sleep 2
+done
+if [[ "$synced" == True ]] && wait_reason "$dres" AwaitingDNS; then ok "domain: claimed, waiting for DNS"; else bad "domain: not claimed"; fi
+expect "domain: the TXT record to publish" "$(kubectl -n "$ns" get "$dres" -o json)" \
+  '.status.dnsRecord | [.type, .name, (.value | startswith("o2v_"))]' '["TXT","_o2-verify.status.example.com",true]'
+did=$(field "$dres" '{.status.domainId}')
+claim=$(api "$(url "/api/default/status_pages/${pid}/domains")" | jq -c --arg id "$did" '[.[] | select(.id == $id)]')
+expect "domain: on the server, not verified" "$claim" '[.[] | [.domain, .verification_state != 1, .txt_name]]' '[["status.example.com",true,"_o2-verify.status.example.com"]]'
+if [[ -n "$(field "$dres" '{.status.lastVerifyTime}')" ]]; then ok "domain: the operator asked for a verification"; else bad "domain: no verification was asked for"; fi
+if out=$(kubectl -n "$ns" patch "$dres" --type=merge -p '{"spec":{"domain":"www.example.com"}}' 2>&1); then
+  bad "domain: a hostname change was accepted"
+elif grep -q 'cannot be changed' <<<"$out"; then ok "domain: spec.domain is immutable"; else bad "domain: refused for another reason: ${out}"; fi
+kubectl -n "$ns" delete "$dres" --wait=true --timeout=60s >/dev/null || bad "delete ${dres}"
+expect "domain: released with its resource" "$(api "$(url "/api/default/status_pages/${pid}/domains")")" "[.[] | select(.id == \"${did}\")] | length" 0
+kubectl -n "$ns" delete "$pres" secret/enterprise-status-pw --wait=true --timeout=60s >/dev/null || bad "delete ${pres}"
+if [[ "$(code "/api/default/status_pages/${pid}")" == 404 ]]; then ok "page: deleted with its resource"; else bad "page: enterprise-status is still on the server"; fi
 
 echo "-- delete every Enterprise kind"
 for kind in streampatternassociations.openobserve.ai regexpatterns.openobserve.ai oncallownershiprules.openobserve.ai oncallteams.openobserve.ai \

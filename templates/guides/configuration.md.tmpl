@@ -63,6 +63,8 @@ Each controller processes this many resources in parallel.
 | `config.concurrency.oncallTeam` | `ONCALLTEAM_CONTROLLER_CONCURRENCY` | 1 |
 | `config.concurrency.oncallOwnershipRule` | `ONCALLOWNERSHIPRULE_CONTROLLER_CONCURRENCY` | 1 |
 | `config.concurrency.incidentIntegration` | `INCIDENTINTEGRATION_CONTROLLER_CONCURRENCY` | 1 |
+| `config.concurrency.statusPage` | `STATUSPAGE_CONTROLLER_CONCURRENCY` | 1 |
+| `config.concurrency.statusPageDomain` | `STATUSPAGEDOMAIN_CONTROLLER_CONCURRENCY` | 1 |
 
 ## Intervals
 
@@ -79,12 +81,22 @@ Every synced alert, alert template, destination, function, pipeline, dashboard,
 folder, saved view, composite alert, SLO and synthetic check is written to OpenObserve again once `RESYNC_INTERVAL_SECONDS` have
 passed since its last sync, which undoes changes made in the UI or the API to
 the fields its spec sets. Fields the spec leaves unset are read back and kept,
-as on any update. The checks are spread by up to a tenth of the interval, and
+as on any update. A `StatusPage` is written again on the same schedule, but
+its spec is the whole page: a setting it leaves unset goes back to its
+default, a removed description or branding field is cleared, and a component
+it does not list is deleted with its history; only `confirmAfterSecs` stays
+once set, because OpenObserve cannot unset it. The checks are spread by up to a tenth of the interval, and
 each write costs one or two API calls per object, paced by the rate limit
 below; raise the interval for a large number of objects, or set `0` to sync only
 on spec changes. A `Stream` is read on the same schedule and written only when
-a setting its spec sets differs. A `PrometheusRuleBinding` resyncs on its own
-interval.
+a setting its spec sets differs. A `StatusPageDomain` is read on the same
+schedule and written only to verify a claim still waiting for DNS, every 15
+minutes; a verified claim that does not yet hold its hostname or serve the
+page is read every 15 minutes too. A `StatusPage` with `passwordSecretRef`
+that is synced or blocked on its Secret rereads it every 2 minutes whatever
+`RESYNC_INTERVAL_SECONDS` is, so a rotated password reaches OpenObserve within
+about 2 minutes even with resync off; a page whose last sync failed retries
+with backoff instead, and the drift resync still comes when it is due. A `PrometheusRuleBinding` resyncs on its own interval.
 
 ### Organization lookups
 

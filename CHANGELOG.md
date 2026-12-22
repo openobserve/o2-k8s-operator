@@ -7,6 +7,90 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`StatusPage` kind.** Manages a status page: title, visibility (`draft`, `public`, or `password` with the password
+  read from a Secret labelled `openobserve.ai/status-page-password: "true"`; any other Secret is refused), branding,
+  display options and components, whose checks are named by `Synthetic` resource (`syntheticRefs`: the Synthetic's
+  current generation must be synced, its `Config` must name the page's server and organization, and the check with
+  that ID on the page's server must have the Synthetic's name and pinned folder, or the page is `ChildNotReady` and
+  nothing is written) or by ID. **A published page is never edited in place:** any change sets it to `draft` with a
+  visibility-only write and confirms that, writes the settings and password, then the components, reads the whole page
+  back, rereads the resource and Secret past the cache, and only then sets the target visibility. A failure at any
+  step leaves it `draft` and `Ready=False`; **a published page is therefore offline for a few seconds while it
+  changes.** A password rotation is confirmed by reading the password cleared, then set. When a known spec or Secret
+  change cannot be applied (a component that does not resolve, an unusable Secret), the page is set to `draft` (event
+  `Restricted`). The reply to a write carrying the password is never read; errors keep only the HTTP status, a
+  classification and fixed text, and no reply text reaches the status, conditions, events or log. A create must
+  return a new page ID of the spec's name, a 404 counts as a deleted page only when the page list confirms it, and
+  the finalizer stays until the page is deleted or confirmed gone. A `Config` re-pointed at another server or
+  organization reports `ServerChanged` instead of abandoning the page. The status records the Secret's uid,
+  resourceVersion and key, never the value, and a password page rereads its Secret every 2 minutes whatever
+  `RESYNC_INTERVAL_SECONDS` is. Any update to the password Secret, metadata included, changes its resourceVersion and
+  takes a published page offline for the edit sequence, so do not manage it with tooling that rewrites it periodically. On a synced page whose spec and Secret are not known to change, a transient read
+  failure (a timeout, a reset connection, a 429 or 5xx) is retried at most 3 times in a row with a `CheckRetrying`
+  event before it is reported; any other error, such as rejected credentials, is reported at once. A logo or favicon an open source server drops is reported as `EnterpriseRequired`;
+  it is never treated as drift, so it never takes a published page offline, and after an upgrade it is written with
+  the next spec change. A page drafted because a change cannot be applied is drafted once per cause and only read on
+  later rechecks. `status.publicURL` is set only while the
+  page is public or password.
+  The webhook refuses page and component names with surrounding whitespace. The CRD refuses duplicate component names, more than 100 `syntheticRefs` or `syntheticIds` per component, check IDs
+  `.` and `..`, and images over 256 KiB or not canonical base64. Needs OpenObserve v1.1.0 or later with synthetics
+  on; otherwise `SyntheticsDisabled`. Concurrency: `STATUSPAGE_CONTROLLER_CONCURRENCY`.
+- **`StatusPageDomain` kind (Enterprise).** Claims a custom hostname for a status page and shows the DNS record to
+  publish (TXT in proxy TLS mode, CNAME with built-in TLS) in `status.dnsRecord`, the only place its verification
+  token appears. A pending or failed claim is verified every 15 minutes, which keeps it from expiring. A claim is
+  gone only when OpenObserve refuses its ID and the page's complete list then leaves it out or shows it released; it is
+  then claimed again by a later reconcile with a `DomainReclaimed` event. A new claim whose ID the page already
+  listed is refused. A claim is deleted only after the page's list shows it for the spec's hostname, and a `Config`
+  re-pointed elsewhere reports `ServerChanged`. The CRD refuses an empty page reference, a page ID that is not
+  printable ASCII without spaces or is `.` or `..`, and a malformed hostname. Conditions `Synced`, `Verified` and
+  `Ready`. Concurrency: `STATUSPAGEDOMAIN_CONTROLLER_CONCURRENCY`.
+- `pkg/openobserve`: status page and custom domain client methods (including `CheckStatusPageDomain`), and
+  `StatusPageSpecFromServer` and `StatusPageDomainSpecFromServer` for exports; an exported password page names the
+  Secret `StatusPagePasswordSecretName(name, id)`, the page name plus a hash of its ID. `ListStatusPages` and
+  `ListStatusPageDomains` refuse a reply without its list, with repeated IDs, or with a total that differs from the
+  list. Status page and domain errors are `StatusPageAPIError` values with fixed text; `IsNotFoundError` counts one only
+  when a list confirmed the 404. New helpers: `GetStatusPageState`, `IsStatusPageDomainTaken`, `IsValidServerID`.
+
+### Changed
+
+- **A pipeline destination cannot be deleted while a `Pipeline` uses it.** The `Destination` webhook refused a delete
+  only while an `Alert` on the same server and organization used it; it now also refuses one while a `Pipeline` there
+  names it in a `remote_stream` node. The server's 409 still covers pipelines the operator does not manage. Both
+  checks compare resolved organization identifiers, so an organization named by its display name in one resource and
+  by its identifier in the other is the same organization, and a name is resolved before an identifier, as the
+  controllers do. The check uses the server and organization the destination was last written to, which is where its
+  finalizer deletes it. Both alerts and pipelines are checked whatever the spec's destination type, since an edit
+  that changes it may not be written yet, and they are checked even when OpenObserve answers that the destination does
+  not exist, since a 404 from anything in between proves nothing. A user whose
+  `Config` now names another organization or server is also checked where it was last written.
+- **The client's debug log no longer names the account.** Requests logged at verbosity 1 said which user name from the
+  `Config`'s Secret they authenticated as; they now say only whether a password or a token is used.
+- **The support matrix lists pipeline destinations as supported** through `Destination` (`type: http` with
+  `destinationTypeName`) and `o2 destination`, Enterprise or Cloud only. The destination page has a "Pipeline
+  destinations" section. It lists o2-cli's status page support as read only (`list`, `get`, `export`; domains `list`
+  and `verify`).
+
+### Security
+
+- **A `Config` endpoint can no longer hold a user name or password.** An endpoint such as `https://user:pass@host`
+  was stored in every resource's `status.endpoint`, and shown in conditions, events and logs. The `Config` CRD
+  (`spec.endpoint` pattern) and webhook now refuse it, an existing `Config` with one reports `Ready=False` with
+  `EndpointRefused` and is not used until the credentials move to `credentialsSecretRef`, and every endpoint the
+  operator stores or prints drops the user name and password (`CanonicalEndpoint`). Refusals no longer print the
+  endpoint as given.
+- **A redirect from OpenObserve no longer shows its target.** Status page and domain errors say the server redirected
+  and to set the endpoint to the final URL, without the `Location` the server chose.
+
+### Upgrading
+
+- **Apply this release's CRDs before the new operator starts**: `manifests/crds.yaml` as a whole, or the chart's
+  CRDs (`helm upgrade` applies them unless `crds.install=false`): `StatusPage` and `StatusPageDomain` are new, and
+  `Config`'s `spec.endpoint` refuses a user name or password.
+- Apply the RBAC and webhook changes of this release too; the operator watches `statuspages` and
+  `statuspagedomains`.
+
 ## [2.0.2] - 2026-12-21
 
 ### Fixed

@@ -87,6 +87,8 @@ All kinds are in the `openobserve.ai/v1alpha1` API group and are namespaced.
 | [`CompositeAlert`](resources/composite_alert.md) | `o2composite` | Alerts that fire on a boolean expression over other alerts' states |
 | [`SLO`](resources/slo.md) | `o2slo` | Service level objectives; SLO alerts name them by `sloRef` |
 | [`Synthetic`](resources/synthetic.md) | `o2synthetic` | Synthetic checks with credentials from Secrets |
+| [`StatusPage`](resources/status_page.md) | `o2statuspage` | Status pages showing synthetic checks, password from a Secret |
+| [`StatusPageDomain`](resources/status_page_domain.md) | `o2statuspagedomain` | Enterprise: custom hostnames for status pages, verified by DNS |
 | [`AnomalyAlert`](resources/anomaly_alert.md) | `o2anomaly` | Enterprise: anomaly detection alerts trained on a stream's history |
 | [`Downtime`](resources/downtime.md) | `o2downtime` | Enterprise: maintenance windows that mute alerts, anomaly detections and synthetics |
 | [`RegexPattern`](resources/regex_pattern.md) | `o2regex` | Enterprise: regex patterns for sensitive data redaction |
@@ -147,8 +149,8 @@ Still accepted; the webhook returns a warning when they are used.
 
 The operator registers a validating webhook for `Config`, `Alert`,
 `AlertTemplate`, `Destination`, `Function`, `Pipeline`, `Dashboard`, `Folder`,
-`Stream`, `SavedView`, `CompositeAlert`, `SLO`, `Synthetic` and the Enterprise kinds (`AnomalyAlert`, `Downtime`,
-`RegexPattern`, `StreamPatternAssociation`, `OncallTeam`, `OncallOwnershipRule`, `IncidentIntegration`)
+`Stream`, `SavedView`, `CompositeAlert`, `SLO`, `Synthetic`, `StatusPage` and the Enterprise kinds (`AnomalyAlert`, `Downtime`,
+`RegexPattern`, `StreamPatternAssociation`, `OncallTeam`, `OncallOwnershipRule`, `IncidentIntegration`, `StatusPageDomain`)
 (`failurePolicy: Fail`, 10 second timeout). `PrometheusRuleBinding` has none.
 
 - **Apply order matters.** Resources are checked against OpenObserve when they

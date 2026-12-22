@@ -177,7 +177,7 @@ func (r *AlertTemplateReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	server := serverOf(config)
 	if alertTemplate.Status.ObservedGeneration > 0 && !sameServer(alertTemplate.Status.Endpoint, server) {
 		// The recorded template is on another server, which this client cannot reach; it is left there, not deleted.
-		log.Info("Config points at another server; the template is synced there as a new one", "previousEndpoint", alertTemplate.Status.Endpoint)
+		log.Info("Config points at another server; the template is synced there as a new one", "previousEndpoint", openobserve.CanonicalEndpoint(alertTemplate.Status.Endpoint))
 		alertTemplate.Status.ObservedGeneration = 0
 		alertTemplate.Status.Organization, alertTemplate.Status.Endpoint = "", ""
 	}
@@ -305,7 +305,7 @@ func (r *AlertTemplateReconciler) deleteExternalAlertTemplate(ctx context.Contex
 		return nil
 	}
 	if !sameServer(alertTemplate.Status.Endpoint, serverOf(config)) {
-		log.Info("The template was written to another server than the Config's, skipping deletion", "endpoint", alertTemplate.Status.Endpoint)
+		log.Info("The template was written to another server than the Config's, skipping deletion", "endpoint", openobserve.CanonicalEndpoint(alertTemplate.Status.Endpoint))
 		return nil
 	}
 

@@ -1,0 +1,115 @@
+package main
+
+import (
+	"os"
+	"strings"
+	"testing"
+)
+
+// readRepoFile returns a file of the repository, relative to its root.
+func readRepoFile(t *testing.T, path string) string {
+	t.Helper()
+	raw, err := os.ReadFile("../../../" + path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+// paragraph returns the blank-line separated paragraph of doc that holds marker, joined into one line.
+func paragraph(t *testing.T, doc, marker string) string {
+	t.Helper()
+	for _, p := range strings.Split(doc, "\n\n") {
+		if strings.Contains(p, marker) {
+			return strings.Join(strings.Fields(p), " ")
+		}
+	}
+	t.Fatalf("no paragraph holds %q", marker)
+	return ""
+}
+
+func TestDriftGuideDoesNotPromiseToKeepUnsetStatusPageFields(t *testing.T) {
+	for _, path := range []string{"templates/guides/configuration.md.tmpl", "docs/guides/configuration.md"} {
+		p := paragraph(t, readRepoFile(t, path), "Fields the spec leaves unset are read back and kept")
+		keep := p[:strings.Index(p, "Fields the spec leaves unset are read back and kept")]
+		if strings.Contains(keep, "status page") {
+			t.Errorf("%s: status pages are listed among the kinds whose unset fields are kept: %s", path, p)
+		}
+		for _, want := range []string{"`StatusPage`", "default", "deleted", "`confirmAfterSecs`"} {
+			if !strings.Contains(p, want) {
+				t.Errorf("%s: the drift paragraph does not say how a StatusPage is written (%s): %s", path, want, p)
+			}
+		}
+	}
+}
+
+func TestDomainExistsGuidanceSeparatesAnotherPagesClaim(t *testing.T) {
+	for _, path := range []string{"skills/openobserve-k8s-operator/references/errors.md", "templates/resources/status_page_domain.md.tmpl",
+		"docs/resources/status_page_domain.md"} {
+		if item := listItem(readRepoFile(t, path), "`DomainExists`"); !strings.Contains(item, "another page") || !strings.Contains(item, "cannot move") {
+			t.Errorf("%s: DomainExists must say adoption cannot move another page's claim: %s", path, item)
+		}
+	}
+}
+
+// listItem returns the table row or list item of doc that mentions marker, joined into one line.
+func listItem(doc, marker string) string {
+	lines := strings.Split(doc, "\n")
+	for i, l := range lines {
+		if !strings.Contains(l, marker) {
+			continue
+		}
+		start, end := i, i+1
+		for start > 0 && !strings.HasPrefix(lines[start], "- ") && !strings.HasPrefix(lines[start], "|") && strings.TrimSpace(lines[start-1]) != "" {
+			start--
+		}
+		for end < len(lines) && strings.HasPrefix(lines[end], "  ") {
+			end++
+		}
+		return strings.Join(strings.Fields(strings.Join(lines[start:end], " ")), " ")
+	}
+	return ""
+}
+
+func TestPasswordSecretCheckIsDocumented(t *testing.T) {
+	for _, tc := range []struct{ path, marker string }{
+		{"templates/guides/configuration.md.tmpl", "passwordSecretRef"},
+		{"docs/guides/configuration.md", "passwordSecretRef"},
+		{"templates/resources/status_page.md.tmpl", "every 2 minutes"},
+		{"manifests/01-o2statuspages.crd.yaml", "every 2 minutes"},
+	} {
+		doc := readRepoFile(t, tc.path)
+		if !strings.Contains(doc, tc.marker) || !strings.Contains(doc, "2 minutes") || !strings.Contains(doc, "RESYNC_INTERVAL_SECONDS") && !strings.HasSuffix(tc.path, ".yaml") {
+			t.Errorf("%s does not say a password Secret is reread every 2 minutes whatever RESYNC_INTERVAL_SECONDS is", tc.path)
+		}
+	}
+	for _, path := range []string{"skills/openobserve-k8s-operator/references/errors.md", "templates/resources/status_page.md.tmpl"} {
+		if item := listItem(readRepoFile(t, path), "`StatusPageExists`"); !strings.Contains(item, "could not record") {
+			t.Errorf("%s: StatusPageExists does not say the page may be this resource's own unrecorded create: %s", path, item)
+		}
+	}
+	if item := listItem(readRepoFile(t, "skills/openobserve-k8s-operator/references/errors.md"), "`DomainExists`"); !strings.Contains(item, "could not record") {
+		t.Errorf("errors.md: DomainExists does not say the claim may be this resource's own: %s", item)
+	}
+}
+
+func TestPasswordCheckDocsQualifyFailingPages(t *testing.T) {
+	for _, path := range []string{"templates/resources/status_page.md.tmpl", "docs/resources/status_page.md", "templates/guides/configuration.md.tmpl",
+		"manifests/01-o2statuspages.crd.yaml"} {
+		doc := readRepoFile(t, path)
+		if !strings.Contains(doc, "backoff") || !strings.Contains(doc, "synced or blocked") {
+			t.Errorf("%s: the 2-minute check is stated for synced or blocked pages, with a failed sync retried with backoff", path)
+		}
+	}
+}
+
+func TestQuietRetryIsDocumentedWithItsBound(t *testing.T) {
+	for _, path := range []string{"templates/resources/status_page.md.tmpl", "docs/resources/status_page.md", "CHANGELOG.md"} {
+		doc := strings.Join(strings.Fields(readRepoFile(t, path)), " ")
+		for _, want := range []string{"CheckRetrying", "3 times in a row", "rejected credentials"} {
+			if !strings.Contains(doc, want) {
+				t.Errorf("%s: the quiet retry of a synced page is not documented with %q", path, want)
+			}
+		}
+	}
+}

@@ -1702,7 +1702,7 @@ func (c *Client) ValidateConnection(org string) error {
 	if configInfo, err := c.GetConfigInfoForOrg(ctx, org); err != nil {
 		c.Log.V(1).Info("Could not read OpenObserve config, continuing", "error", err.Error())
 	} else {
-		c.Log.Info("Connected to OpenObserve", "endpoint", c.BaseURL, "build_type", configInfo.BuildType)
+		c.Log.Info("Connected to OpenObserve", "endpoint", CanonicalEndpoint(c.BaseURL), "build_type", configInfo.BuildType)
 	}
 
 	url := fmt.Sprintf("%s/api/organizations", c.BaseURL)
@@ -2146,12 +2146,12 @@ func (c *Client) SetAuthHeaders(req *http.Request) {
 			// Service account: use token as password in Basic Auth
 			// Format: Base64(username:token) with "Basic " prefix
 			req.SetBasicAuth(c.Username, c.Token)
-			c.Log.V(1).Info("Using service account auth", "username", c.Username, "hasToken", true)
+			c.Log.V(1).Info("Using service account auth", "credential", "token")
 		} else if c.Password != "" {
 			// User account: use password in Basic Auth
 			// Format: Base64(username:password) with "Basic " prefix
 			req.SetBasicAuth(c.Username, c.Password)
-			c.Log.V(1).Info("Using user account auth", "username", c.Username, "hasPassword", true)
+			c.Log.V(1).Info("Using user account auth", "credential", "password")
 		}
 	}
 }
@@ -4071,10 +4071,14 @@ func (c *Client) ListAlertTemplates(ctx context.Context, org string) ([]AlertTem
 	return templates, nil
 }
 
-// IsNotFoundError checks if an error represents a 404 not found
+// IsNotFoundError checks if an error represents a 404 not found; a status page or domain 404 counts only once a list confirmed it.
 func IsNotFoundError(err error) bool {
 	if err == nil {
 		return false
+	}
+	var statusErr *StatusPageAPIError
+	if errors.As(err, &statusErr) {
+		return statusErr.Missing
 	}
 	return strings.Contains(err.Error(), "(status 404)")
 }

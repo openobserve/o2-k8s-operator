@@ -91,6 +91,17 @@ func TestConfigWebhookSecretKeys(t *testing.T) {
 	}
 }
 
+func TestConfigWebhookRefusesCredentialsInTheEndpoint(t *testing.T) {
+	// The endpoint is shown in status, conditions and logs, so credentials belong only in the Secret.
+	endpoint := strings.Replace(newBuildServer(t, "enterprise"), "://", "://user:s3cret@", 1)
+	errs := newConfigValidator(t, map[string]string{"username": "u@example.com", "password": "p"}).
+		performValidation(context.Background(), newTestConfig(endpoint, ""))
+	got := strings.Join(errs, "; ")
+	if !strings.Contains(got, "user name or password") || strings.Contains(got, "s3cret") {
+		t.Fatalf("an endpoint with credentials is refused without printing them: %v", errs)
+	}
+}
+
 func TestConfigWebhookAcceptsEveryBuildType(t *testing.T) {
 	creds := map[string]string{"username": "u@example.com", "password": "p"}
 	for _, buildType := range []string{"enterprise", "cloud", "opensource"} {

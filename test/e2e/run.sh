@@ -295,8 +295,12 @@ apply_dir compositealerts.openobserve.ai compositealerts
 apply_dir slos.openobserve.ai slos
 if [[ "$synthetics" == on ]]; then
   apply_dir synthetics.openobserve.ai synthetics
+  # The password example ships no Secret, so no known password is ever published; the run makes one with a random password.
+  kubectl -n "$ns" create secret generic partner-status-password --from-literal=password="$(od -An -N18 -tx1 /dev/urandom | tr -d ' \n')" >/dev/null
+  kubectl -n "$ns" label secret partner-status-password openobserve.ai/status-page-password=true >/dev/null
+  apply_dir statuspages.openobserve.ai statuspages
 else
-  echo "SKIP synthetics: ${synthetics}"
+  echo "SKIP synthetics and status pages: ${synthetics}"
 fi
 
 log "operator permissions"
@@ -322,6 +326,13 @@ log "optional settings, dropped fields, UI-set values, folders, streams, saved v
 
 log "composite alerts, SLOs, SLO alerts and synthetic checks"
 "${root}/test/e2e/objectives.sh" "$local_port" "$oo_user" "$oo_pass" "$ns" "$synthetics" || fail "objectives.sh"
+
+log "status pages and a pipeline destination in use"
+if [[ "$synthetics" == on ]]; then
+  "${root}/test/e2e/statuspages.sh" "$local_port" "$oo_user" "$oo_pass" "$ns" || fail "statuspages.sh"
+else
+  echo "SKIP status pages: ${synthetics}"
+fi
 
 log "Secret writes are off by default: an IncidentIntegration then reports SecretWriteForbidden and creates nothing"
 kubectl -n "$ns" apply -f - >/dev/null <<'YAML' || fail "apply no-secret-write"
@@ -368,7 +379,7 @@ log "Enterprise kinds: anomaly alerts, downtimes, regex patterns, on-call, incid
 "${root}/test/e2e/orgkinds.sh" "$local_port" "$ent_port" "$oo_user" "$oo_pass" "$ns" "$install_method" || fail "orgkinds.sh"
 if [[ "${KEEP:-0}" != 1 ]]; then
   log "delete everything and check the server is clean"
-  for kind in streampatternassociations.openobserve.ai regexpatterns.openobserve.ai oncallownershiprules.openobserve.ai oncallteams.openobserve.ai downtimes.openobserve.ai anomalyalerts.openobserve.ai incidentintegrations.openobserve.ai synthetics.openobserve.ai compositealerts.openobserve.ai savedviews.openobserve.ai streams.openobserve.ai dashboards pipelines slos.openobserve.ai alerts functions destinations alerttemplates folders.openobserve.ai; do
+  for kind in statuspagedomains.openobserve.ai statuspages.openobserve.ai streampatternassociations.openobserve.ai regexpatterns.openobserve.ai oncallownershiprules.openobserve.ai oncallteams.openobserve.ai downtimes.openobserve.ai anomalyalerts.openobserve.ai incidentintegrations.openobserve.ai synthetics.openobserve.ai compositealerts.openobserve.ai savedviews.openobserve.ai streams.openobserve.ai dashboards pipelines slos.openobserve.ai alerts functions destinations alerttemplates folders.openobserve.ai; do
     kubectl -n "$ns" delete "$kind" --all --wait=true --timeout=180s >/dev/null || fail "delete ${kind}"
   done
   "${root}/test/e2e/checks.sh" --deleted "$local_port" "$oo_user" "$oo_pass" "$ns" || fail "server not clean after delete"

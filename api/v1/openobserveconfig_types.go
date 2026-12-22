@@ -7,9 +7,9 @@ import (
 
 // OpenObserveConfigSpec defines the desired state of OpenObserveConfig
 type OpenObserveConfigSpec struct {
-	// Endpoint is the OpenObserve API endpoint URL (e.g., https://api.openobserve.ai)
+	// Endpoint is the OpenObserve API endpoint URL (e.g., https://api.openobserve.ai), without a user name or password
 	// +kubebuilder:validation:Required
-	// +kubebuilder:validation:Pattern=`^https?://.+`
+	// +kubebuilder:validation:Pattern=`^https?://[^/?#@]+([/?#].*)?$`
 	Endpoint string `json:"endpoint"`
 
 	// Organization is the OpenObserve organization name

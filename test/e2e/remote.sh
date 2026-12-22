@@ -6,13 +6,15 @@
 #   - every object the run creates (saved views and streams included) is named with a fresh prefix P (o2e2e_<UTC time>_<random>);
 #   - preflight aborts if anything named P already exists, and snapshots every object type;
 #   - alerts and pipelines are created disabled, destinations point at example.com, data goes only into P streams;
-#   - teardown always runs, deletes only names starting with P, and fails unless every non-P object
-#     (names and counts per type) is exactly as it was before the run;
+#   - every object the server confirms creating is recorded by ID in the run's ledger (remote-ledger.sh); teardown always
+#     runs, deletes only ledger objects that still carry their recorded P name, and fails unless every non-P object
+#     (names and counts per type) is exactly as it was before the run; a listing only reports leftovers;
 #   - credentials go only to curl's stdin and a Kubernetes Secret, and all output is scrubbed of them.
 # Environment (besides the four above):
 #   KIND_CLUSTER  kind cluster to create and delete (default o2-operator-e2e)
 #   CHART_DIR     the chart (default ../openobserve-helm-chart/charts/o2-k8s-operator)
 #   KEEP_CLUSTER  1 keeps the kind cluster (server objects are always removed)
+#   O2_E2E_CA_FILE  PEM CA to trust for the endpoint, for a server with a private CA (curl and the Config both use it)
 set -euo pipefail
 set +x
 
@@ -24,6 +26,8 @@ for v in O2_E2E_ENDPOINT O2_E2E_ORG O2_E2E_USERNAME O2_E2E_PASSWORD; do
 done
 endpoint="${O2_E2E_ENDPOINT%/}"
 [[ "$endpoint" == https://* ]] || die "O2_E2E_ENDPOINT must be an https:// URL"
+ca_file="${O2_E2E_CA_FILE:-}"
+[[ -z "$ca_file" || ( -f "$ca_file" && -r "$ca_file" ) ]] || die "O2_E2E_CA_FILE is not a readable file"
 org="$O2_E2E_ORG"
 export O2_E2E_HOST="${endpoint#https://}"
 O2_E2E_HOST="${O2_E2E_HOST%%/*}"
@@ -51,6 +55,8 @@ oss_refused=""
 failures=0
 throttled=0
 cluster_up=0
+# crds_up is set once the chart installed the CRDs, so teardown reads the run's resources only when their types exist.
+crds_up=0
 pass() { results+=("PASS  $*"); echo "ok    $*"; }
 # diff records a behaviour of this server that differs from open source, without failing the run.
 diffc() { results+=("DIFF  $*"); echo "DIFF  $*"; }
@@ -59,26 +65,28 @@ log() { printf '\n==> %s\n' "$*"; }
 # kget ARGS: kubectl get in the test namespace that never aborts the run; a missing object reads as empty.
 kget() { kubectl -n "$ns" get "$@" 2>/dev/null || true; }
 
-# call METHOD PATH [curl args...] sets CODE and BODY; credentials reach curl only through its stdin.
+# call METHOD PATH [curl args...] sets CODE and BODY; credentials reach curl only through its stdin. The reply stays in
+# memory: it is never written to a file or printed, since a server may echo the request's credentials in it.
 CODE=""
 BODY=""
 call() {
-  local method="$1" path="$2" user pass attempt
+  local method="$1" path="$2" user pass attempt out
   shift 2
   user="${O2_E2E_USERNAME//\\/\\\\}"; user="${user//\"/\\\"}"
   pass="${O2_E2E_PASSWORD//\\/\\\\}"; pass="${pass//\"/\\\"}"
   for attempt in 1 2 3 4; do
-    sleep 0.3
-    CODE="$(printf 'user = "%s:%s"\n' "$user" "$pass" |
-      curl -sS -K - -X "$method" -o "${work}/body" -w '%{http_code}' --max-time 60 "$@" "${endpoint}${path}" || true)"
+    sleep "${E2E_CALL_DELAY:-0.3}"
+    out="$(printf 'user = "%s:%s"\n' "$user" "$pass" |
+      curl -sS -K - ${ca_file:+--cacert "$ca_file"} -X "$method" -o - -w '\n%{http_code}' --max-time 60 "$@" "${endpoint}${path}" 2>/dev/null || true)"
+    CODE="${out##*$'\n'}"
+    BODY="${out%$'\n'*}"
+    [[ "$out" == *$'\n'* ]] || BODY=""
     [[ "$CODE" =~ ^[0-9]{3}$ ]] || CODE=000
-    BODY="$(cat "${work}/body" 2>/dev/null || true)"
     [[ "$CODE" == 429 ]] || break
     throttled=$((throttled + 1))
-    echo "HTTP 429 on ${method} ${path} (attempt ${attempt}): ${BODY:0:200}"
+    echo "HTTP 429 on ${method} ${path} (attempt ${attempt})"
     sleep $((attempt * 5))
   done
-  rm -f "${work}/body"
 }
 
 # get PATH: GET that must succeed; a dropped connection or a 5xx is tried again, since a GET changes nothing.
@@ -91,7 +99,7 @@ get() {
     echo "GET $1 answered ${CODE} (try ${try}), retrying" >&2
     sleep $((try * 3))
   done
-  echo "GET $1 answered ${CODE}: ${BODY:0:300}" >&2
+  echo "GET $1 answered ${CODE}" >&2
   return 1
 }
 
@@ -106,7 +114,7 @@ guarded_put() {
     return 1
   fi
   call PUT "$path" -H 'Content-Type: application/json' --data-binary "$body"
-  [[ "$CODE" == 2* ]] || { echo "PUT ${name} answered ${CODE}: ${BODY:0:300}" >&2; return 1; }
+  [[ "$CODE" == 2* ]] || { echo "PUT ${name} answered ${CODE}" >&2; return 1; }
 }
 
 # expect LABEL JSON JQ WANT records whether the jq expression over JSON prints WANT.
@@ -116,84 +124,12 @@ expect() {
   if [[ "$got" == "$4" ]]; then pass "$1 = $got"; else failc "$1 = $got, want $4"; fi
 }
 
-# guarded_delete NAME PATH: deletes only objects whose name starts with the run prefix.
-guarded_delete() {
-  local name="$1" path="$2"
-  if ! is_ours "$name"; then
-    echo "REFUSED to delete '${name}': it does not start with ${P}" >&2
-    failures=$((failures + 1))
-    return 0
-  fi
-  call DELETE "$path"
-  if [[ "$CODE" == 2* || "$CODE" == 404 ]]; then
-    echo "deleted ${name} (${CODE})"
-  else
-    echo "delete ${name} answered ${CODE}: ${BODY:0:300}" >&2
-  fi
+# expect_with NAME JSON ID PROGRAM WANT is expect with ID given to PROGRAM as $id, never written into the program text.
+expect_with() {
+  local got
+  got=$(jq -c --arg id "$3" "$4" <<<"$2" 2>/dev/null || echo "<jq error>")
+  if [[ "$got" == "$5" ]]; then pass "$1 = $got"; else failc "$1 = $got, want $5"; fi
 }
-
-# snapshot FILE: every object name per type, as "type<TAB>name" lines, sorted; fails if any listing failed.
-snapshot() {
-  local out="$1" t fid fname err=0
-  : > "$out"
-  sget() { get "$1" || { err=1; return 1; }; }
-  sget "/api/v2/${org}/alerts" && jq -r '.list[]? | "alerts\t\(.name)"' <<<"$BODY" >> "$out"
-  sget "/api/v2/${org}/folders/alerts" && jq -r '.list[]? | "folders_alerts\t\(.name)"' <<<"$BODY" >> "$out"
-  sget "/api/v2/${org}/folders/dashboards" && jq -r '.list[]? | "folders_dashboards\t\(.name)"' <<<"$BODY" >> "$out"
-  jq -r '.list[]? | "\(.folderId)\t\(.name)"' <<<"$BODY" > "${work}/dash-folders"
-  while IFS=$'\t' read -r fid fname; do
-    sget "/api/${org}/dashboards?folder=${fid}" && jq -r --arg f "$fname" '.dashboards[]? | "dashboards\t\(.title // .v8.title // .v7.title)\t\($f)"' <<<"$BODY" >> "$out"
-  done < "${work}/dash-folders"
-  sget "/api/${org}/functions" && jq -r '.list[]? | "functions\t\(.name)"' <<<"$BODY" >> "$out"
-  sget "/api/${org}/alerts/templates" && jq -r '.[]? | "templates\t\(.name)"' <<<"$BODY" >> "$out"
-  sget "/api/${org}/alerts/destinations" && jq -r '.[]? | "destinations_alert\t\(.name)"' <<<"$BODY" >> "$out"
-  sget "/api/${org}/alerts/destinations?module=pipeline" && jq -r '.[]? | "destinations_pipeline\t\(.name)"' <<<"$BODY" >> "$out"
-  sget "/api/${org}/pipelines" && jq -r '.list[]? | "pipelines\t\(.name)"' <<<"$BODY" >> "$out"
-  # file_list holds the server's per-stream bookkeeping; a run's streams leave one entry each.
-  for t in logs metrics traces metadata file_list; do
-    sget "/api/${org}/streams?type=${t}" && jq -r --arg t "$t" '.list[]? | "streams_\($t)\t\(.name)"' <<<"$BODY" >> "$out"
-  done
-  sget "/api/${org}/savedviews" && jq -r '.views[]? | "savedviews\t\(.view_name)"' <<<"$BODY" >> "$out"
-  sget "/api/${org}/slos" && jq -r '.list[]? | "slos\t\(.name)"' <<<"$BODY" >> "$out"
-  # Synthetics may be switched off (their routes then answer 404); the folders API serves the type either way.
-  sget "/api/v2/${org}/folders/synthetics" && jq -r '.list[]? | "folders_synthetics\t\(.name)"' <<<"$BODY" >> "$out"
-  # Incident integrations are not listed: the list makes the server create the organization's default integration.
-  [[ "${feat_anomaly:-}" == on ]] && sget "/api/${org}/anomaly_detection" && jq -r '.[]? | "anomalies\t\(.name)"' <<<"$BODY" >> "$out"
-  if [[ "${feat_downtimes:-}" == on ]]; then
-    sget "/api/v2/${org}/downtimes" && jq -r '.items[]? | "downtimes\t\(.name)"' <<<"$BODY" >> "$out"
-    sget "/api/v2/${org}/folders/downtimes" && jq -r '.list[]? | "folders_downtimes\t\(.name)"' <<<"$BODY" >> "$out"
-  fi
-  [[ "${feat_patterns:-}" == on ]] && sget "/api/${org}/re_patterns" && jq -r '.patterns[]? | "regex_patterns\t\(.name)"' <<<"$BODY" >> "$out"
-  if [[ "${feat_oncall:-}" == on ]]; then
-    sget "/api/${org}/oncall/teams" && jq -r '.[]? | "oncall_teams\t\(.name)"' <<<"$BODY" >> "$out"
-    # A rule has no name; its sorted dimension values stand in for one, and this run's rule claims service=<P>_svc.
-    sget "/api/${org}/oncall/ownership" && jq -r '.[]? | "ownership_rules\t\(.dimensions | [.[]] | sort | join(","))"' <<<"$BODY" >> "$out"
-  fi
-  synthetic_list "${work}/syn" || err=1
-  awk -F'\t' '{ print "synthetics\t" $1 }' "${work}/syn" >> "$out"
-  LC_ALL=C sort -o "$out" "$out"
-  return "$err"
-}
-
-# synthetic_list FILE: every synthetic check as "name<TAB>id<TAB>folder" lines, page by page; nothing when synthetics are off.
-synthetic_list() {
-  local page=0
-  : > "$1"
-  while :; do
-    call GET "/api/${org}/synthetics?page=${page}&page_size=500"
-    [[ "$CODE" == 404 && "$BODY" != *'"code"'* ]] && return 0
-    [[ "$CODE" == 2* ]] || { echo "GET synthetics page ${page} answered ${CODE}: ${BODY:0:300}" >&2; return 1; }
-    jq -r '.checks[]? | "\(.name)\t\(.id)\t\(.folder_id)"' <<<"$BODY" >> "$1"
-    [[ "$(jq '.checks | length' <<<"$BODY")" -lt 500 ]] && return 0
-    page=$((page + 1))
-  done
-}
-
-# not_ours FILE: the snapshot lines of objects this run did not create.
-# The server names a traces stream's time index trace_time_index_<stream>, so that metadata stream is the run's too.
-not_ours() { awk -F'\t' -v p="$P" 'index($2, p) != 1 && index($2, "trace_time_index_" p) != 1' "$1"; }
-ours() { awk -F'\t' -v p="$P" 'index($2, p) == 1 || index($2, "trace_time_index_" p) == 1' "$1"; }
-counts() { cut -f1 "$1" | sort | uniq -c | awk '{printf "%s=%s ", $2, $1}'; }
 
 # ingest_logs STREAM: one record into a stream of this run.
 ingest() {
@@ -211,7 +147,12 @@ ingest() {
       call POST "/api/${org}/v1/traces" -H 'Content-Type: application/json' -H "stream-name: ${stream}" \
         --data-binary "{\"resourceSpans\":[{\"resource\":{\"attributes\":[{\"key\":\"service.name\",\"value\":{\"stringValue\":\"o2e2e\"}}]},\"scopeSpans\":[{\"spans\":[{\"traceId\":\"5b8efff798038103d269b633813fc60c\",\"spanId\":\"eee19b7ec3c1b174\",\"name\":\"o2e2e\",\"kind\":1,\"startTimeUnixNano\":\"$((now * 1000))\",\"endTimeUnixNano\":\"$((now * 1000 + 1000000))\"}]}]}]}" ;;
   esac
-  [[ "$CODE" == 2* ]] && echo "ingested into ${kind}/${stream}" || echo "ingest ${kind}/${stream} answered ${CODE}: ${BODY:0:300}" >&2
+  if [[ "$CODE" == 2* ]]; then
+    echo "ingested into ${kind}/${stream}"
+    ledger_ingested "$kind" "$stream"
+  else
+    echo "ingest ${kind}/${stream} answered ${CODE}" >&2
+  fi
 }
 
 # render FILE: a fixture with the run prefix, its kebab form and the organization filled in, to stdout.
@@ -256,177 +197,30 @@ dashboard_folder() {
   done < "${work}/our-dash-folders"
 }
 
-# sweep: deletes every object of this run still on the server, children before their folders.
-sweep() {
-  local name id fid t
-  sweep_enterprise
-  # Composites, then SLOs (which take their SLO alerts along), then alerts: the server refuses to delete an alert
-  # a composite still uses or an SLO measures.
-  get "/api/v2/${org}/alerts" && jq -r '.list[]? | "\(if .alert_type == "composite" then 0 else 1 end)\t\(.name)\t\(.alert_id)\t\(.folder_id)"' <<<"$BODY" | sort > "${work}/a"
-  while IFS=$'\t' read -r kind name id fid; do
-    [[ "$kind" == 0 ]] && is_ours "$name" && guarded_delete "$name" "/api/v2/${org}/alerts/${id}?folder=${fid}"
-  done < "${work}/a"
-  # Enterprise authorizes an SLO as an alert of the folder the request names; a folder still holding an SLO is kept.
-  : > "${work}/keep-folders"
-  get "/api/${org}/slos" && jq -r '.list[]? | "\(.name)\t\(.id)\t\(.folder_id)"' <<<"$BODY" > "${work}/l"
-  while IFS=$'\t' read -r name id fid; do
-    is_ours "$name" || continue
-    guarded_delete "$name" "/api/${org}/slos/${id}?folder=${fid}"
-    [[ "$CODE" == 2* || "$CODE" == 404 ]] || echo "$fid" >> "${work}/keep-folders"
-  done < "${work}/l"
-  while IFS=$'\t' read -r kind name id fid; do
-    [[ "$kind" == 1 ]] && is_ours "$name" && guarded_delete "$name" "/api/v2/${org}/alerts/${id}?folder=${fid}"
-  done < "${work}/a"
-  synthetic_list "${work}/l" || true
-  while IFS=$'\t' read -r name id fid; do
-    is_ours "$name" && guarded_delete "$name" "/api/${org}/synthetics/${id}?folder=${fid}"
-  done < "${work}/l"
-  get "/api/${org}/pipelines" && jq -r '.list[]? | "\(.name)\t\(.pipeline_id)"' <<<"$BODY" > "${work}/l"
-  while IFS=$'\t' read -r name id; do
-    is_ours "$name" && guarded_delete "$name" "/api/${org}/pipelines/${id}"
-  done < "${work}/l"
-  get "/api/v2/${org}/folders/dashboards" && jq -r '.list[]? | "\(.folderId)"' <<<"$BODY" > "${work}/f"
-  while read -r fid; do
-    get "/api/${org}/dashboards?folder=${fid}" || continue
-    jq -r '.dashboards[]? | "\(.title // .v8.title)\t\(.dashboard_id // .v8.dashboardId)"' <<<"$BODY" > "${work}/l"
-    while IFS=$'\t' read -r name id; do
-      is_ours "$name" && guarded_delete "$name" "/api/${org}/dashboards/${id}?folder=${fid}"
-    done < "${work}/l"
-  done < "${work}/f"
-  for t in "" "?module=pipeline"; do
-    get "/api/${org}/alerts/destinations${t}" && jq -r '.[]?.name' <<<"$BODY" > "${work}/l"
-    while read -r name; do
-      is_ours "$name" && guarded_delete "$name" "/api/${org}/alerts/destinations/${name}"
-    done < "${work}/l"
-  done
-  get "/api/${org}/alerts/templates" && jq -r '.[]?.name' <<<"$BODY" > "${work}/l"
-  while read -r name; do
-    is_ours "$name" && guarded_delete "$name" "/api/${org}/alerts/templates/${name}"
-  done < "${work}/l"
-  get "/api/${org}/functions" && jq -r '.list[]?.name' <<<"$BODY" > "${work}/l"
-  while read -r name; do
-    is_ours "$name" && guarded_delete "$name" "/api/${org}/functions/${name}"
-  done < "${work}/l"
-  for t in alerts dashboards synthetics downtimes; do
-    get "/api/v2/${org}/folders/${t}" && jq -r '.list[]? | "\(.name)\t\(.folderId)"' <<<"$BODY" > "${work}/l"
-    while IFS=$'\t' read -r name id; do
-      if is_ours "$name" && grep -qxF "$id" "${work}/keep-folders" 2>/dev/null; then
-        echo "kept folder ${name}: an SLO of this run could not be deleted from it" >&2
-        continue
-      fi
-      is_ours "$name" && guarded_delete "$name" "/api/v2/${org}/folders/${t}/${id}"
-    done < "${work}/l"
-  done
-  get "/api/${org}/savedviews" && jq -r '.views[]? | "\(.view_name)\t\(.view_id)"' <<<"$BODY" > "${work}/l"
-  while IFS=$'\t' read -r name id; do
-    is_ours "$name" && guarded_delete "$name" "/api/${org}/savedviews/${id}"
-  done < "${work}/l"
-  for t in logs metrics traces metadata file_list; do
-    get "/api/${org}/streams?type=${t}" && jq -r '.list[]?.name' <<<"$BODY" > "${work}/l"
-    while read -r name; do
-      if [[ "$t" == metadata || "$t" == file_list ]] && [[ "$name" == trace_time_index_* ]] && is_ours "${name#trace_time_index_}"; then
-        # The guard checks the traced stream's name, which must start with the run prefix.
-        guarded_delete "${name#trace_time_index_}" "/api/${org}/streams/trace_time_index_${name#trace_time_index_}?type=${t}"
-      else
-        is_ours "$name" && guarded_delete "$name" "/api/${org}/streams/${name}?type=${t}"
-      fi
-    done < "${work}/l"
-  done
-  return 0
-}
-
-# sweep_enterprise: deletes this run's Enterprise objects, guarded by the prefix like every other delete.
-sweep_enterprise() {
-  local name id rest
-  if [[ "${feat_patterns:-}" == on ]]; then
-    # Associations live on this run's streams; removing them lets the run's patterns be deleted.
-    get "/api/${org}/streams/${P}_redact/schema?type=logs" >/dev/null 2>&1 &&
-      jq -c '[.pattern_associations[]?]' <<<"$BODY" > "${work}/assoc" 2>/dev/null &&
-      [[ "$(cat "${work}/assoc")" != "[]" && -s "${work}/assoc" ]] &&
-      guarded_put "${P}_redact" "/api/${org}/streams/${P}_redact/settings?type=logs" "{\"pattern_associations\":{\"add\":[],\"remove\":$(cat "${work}/assoc")}}"
-    get "/api/${org}/re_patterns" && jq -r '.patterns[]? | "\(.name)\t\(.id)"' <<<"$BODY" > "${work}/l"
-    while IFS=$'\t' read -r name id; do
-      is_ours "$name" && guarded_delete "$name" "/api/${org}/re_patterns/${id}"
-    done < "${work}/l"
-  fi
-  if [[ "${feat_oncall:-}" == on ]]; then
-    get "/api/${org}/oncall/ownership" && jq -r '.[]? | "\(.dimensions | [.[]] | sort | join(","))\t\(.id)"' <<<"$BODY" > "${work}/l"
-    while IFS=$'\t' read -r name id; do
-      is_ours "$name" && guarded_delete "$name" "/api/${org}/oncall/ownership/${id}"
-    done < "${work}/l"
-    get "/api/${org}/oncall/teams" && jq -r '.[]? | "\(.name)\t\(.id)"' <<<"$BODY" > "${work}/l"
-    while IFS=$'\t' read -r name id; do
-      is_ours "$name" && guarded_delete "$name" "/api/${org}/oncall/teams/${id}"
-    done < "${work}/l"
-  fi
-  if [[ "${feat_downtimes:-}" == on ]]; then
-    get "/api/v2/${org}/downtimes" && jq -r '.items[]? | "\(.name)\t\(.id)\t\(.status)"' <<<"$BODY" > "${work}/l"
-    while IFS=$'\t' read -r name id rest; do
-      is_ours "$name" || continue
-      [[ "$rest" == active || "$rest" == scheduled ]] && call POST "/api/v2/${org}/downtimes/${id}/cancel"
-      guarded_delete "$name" "/api/v2/${org}/downtimes/${id}"
-    done < "${work}/l"
-  fi
-  if [[ "${feat_anomaly:-}" == on ]]; then
-    get "/api/${org}/anomaly_detection" && jq -r '.[]? | "\(.name)\t\(.anomaly_id)"' <<<"$BODY" > "${work}/l"
-    while IFS=$'\t' read -r name id; do
-      is_ours "$name" && guarded_delete "$name" "/api/${org}/anomaly_detection/${id}"
-    done < "${work}/l"
-  fi
-  # Integrations are found by the IDs this run recorded, never by listing them.
-  if [[ -s "${work}/incidents" ]]; then
-    while IFS=$'\t' read -r name id; do
-      call GET "/api/v2/${org}/incidents/integrations/${id}/senders"
-      [[ "$CODE" == 404 ]] && continue
-      guarded_delete "$name" "/api/v2/${org}/incidents/integrations/${id}"
-    done < "${work}/incidents"
-  fi
-  return 0
-}
-
-# slo_slices_cleanup: the server creates its internal logs stream slo_slices with an organization's first SLO. It is
-# deleted only when this run's preflight did not have it and no SLO is left; otherwise it is kept and reported.
-slices_deleted=0
-slo_slices_cleanup() {
-  grep -qx $'streams_logs\tslo_slices' "${work}/pre.snap" && return 0
-  get "/api/${org}/streams?type=logs" >/dev/null || return 0
-  jq -e '[.list[]? | select(.name == "slo_slices")] | length > 0' <<<"$BODY" >/dev/null || return 0
-  if ! get "/api/${org}/slos" >/dev/null; then
-    diffc "teardown: kept slo_slices, which this run's SLO made the server create: the SLO list could not be read"
-    return 0
-  fi
-  if [[ "$(jq '.list | length' <<<"$BODY")" != 0 ]]; then
-    diffc "teardown: kept slo_slices, which this run's SLO made the server create: SLOs still exist ($(jq -r '[.list[].name] | join(", ")' <<<"$BODY"))"
-    return 0
-  fi
-  call DELETE "/api/${org}/streams/slo_slices?type=logs"
-  if [[ "$CODE" == 2* ]]; then
-    slices_deleted=1
-    echo "deleted slo_slices, created by the server for this run's SLO and absent before it"
-  else
-    diffc "teardown: deleting slo_slices answered ${CODE}: ${BODY:0:200}"
-  fi
-}
+# shellcheck source=remote-statuspages.sh
+source "${root}/test/e2e/remote-statuspages.sh"
+# shellcheck source=remote-inventory.sh
+source "${root}/test/e2e/remote-inventory.sh"
+# shellcheck source=remote-ledger.sh
+source "${root}/test/e2e/remote-ledger.sh"
 
 teardown() {
   local rc=$?
   set +e
   trap - EXIT
+  if ((crds_up)); then
+    # The status IDs are recorded before the resources go, so a server object their finalizers leave behind is still known.
+    ledger_harvest || true
+  fi
   if ((cluster_up)); then
-    # Integrations are swept by ID, since listing them creates the organization's default integration.
-    for res in $(kget incidentintegrations.openobserve.ai -o name); do
-      iid=$(kget "$res" -o jsonpath='{.status.integrationId}')
-      [[ -n "$iid" ]] && printf '%s\t%s\n' "$(kget "$res" -o jsonpath='{.spec.name}')" "$iid" >> "${work}/incidents"
-    done
     log "teardown: delete the custom resources through the operator"
-    for kind in streampatternassociations.openobserve.ai regexpatterns.openobserve.ai oncallownershiprules.openobserve.ai oncallteams.openobserve.ai downtimes.openobserve.ai anomalyalerts.openobserve.ai incidentintegrations.openobserve.ai synthetics.openobserve.ai compositealerts.openobserve.ai savedviews.openobserve.ai streams.openobserve.ai prometheusrulebindings dashboards pipelines slos.openobserve.ai alerts functions destinations alerttemplates folders.openobserve.ai; do
+    for kind in statuspagedomains.openobserve.ai statuspages.openobserve.ai streampatternassociations.openobserve.ai regexpatterns.openobserve.ai oncallownershiprules.openobserve.ai oncallteams.openobserve.ai downtimes.openobserve.ai anomalyalerts.openobserve.ai incidentintegrations.openobserve.ai synthetics.openobserve.ai compositealerts.openobserve.ai savedviews.openobserve.ai streams.openobserve.ai prometheusrulebindings dashboards pipelines slos.openobserve.ai alerts functions destinations alerttemplates folders.openobserve.ai; do
       kubectl -n "$ns" delete "$kind" --all --wait=true --timeout=180s >/dev/null 2>&1 || echo "delete ${kind} did not finish"
     done
   fi
+  log "teardown: delete what is left of the objects in the run's ledger"
+  ledger_sweep
   if [[ -s "${work}/pre.snap" ]]; then
-    log "teardown: server-side sweep of ${P}* objects"
-    sweep
-    slo_slices_cleanup
     log "teardown: compare the server with the preflight snapshot"
     if snapshot "${work}/post.snap"; then
       not_ours "${work}/pre.snap" > "${work}/pre.other"
@@ -438,27 +232,42 @@ teardown() {
       # Another o2e2e run against the same server creates and deletes its own prefixed objects meanwhile.
       other_runs=$(cat "${work}/gone" "${work}/new" | awk -F'\t' 'index($2, "o2e2e_") == 1 || index($2, "trace_time_index_o2e2e_") == 1' | wc -l | tr -d ' ')
       awk -F'\t' 'index($2, "o2e2e_") != 1 && index($2, "trace_time_index_o2e2e_") != 1' "${work}/gone" > "${work}/gone.real"
-      # Creating the organization's first SLO makes the server create its internal slo_slices stream.
-      if grep -qx $'streams_logs\tslo_slices' "${work}/new" && ((slices_deleted)); then
-        echo "slo_slices is still listed: OpenObserve deletes streams asynchronously"
+      # The organization-wide slo_slices stream the server makes with its first SLO is never deleted; it is reported only.
+      if grep -qx $'streams_logs\tslo_slices' "${work}/new"; then
+        diffc "snapshot: the organization's slo_slices stream appeared during the run (the server makes it with the first SLO); it is left in place"
       fi
-      awk -F'\t' -v d="$slices_deleted" 'index($2, "o2e2e_") != 1 && index($2, "trace_time_index_o2e2e_") != 1 &&
-        !(d == 1 && $1 == "streams_logs" && $2 == "slo_slices")' "${work}/new" > "${work}/new.real"
-      if [[ ! -s "${work}/gone.real" && ! -s "${work}/new.real" ]]; then
-        pass "snapshot: every non-${P} object is exactly as before (names and counts per type)"
+      awk -F'\t' 'index($2, "o2e2e_") != 1 && index($2, "trace_time_index_o2e2e_") != 1 &&
+        !($1 == "streams_logs" && $2 == "slo_slices")' "${work}/new" > "${work}/new.real"
+      if [[ ! -s "${work}/gone.real" ]]; then
+        pass "snapshot: no non-${P} object that was there before the run is gone"
       else
         sed 's/^/  GONE (was there before the run): /' "${work}/gone.real"
+        failc "snapshot: non-${P} objects that were there before the run are gone (see GONE above)"
+      fi
+      # Others use a shared server during the run, and the run creates only P objects, so a new object is reported only.
+      if [[ -s "${work}/new.real" ]]; then
         sed 's/^/  NEW (appeared during the run, not created by it): /' "${work}/new.real"
-        failc "snapshot: non-${P} objects differ from the preflight snapshot (see GONE/NEW above)"
+        diffc "snapshot: $(wc -l < "${work}/new.real" | tr -d ' ') non-${P} object(s) appeared during the run (see NEW above); nothing was deleted for them"
+      else
+        pass "snapshot: no non-${P} object appeared during the run"
       fi
       if ((other_runs > 0)); then
         awk -F'\t' 'index($2, "o2e2e_") == 1 || index($2, "trace_time_index_o2e2e_") == 1' "${work}/gone" | sed 's/^/  other o2e2e run: gone /'
         awk -F'\t' 'index($2, "o2e2e_") == 1 || index($2, "trace_time_index_o2e2e_") == 1' "${work}/new" | sed 's/^/  other o2e2e run: new /'
         echo "note: ${other_runs} change(s) belong to another o2e2e run's own prefix, not to ${P}; reported, not counted"
       fi
-      if ours "${work}/post.snap" | grep -q .; then
-        ours "${work}/post.snap" | sed 's/^/  left: /'
-        if ours "${work}/post.snap" | cut -f1 | grep -qv '^streams_'; then
+      # The matches are written out first: grep -q stopping early would break the pipe and hide leftovers.
+      ours "${work}/post.snap" > "${work}/post.ours"
+      if [[ -s "${work}/post.ours" ]]; then
+        sed 's/^/  left: /' "${work}/post.ours"
+        # Only a stream the ledger sent a delete for may still be listed, since OpenObserve deletes streams asynchronously.
+        if [[ -s "${work}/deleted-streams" ]]; then
+          grep -vxFf "${work}/deleted-streams" "${work}/post.ours" > "${work}/post.ours.kept" || true
+        else
+          cp "${work}/post.ours" "${work}/post.ours.kept"
+        fi
+        if [[ -s "${work}/post.ours.kept" ]]; then
+          sed 's/^/  not deleted: /' "${work}/post.ours.kept"
           failc "teardown: objects of this run are still on the server"
         else
           echo "only stream deletions of this run are still pending on the server (OpenObserve deletes streams asynchronously)"
@@ -500,7 +309,7 @@ feature() {
   elif [[ "$build_type" == opensource || "$msg" == "Not Supported" ]]; then
     echo "open source"
   else
-    echo "off (HTTP ${CODE} ${msg:-${BODY:0:80}})"
+    echo "off (HTTP ${CODE})"
   fi
 }
 feat_anomaly=$(feature "/api/${org}/anomaly_detection")
@@ -508,18 +317,19 @@ feat_downtimes=$(feature "/api/v2/${org}/downtimes")
 feat_patterns=$(feature "/api/${org}/re_patterns")
 feat_oncall=$(feature "/api/${org}/oncall/teams")
 feat_incidents=$(feature "/api/v2/${org}/incidents/integrations/o2e2e-preflight-missing/senders")
-echo "build_type ${build_type}: anomaly alerts ${feat_anomaly}; downtimes ${feat_downtimes}; regex patterns ${feat_patterns}; on-call ${feat_oncall}; incident integrations ${feat_incidents}"
+# Status pages are open source too; their routes are missing (a bare 404) when synthetics are off or the server is older.
+status_pages_probe || die "status pages: ${feat_status_pages}; cannot tell whether the server has them"
+echo "build_type ${build_type}: anomaly alerts ${feat_anomaly}; downtimes ${feat_downtimes}; regex patterns ${feat_patterns}; on-call ${feat_oncall}; incident integrations ${feat_incidents}; status pages ${feat_status_pages}"
 dt_start="$(date -u -v+30d +%Y-%m-%dT00:00:00Z 2>/dev/null || date -u -d '+30 days' +%Y-%m-%dT00:00:00Z)"
 dt_end="$(date -u -v+30d +%Y-%m-%dT01:00:00Z 2>/dev/null || date -u -d '+30 days' +%Y-%m-%dT01:00:00Z)"
 
 log "preflight: snapshot and collision check"
-snapshot "${work}/pre.snap" || die "could not snapshot the server"
+pre_rc=0
+preflight_snapshot "${work}/pre.snap" || pre_rc=$?
+((pre_rc != 1)) || die "could not snapshot the server; nothing was created, and nothing will be deleted"
+((pre_rc != 2)) || die "objects named ${P}* already exist; nothing was created, and nothing will be deleted"
+ledger_init
 echo "objects: $(counts "${work}/pre.snap")"
-if ours "${work}/pre.snap" | grep -q .; then
-  ours "${work}/pre.snap" | sed 's/^/  collision: /'
-  rm -f "${work}/pre.snap"
-  die "objects named ${P}* already exist; nothing was created"
-fi
 if old=$(grep -c $'\to2e2e_' "${work}/pre.snap") && ((old > 0)); then
   echo "note: ${old} object(s) from earlier o2e2e runs exist; they are not this run's and are left alone"
 fi
@@ -539,7 +349,11 @@ elif [[ "$CODE" != 2* ]]; then
   synthetics="the locations list answered ${CODE}"
 else
   syn_location=$(jq -r '[.locations[]? | select(.kind == "public" and .enabled and .status == "online" and ((.types // []) | index("http")))][0].id // empty' <<<"$BODY")
-  if [[ -n "$syn_location" ]]; then synthetics=on; else synthetics="no online public location probes http here"; fi
+  # The ID is rendered into a YAML flow list, so only a plain identifier is used.
+  if [[ -n "$syn_location" && ! "$syn_location" =~ ^[A-Za-z0-9_.-]+$ ]]; then
+    syn_location=""
+    synthetics="the first online public location has an ID that is not a plain identifier"
+  elif [[ -n "$syn_location" ]]; then synthetics=on; else synthetics="no online public location probes http here"; fi
 fi
 echo "synthetics: ${synthetics}${syn_location:+, location ${syn_location}}"
 
@@ -596,11 +410,17 @@ helm upgrade --install "$release" "$chart" --namespace "$ns" --create-namespace 
   --set "config.allowedEndpoints={${endpoint}}" --set config.allowInsecureEndpoints=false \
   --set config.resyncIntervalSeconds=60 --set rbac.secretsWrite=true \
   --wait --timeout 5m >/dev/null
+crds_up=1
 kubectl -n "$ns" rollout status "deploy/${release}" --timeout=120s
 
 log "Config ${K}-config"
 kubectl -n "$ns" create secret generic "${K}-creds" \
   --from-env-file=<(printf 'username=%s\npassword=%s\n' "$O2_E2E_USERNAME" "$O2_E2E_PASSWORD") >/dev/null
+ca_ref=""
+if [[ -n "$ca_file" ]]; then
+  kubectl -n "$ns" create secret generic "${K}-ca" --from-file=ca.crt="$ca_file" >/dev/null
+  ca_ref="caBundleSecretRef: {name: ${K}-ca, key: ca.crt}"
+fi
 for i in $(seq 1 30); do
   if kubectl -n "$ns" apply -f - >/dev/null 2>"${work}/err" <<YAML
 apiVersion: openobserve.ai/v1alpha1
@@ -613,6 +433,7 @@ spec:
   credentialsSecretRef:
     name: ${K}-creds
     key: password
+  ${ca_ref}
 YAML
   then break; fi
   grep -q 'failed calling webhook' "${work}/err" || { cat "${work}/err"; exit 1; }
@@ -667,6 +488,10 @@ for f in "${root}"/test/e2e/remote/[0-9]*.yaml; do
     results+=("SKIP  synthetics: ${synthetics}")
     continue
   fi
+  if [[ "$f" == *96-statuspage*.yaml ]] && [[ "$synthetics" != on || "$feat_status_pages" != on ]]; then
+    [[ "$f" == *96-statuspage.yaml ]] && results+=("SKIP  status pages: $([[ "$synthetics" != on ]] && echo "${synthetics}" || echo "${feat_status_pages}")")
+    continue
+  fi
   if [[ "$f" == *slos.yaml && "$slos" != on ]]; then
     diffc "slo: SKIP, ${slos}"
     continue
@@ -690,7 +515,7 @@ for d in "${work}"/docs/*.yaml; do
   fi
   sleep 3
 done
-for kind in folders.openobserve.ai alerttemplates destinations functions alerts pipelines dashboards prometheusrulebindings streams.openobserve.ai savedviews.openobserve.ai compositealerts.openobserve.ai slos.openobserve.ai synthetics.openobserve.ai anomalyalerts.openobserve.ai downtimes.openobserve.ai regexpatterns.openobserve.ai streampatternassociations.openobserve.ai oncallteams.openobserve.ai oncallownershiprules.openobserve.ai incidentintegrations.openobserve.ai; do
+for kind in folders.openobserve.ai alerttemplates destinations functions alerts pipelines dashboards prometheusrulebindings streams.openobserve.ai savedviews.openobserve.ai compositealerts.openobserve.ai slos.openobserve.ai synthetics.openobserve.ai statuspages.openobserve.ai anomalyalerts.openobserve.ai downtimes.openobserve.ai regexpatterns.openobserve.ai streampatternassociations.openobserve.ai oncallteams.openobserve.ai oncallownershiprules.openobserve.ai incidentintegrations.openobserve.ai; do
   for res in $(kget "$kind" -o name); do
     if [[ "$edition" == opensource && "$kind" == *.openobserve.ai && " ${ent_kinds_list} " == *" ${kind} "* ]]; then
       reason=""
@@ -719,6 +544,8 @@ for kind in folders.openobserve.ai alerttemplates destinations functions alerts 
     fi
   done
 done
+
+ledger_harvest
 
 log "server state"
 check_named() {
@@ -1042,6 +869,55 @@ if [[ "$synthetics" == on ]]; then
   fi
 fi
 
+if [[ "$synthetics" == on && "$feat_status_pages" == on ]]; then
+  log "status page in draft over the run's synthetic check, and a custom domain claim on a .invalid hostname"
+  res="statuspage.openobserve.ai/${K}-status"
+  spid=$(kget "$res" -o jsonpath='{.status.statusPageId}')
+  if [[ -z "$spid" ]]; then
+    failc "status page: not synced: $(kget "$res" -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}')"
+  elif ! ledger_segment "$spid"; then
+    failc "status page: status.statusPageId is not a plain identifier, so it is not put in a request"
+    spid=""
+  else
+    get "/api/${org}/status_pages/${spid}" >/dev/null || true
+    expect "status page: on the server, in draft" "$BODY" '[.name, .visibility]' "[\"${P}_status\",0]"
+    expect "status page: the component shows the run's check" "$BODY" '[.components[]? | [.name, .check_ids]]' "[[\"${P}_component\",[\"${yid:-}\"]]]"
+    cid=$(jq -r '.components[0].id // empty' <<<"$BODY")
+    kubectl -n "$ns" patch "$res" --type=merge -p '{"spec":{"description":"o2e2e edited"}}' >/dev/null 2>&1 || true
+    wait_synced "$res" || true
+    get "/api/${org}/status_pages/${spid}" >/dev/null || true
+    expect "status page: update kept the id" "\"$(kget "$res" -o jsonpath='{.status.statusPageId}')\"" . "\"${spid}\""
+    expect "status page: description updated, still draft, component kept" "$BODY" '[.description, .visibility, .components[0].id]' "[\"o2e2e edited\",0,\"${cid}\"]"
+  fi
+  res="statuspagedomain.openobserve.ai/${K}-domain"
+  reason=""
+  for _ in $(seq 1 45); do
+    reason=$(kget "$res" -o jsonpath='{.status.conditions[?(@.type=="Ready")].reason}')
+    [[ "$reason" == AwaitingDNS || "$reason" == EnterpriseRequired || "$reason" == FeatureDisabled ]] && break
+    sleep 2
+  done
+  why=$(kget "$res" -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}')
+  case "$(domain_verdict "$edition" "$reason")" in
+    pass) pass "open source: ${res} reports EnterpriseRequired (${why:0:80})" ;;
+    skip) results+=("SKIP  status page domain: custom domains are off here (${why:0:120})") ;;
+    claimed)
+      did=$(kget "$res" -o jsonpath='{.status.domainId}')
+      if ! ledger_segment "$did" || ! ledger_segment "${spid:-}"; then
+        failc "status page domain: the claim or page ID in status is not a plain identifier, so it is not put in a request"
+      else
+        pass "status page domain: claimed ${K}.o2e2e.invalid, waiting for DNS (${why:0:100})"
+        expect "status page domain: a record to publish" "\"$(kget "$res" -o jsonpath='{.status.dnsRecord.type}')\"" '. == "TXT" or . == "CNAME"' true
+        get "/api/${org}/status_pages/${spid}/domains" >/dev/null || true
+        expect_with "status page domain: on the server, never verified" "$BODY" "$did" '[.[]? | select(.id == $id) | [.domain, .verification_state != 1]]' "[[\"${K}.o2e2e.invalid\",true]]"
+        kubectl -n "$ns" delete "$res" --wait=true --timeout=120s >/dev/null 2>&1 || true
+        get "/api/${org}/status_pages/${spid}/domains" >/dev/null || true
+        expect_with "status page domain: released with its resource" "$BODY" "$did" '[.[]? | select(.id == $id and .released_at == null)] | length' 0
+      fi
+      ;;
+    *) failc "status page domain on ${edition}: reason '${reason}', want $([[ "$edition" == opensource ]] && echo EnterpriseRequired || echo AwaitingDNS): ${why}" ;;
+  esac
+fi
+
 log "org-wide kinds: refused while off, then Observe-only reads"
 # shellcheck source=remote-org.sh
 source "${root}/test/e2e/remote-org.sh"
@@ -1123,8 +999,9 @@ if get "/api/${org}/alerts/templates/${P}_tpl" >/dev/null; then
   fi
 fi
 
+ledger_harvest || true
 log "delete through the operator"
-for kind in streampatternassociations.openobserve.ai regexpatterns.openobserve.ai oncallownershiprules.openobserve.ai oncallteams.openobserve.ai downtimes.openobserve.ai anomalyalerts.openobserve.ai incidentintegrations.openobserve.ai synthetics.openobserve.ai compositealerts.openobserve.ai savedviews.openobserve.ai streams.openobserve.ai prometheusrulebindings dashboards pipelines slos.openobserve.ai alerts functions destinations alerttemplates folders.openobserve.ai; do
+for kind in statuspagedomains.openobserve.ai statuspages.openobserve.ai streampatternassociations.openobserve.ai regexpatterns.openobserve.ai oncallownershiprules.openobserve.ai oncallteams.openobserve.ai downtimes.openobserve.ai anomalyalerts.openobserve.ai incidentintegrations.openobserve.ai synthetics.openobserve.ai compositealerts.openobserve.ai savedviews.openobserve.ai streams.openobserve.ai prometheusrulebindings dashboards pipelines slos.openobserve.ai alerts functions destinations alerttemplates folders.openobserve.ai; do
   if kubectl -n "$ns" delete "$kind" --all --wait=true --timeout=180s >/dev/null 2>"${work}/err"; then
     pass "delete: ${kind}"
   else
@@ -1154,9 +1031,11 @@ if [[ -s "${work}/incidents" ]]; then
   fi
 fi
 snapshot "${work}/mid.snap"
-if ours "${work}/mid.snap" | grep -v -E $'^(folders_[a-z]+|streams_[a-z]+)\t' | grep -q .; then
-  ours "${work}/mid.snap" | grep -v -E $'^(folders_[a-z]+|streams_[a-z]+)\t' | sed 's/^/  left: /'
+ours "${work}/mid.snap" > "${work}/mid.ours"
+grep -v -E $'^(folders_[a-z]+|streams_[a-z]+)\t' "${work}/mid.ours" > "${work}/mid.left" || true
+if [[ -s "${work}/mid.left" ]]; then
+  sed 's/^/  left: /' "${work}/mid.left"
   failc "delete: objects the operator created are still on the server"
 else
-  pass "delete: no alert, composite, SLO, synthetic, dashboard, pipeline, function, template, destination, saved view, anomaly alert, downtime, regex pattern, on-call team or ownership rule of this run is left (folders and streams are removed by the sweep)"
+  pass "delete: no alert, composite, SLO, synthetic, status page, domain claim, dashboard, pipeline, function, template, destination, saved view, anomaly alert, downtime, regex pattern, on-call team or ownership rule of this run is left (folders and streams are removed by the sweep)"
 fi

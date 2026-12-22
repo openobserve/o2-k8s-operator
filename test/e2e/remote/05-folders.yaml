@@ -21,3 +21,15 @@ spec:
   type: dashboards
   name: __P___dash_a
   description: o2e2e dashboards folder
+---
+# The binding's alert folder, created here so the run's ledger records its ID; the binding finds it by name.
+apiVersion: openobserve.ai/v1alpha1
+kind: Folder
+metadata:
+  name: __K__-folder-prom
+spec:
+  configRef:
+    name: __K__-config
+  type: alerts
+  name: __P___prom
+  description: o2e2e PrometheusRuleBinding folder
