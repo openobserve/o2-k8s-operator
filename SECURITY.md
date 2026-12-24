@@ -21,7 +21,7 @@ With the [GitHub CLI](https://cli.github.com):
 gh attestation verify oci://ghcr.io/openobserve/o2-k8s-operator:v2.0.0 -R openobserve/o2-k8s-operator
 
 # Plain manifests
-gh release download v2.1.0 -R openobserve/o2-k8s-operator -p install.yaml -p crds.yaml
+gh release download v2.2.0 -R openobserve/o2-k8s-operator -p install.yaml -p crds.yaml
 gh attestation verify install.yaml -R openobserve/o2-k8s-operator
 gh attestation verify crds.yaml -R openobserve/o2-k8s-operator
 ```
