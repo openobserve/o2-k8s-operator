@@ -35,6 +35,106 @@ weaker: `skipTlsVerify` turned on, or a URL `tls`, `ssl` or `sslmode`
 parameter lowered. Put the real credentials in the file to apply such a
 change.
 
+## Header values from Secrets
+
+`headersFrom` takes a header's value from a key of a Secret, so tokens such as
+`Authorization`, `DD-API-KEY` or `X-Api-Key` never appear in the
+`Destination`. It is for `http` destinations, alert and pipeline; the webhook
+refuses it on `email` and `sns` destinations, which send no headers.
+
+- **The Secret.** It must be in the destination's namespace and carry the
+  label `openobserve.ai/destination-headers=true`; the operator reads it by
+  name, uncached, and never watches Secrets. The label is the only
+  eligibility check: the operator does not know what else uses a Secret, so
+  label only Secrets made for destination headers, never a `Config`'s
+  credentials Secret.
+- **The value.** It must be UTF-8 text of 8 bytes to 8 KiB, with no control
+  character (CR, LF, tab or another). A missing or unlabelled Secret, one
+  that could not be read, a missing key or a value that fails these gives
+  `Ready=False` reason `SecretError` naming the Secret and key, never the
+  value; nothing is sent, no write is recorded, and it is retried every 30
+  seconds.
+- **Names.** Each name is an HTTP token, at most 64 entries. The webhook
+  refuses a name listed twice or also set in `headers`, compared in any
+  letter case. A pipeline destination's required header may come from
+  `headersFrom`; the webhook cannot see its value, so the operator checks
+  after reading the Secret that an `Authorization` value starts with the
+  service's prefix (`Basic `, `Splunk `, `Api-Token `), and that the value
+  holds a credential that is not only spaces, and reports `SecretError`
+  otherwise. With webhooks off, nothing checks that a required header is
+  there at all, as for plain headers.
+- **Rotation.** The operator rereads the Secrets on every reconcile. After a
+  successful one, a destination with `headersFrom` is reconciled again within
+  5 minutes of the read (spread up to 30 seconds earlier), and no later than
+  the next `RESYNC_INTERVAL_SECONDS` resync, even with resync off. It compares
+  the server's headers with the resolved ones and, when they differ, writes
+  the destination as any update does: it reads it, keeps the fields the spec
+  leaves unset, and writes it back, so an edit made on the server between
+  that read and the write is overwritten. When that read answers with
+  another destination, none, or one without its type, nothing is written and
+  the sync fails. A failed read or write is retried
+  with the controller's usual error backoff, so a rotation is picked up only
+  once syncing succeeds again.
+- **Secrecy.** The values go only to OpenObserve, which stores and returns
+  them. For a destination with `headersFrom`, nothing OpenObserve answers
+  reaches a condition, event, log or admission denial: no reply body, message
+  or redirect target, on create, update, the drift read, the organization
+  lookup, delete and admission. Each failure is told by its kind and HTTP
+  status, in fixed text such as `OpenObserve refused the request (status
+  400)`, as status page password writes are. As a second layer, any error
+  text left is scrubbed of each value in its raw, JSON-escaped, URL-escaped
+  and base64 forms. Destinations without `headersFrom` keep the reply text,
+  as before, and so does one whose `headersFrom` was just removed, while the
+  server still holds the old values: remove `headersFrom` while syncs succeed,
+  so the next write replaces them. An in-use refusal is still recognised from
+  the server's reply before its text is dropped, and keeps the finalizer as
+  for any destination. The operator needs the server's read of a destination
+  to carry its `type`, as every OpenObserve release does; a read without it is
+  refused rather than used to build an update. `o2 export` writes header values as `REDACTED_BY_O2_EXPORT` and
+  never writes `headersFrom`.
+
+```yaml
+# An HTTP alert destination whose Authorization and X-Api-Key headers come from a Secret, so the tokens never appear
+# in the Destination. The operator sends a key only from a Secret in the destination's namespace that carries the
+# label openobserve.ai/destination-headers=true.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: webhook-alert-headers
+  namespace: o2operator
+  labels:
+    openobserve.ai/destination-headers: "true"
+type: Opaque
+stringData:
+  authorization: Bearer change-me
+  api-key: change-me-too
+---
+apiVersion: openobserve.ai/v1alpha1
+kind: Destination
+metadata:
+  name: webhook-headers-from-dest
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-account
+  name: webhook-headers-from-dest
+  type: http                     # headersFrom is for http destinations only
+  url: https://webhook.example.com/alerts
+  method: post
+  headers:                       # plain values; a name must not also be in headersFrom, in any letter case
+    Content-Type: application/json
+  headersFrom:                   # reread within 5 minutes of a successful sync; a rotation is written
+    - name: Authorization
+      valueFrom:
+        name: webhook-alert-headers
+        key: authorization
+    - name: X-Api-Key
+      valueFrom:
+        name: webhook-alert-headers
+        key: api-key
+  template: prebuilt_slack
+```
+
 An organization move writes the new organization first and deletes the old
 copy only afterwards, so a move whose write fails keeps the old one. When the
 old copy cannot be deleted, a `Warning` event `OldCopyLeftInOpenObserve` names
@@ -56,8 +156,9 @@ it. There is no separate kind.
 
 - **Enterprise or Cloud only.** An open source server answers 403 "Not
   supported in the open source version", and the resource reports
-  `Ready=False` reason `EnterpriseRequired` with that message; it is rechecked
-  every 5 minutes.
+  `Ready=False` reason `EnterpriseRequired` with that message (with
+  `headersFrom`, the fixed text `this destination requires OpenObserve
+  Enterprise or Cloud (status 403)` instead); it is rechecked every 5 minutes.
 - **Output format.** Each service takes one format: `json` for `openobserve`,
   `datadog`, `dynatrace` and `newrelic`, `nestedevent` for `splunk`,
   `{esbulk: {index: ...}}` for `elasticsearch`, and `json` or `nestedevent`
@@ -184,6 +285,11 @@ spec:
 | `spec.destinationTypeName` | string |  |  | ``, `custom`, `openobserve`, `splunk`, `newrelic`, `elasticsearch`, `dynatrace`, `datadog` | Destination type name for pipeline destinations (only for http type). |
 | `spec.emails` | []string |  |  |  | Email addresses for email destinations. |
 | `spec.headers` | map[string]string |  |  |  | HTTP headers to include in the request. |
+| `spec.headersFrom` | []object |  |  |  | HTTP headers whose values come from Secrets in the destination's namespace, for http destinations only. Each Secret must carry the label openobserve.ai/destination-headers=true. A name must not repeat, or appear in headers, in any letter case. After a successful sync the operator rereads the Secrets within 5 minutes and writes the destination when a value changed; it records only Secret names and keys, never values. Constraints: max items 64. |
+| `spec.headersFrom[].name` | string | yes |  |  | Header name, an HTTP token. Constraints: pattern `^[-!#$%&'*+.^_\x60\|~0-9A-Za-z]+$`; min length 1; max length 256. |
+| `spec.headersFrom[].valueFrom` | object | yes |  |  | Secret key holding the header's value; the value must be UTF-8 text of 8 bytes to 8 KiB with no control characters. |
+| `spec.headersFrom[].valueFrom.key` | string | yes |  |  | Key in the Secret. Constraints: pattern `^(?:[-_a-zA-Z0-9]\|\.[-_a-zA-Z0-9])[-._a-zA-Z0-9]*$`; min length 1; max length 253. |
+| `spec.headersFrom[].valueFrom.name` | string | yes |  |  | Name of a Secret in the destination's namespace. Constraints: pattern `^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`; min length 1; max length 253. |
 | `spec.metadata` | map[string]string |  |  |  | Additional metadata for the destination. |
 | `spec.method` | string |  | `post` | `post`, `put`, `get` | HTTP method for HTTP destinations. |
 | `spec.name` | string | yes |  |  | Unique identifier for the destination. Constraints: pattern `^[a-zA-Z0-9_-]+$`; spec.name is the object's name in OpenObserve and cannot be changed; create a new resource instead. |

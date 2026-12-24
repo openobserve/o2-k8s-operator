@@ -20,6 +20,7 @@ records which one in `status.destinationCategory`.
 | File | Category | `type` | `destinationTypeName` |
 |------|----------|--------|-----------------------|
 | `http-alert-destination.yaml` | alert | `http` | |
+| `http-alert-destination-headers-from.yaml` | alert | `http` | |
 | `email-alert-destination.yaml` | alert | `email` | |
 | `pipeline-custom-destination.yaml` | pipeline | `http` | `custom` |
 | `pipeline-openobserve-destination.yaml` | pipeline | `http` | `openobserve` |
@@ -59,6 +60,20 @@ The alert examples all notify `webhook-alert-dest` from
 | `dynatrace` | `json` | `Authorization` header starting with `Api-Token ` |
 | `newrelic` | `json` | `Api-Key` header |
 | `custom` | `json` or `nestedevent` | |
+
+## Header values from Secrets
+
+`http-alert-destination-headers-from.yaml` takes `Authorization` and
+`X-Api-Key` from a Secret it ships with. `headersFrom` is for `http`
+destinations only, and the Secret must be in the destination's namespace with
+the label `openobserve.ai/destination-headers=true`. A name must not repeat or
+also be in `headers`, in any letter case. The operator rereads the Secret at
+least every 5 minutes after a successful sync, and no later than the next
+resync, and writes the new value after a rotation; while syncs fail they are
+retried with the usual error backoff, so the rotation waits. Each value must be
+8 bytes to 8 KiB. The
+label is the only eligibility check, so label only Secrets made for
+destination headers.
 
 ## Notes
 

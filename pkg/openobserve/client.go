@@ -4206,7 +4206,8 @@ func (c *Client) ListAlertTemplates(ctx context.Context, org string) ([]AlertTem
 
 // IsNotFoundError checks if an error represents a 404 not found; a status page or domain 404 counts only once a list confirmed it.
 func IsNotFoundError(err error) bool {
-	if err == nil {
+	var cut *ReplyReadError
+	if err == nil || errors.As(err, &cut) {
 		return false
 	}
 	var statusErr *StatusPageAPIError
@@ -4228,7 +4229,8 @@ func IsFunctionInUse(err error) bool {
 
 // IsConflictError checks if error is a 409 conflict error
 func IsConflictError(err error) bool {
-	if err == nil {
+	var cut *ReplyReadError
+	if err == nil || errors.As(err, &cut) {
 		return false
 	}
 	// A typed temporary reply is never a conflict, whatever its text quotes; other refusals may word an in-use answer.
@@ -4270,6 +4272,9 @@ type DestinationResponse struct {
 
 // CreateDestination creates a new destination in OpenObserve
 func (c *Client) CreateDestination(ctx context.Context, org string, destination *o2operator.OpenObserveDestination) error {
+	if err := unresolvedHeadersFrom(destination); err != nil {
+		return err
+	}
 	jsonData, err := json.Marshal(destinationBody(destination, nil))
 	if err != nil {
 		return fmt.Errorf("failed to marshal destination request: %w", err)
@@ -4308,10 +4313,16 @@ func (c *Client) CreateDestination(ctx context.Context, org string, destination 
 
 // UpdateDestination replaces a destination, re-sending the server's values for fields the spec leaves unset
 func (c *Client) UpdateDestination(ctx context.Context, org, destinationName string, destination *o2operator.OpenObserveDestination) error {
+	if err := unresolvedHeadersFrom(destination); err != nil {
+		return err
+	}
 	// The PUT replaces the whole destination, so a UI-chosen format or prebuilt type is read back first.
 	current, err := c.GetDestinationByName(ctx, org, destinationName)
 	if err != nil {
 		return fmt.Errorf("failed to read destination before update: %w", err)
+	}
+	if err := CheckDestinationRead(destinationName, current); err != nil {
+		return err
 	}
 	jsonData, err := json.Marshal(destinationBody(destination, current))
 	if err != nil {
@@ -4345,6 +4356,14 @@ func (c *Client) UpdateDestination(ctx context.Context, org, destinationName str
 	}
 
 	return nil
+}
+
+// unresolvedHeadersFrom refuses a destination whose headersFrom was not moved into headers; the body has no place for references.
+func unresolvedHeadersFrom(destination *o2operator.OpenObserveDestination) error {
+	if len(destination.Spec.HeadersFrom) == 0 {
+		return nil
+	}
+	return fmt.Errorf("destination %s: spec.headersFrom must be resolved into spec.headers before it is sent; nothing was sent", destination.Spec.Name)
 }
 
 // destinationEdition is err as EnterpriseRequired when the edition refuses the destination, as open source refuses pipeline ones.

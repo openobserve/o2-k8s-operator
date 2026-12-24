@@ -103,6 +103,11 @@ condition (`kubectl describe`).
 | `DowntimeStarted` | A started downtime lets only its end change; delete and recreate the resource to change more |
 | `PatternInUse` on a RegexPattern being deleted | A stream field still uses it; delete its StreamPatternAssociations first (retried every 30s) |
 | `StreamNotFound` (association) | Create the stream with a `Stream` or ingest into it; retried every 30s |
+| `SecretError` (Destination) | A `headersFrom` Secret is missing, could not be read, lacks the key or the label `openobserve.ai/destination-headers=true`, or the value is shorter than 8 bytes, not UTF-8, over 8 KiB, holds a control character, or, for a pipeline destination's required header, lacks the `Authorization` prefix a `splunk`, `dynatrace` or `openobserve` destination needs or holds no credential (only spaces, or nothing after the prefix); nothing is sent; retried every 30s |
+| `headersFrom[i].name ... repeats` / `is in both headers ... and headersFrom` | Header names are case-insensitive: set each header once, in `headers` or `headersFrom` |
+| `OpenObserve refused the request (status N); the reply is not kept, since the destination's headers come from Secrets` | A Destination with `headersFrom` failed, and its reply text is never kept because it may echo a header value; read the reason (`CreateFailed`, `UpdateFailed`, `CheckFailed`, `DeleteFailed`) and status, and the OpenObserve server's logs |
+| `OpenObserve's read of the destination returned another destination, none, or an incomplete one` | The read an update keeps unset fields from was not this destination, or had no type, and nothing was written; check the server and any proxy in front of it (retried with backoff) |
+| `headersFrom is only for http destinations` | Email and SNS destinations send no headers; remove `headersFrom` |
 | `SecretError` (OncallTeam) | A person's `emailFrom` Secret or key is missing in the team's namespace |
 | `Refused` (on-call) | OpenObserve's message says why: a member who is not a user, a rotation a policy still names, a path another rule claims |
 | `SecretNotOwned` (IncidentIntegration) | `tokenSecretRef` names a Secret the operator did not create, or it was replaced by one before the write; name a new Secret |

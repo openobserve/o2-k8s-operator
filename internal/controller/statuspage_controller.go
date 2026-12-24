@@ -1151,7 +1151,8 @@ func withoutReply(err error) error {
 	}
 	var fixed *openobserve.StatusPageAPIError
 	var redacted *redactedError
-	if stderrors.As(err, &fixed) || stderrors.As(err, &redacted) {
+	var dropped *openobserve.ReplyDroppedError
+	if stderrors.As(err, &fixed) || stderrors.As(err, &redacted) || stderrors.As(err, &dropped) {
 		return err
 	}
 	// A refused redirect's text names the Location the server chose, which may carry tokens.

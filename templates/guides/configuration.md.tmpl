@@ -96,7 +96,12 @@ page is read every 15 minutes too. A `StatusPage` with `passwordSecretRef`
 that is synced or blocked on its Secret rereads it every 2 minutes whatever
 `RESYNC_INTERVAL_SECONDS` is, so a rotated password reaches OpenObserve within
 about 2 minutes even with resync off; a page whose last sync failed retries
-with backoff instead, and the drift resync still comes when it is due. A `PrometheusRuleBinding` resyncs on its own interval.
+with backoff instead, and the drift resync still comes when it is due. A
+`Destination` with `headersFrom` likewise rereads its Secrets and the server's
+headers within 5 minutes of its last successful sync whatever
+`RESYNC_INTERVAL_SECONDS` is, even `0`, and writes it when they differ, so it
+also undoes header changes made on the server; a failed sync retries with
+backoff. A `PrometheusRuleBinding` resyncs on its own interval.
 
 ### Organization lookups
 
