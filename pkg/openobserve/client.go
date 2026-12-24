@@ -421,6 +421,13 @@ func (c *Client) doRequest(ctx context.Context, req *http.Request) (*http.Respon
 		return resp, err
 	}
 	resp.Body = &releaseBody{ReadCloser: resp.Body, release: release}
+	// Every reply is read whole here, so one cut short fails even where the caller checks only the status or decodes one value.
+	body, err := readReply(resp)
+	_ = resp.Body.Close()
+	if err != nil {
+		return nil, err
+	}
+	resp.Body = io.NopCloser(bytes.NewReader(body))
 	return resp, nil
 }
 
@@ -473,11 +480,14 @@ func (c *Client) doWithRetry(ctx context.Context, req *http.Request) (*http.Resp
 			return resp, nil
 		}
 
-		body, readErr := io.ReadAll(resp.Body)
+		body, readErr := readReply(resp)
 		_ = resp.Body.Close()
+		if readErr != nil {
+			return nil, readErr
+		}
 		resp.Body = io.NopCloser(bytes.NewReader(body))
 		// A 429 from a login lockout must not be retried: resending bad credentials extends the lockout.
-		if readErr != nil || !strings.Contains(string(body), "rate_limit_exceeded") {
+		if !strings.Contains(string(body), "rate_limit_exceeded") {
 			return resp, nil
 		}
 		delay, ok := retryDelay(resp.Header, attempt)
@@ -529,10 +539,12 @@ func (b *limitedBody) Read(p []byte) (int, error) {
 	if b.remaining <= 0 {
 		// One more byte decides between a body of exactly the limit and an oversized one.
 		var probe [1]byte
-		if n, _ := b.ReadCloser.Read(probe[:]); n > 0 {
+		n, err := b.ReadCloser.Read(probe[:])
+		if n > 0 {
 			return 0, ErrResponseTooLarge
 		}
-		return 0, io.EOF
+		// The probe's error is the body's: a connection closed early is io.ErrUnexpectedEOF, not a clean end.
+		return 0, err
 	}
 	if int64(len(p)) > b.remaining {
 		p = p[:b.remaining]
@@ -645,13 +657,13 @@ func (c *Client) CreateAlert(ctx context.Context, org string, alert *o2operator.
 	}
 	defer resp.Body.Close()
 
-	respBody, readErr := io.ReadAll(resp.Body)
+	respBody, readErr := readReply(resp)
 	if readErr != nil {
 		return nil, fmt.Errorf("failed to read response: %w", readErr)
 	}
 
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("API error (status %d): %s", resp.StatusCode, string(respBody))
+		return nil, apiErrorf(resp.StatusCode, "API error (status %d): %s", resp.StatusCode, string(respBody))
 	}
 
 	var alertResp AlertResponse
@@ -684,12 +696,12 @@ func (c *Client) CreateAlertRaw(ctx context.Context, org, folderID string, rawJS
 	}
 	defer resp.Body.Close()
 
-	respBody, readErr := io.ReadAll(resp.Body)
+	respBody, readErr := readReply(resp)
 	if readErr != nil {
 		return nil, fmt.Errorf("failed to read response: %w", readErr)
 	}
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("API error (status %d): %s", resp.StatusCode, string(respBody))
+		return nil, apiErrorf(resp.StatusCode, "API error (status %d): %s", resp.StatusCode, string(respBody))
 	}
 
 	var alertResp AlertResponse
@@ -843,6 +855,7 @@ func toJSONMap(v interface{}) (map[string]interface{}, error) {
 func (c *Client) FindAlertFolder(ctx context.Context, org, alertID, knownFolderID string) (string, error) {
 	match := func(a AlertListItem) bool { return a.AlertID == alertID }
 	searched := ""
+	var knownErr error
 	if knownFolderID != "" {
 		found, err := c.findAlertIn(org, knownFolderID, match)
 		if found != nil {
@@ -852,8 +865,13 @@ func (c *Client) FindAlertFolder(ctx context.Context, org, alertID, knownFolderI
 		if err == nil {
 			searched = knownFolderID
 		}
+		knownErr = err
 	}
 	found, err := c.findAlertAnywhere(ctx, org, searched, match)
+	if err == nil && found == nil && knownErr != nil && IsTemporary(knownErr) {
+		// The scan may not list the known folder, such as the built-in default one, so its failure still stands.
+		return "", knownErr
+	}
 	if err != nil || found == nil {
 		return "", err
 	}
@@ -891,8 +909,13 @@ func (c *Client) findAlertAnywhere(ctx context.Context, org, skipFolderID string
 		return found, nil
 	}
 	folders, err := c.ListFolders(ctx, org, "alerts")
+	if err == nil && len(folders) == 0 && orgErr != nil && IsTemporary(orgErr) {
+		// No folder to scan covers the org-wide list that failed, so that failure is the answer.
+		return nil, orgErr
+	}
 	if err != nil {
-		if orgErr != nil {
+		// A failure a retry may get past is kept over a refusal, so the caller retries instead of giving up.
+		if orgErr != nil && !IsTemporary(err) {
 			return nil, orgErr
 		}
 		return nil, err
@@ -904,7 +927,7 @@ func (c *Client) findAlertAnywhere(ctx context.Context, org, skipFolderID string
 		}
 		hit, err := c.findAlertIn(org, f.FolderID, match)
 		if err != nil {
-			if scanErr == nil {
+			if scanErr == nil || (IsTemporary(err) && !IsTemporary(scanErr)) {
 				scanErr = fmt.Errorf("listing alert folder %q: %w", f.FolderID, err)
 			}
 			continue
@@ -943,8 +966,11 @@ func (c *Client) DeleteAlertWithFolder(ctx context.Context, org, alertID, folder
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 && resp.StatusCode != 404 {
-		respBody, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("API error (status %d): %s", resp.StatusCode, string(respBody))
+		respBody, readErr := readReply(resp)
+		if readErr != nil {
+			return readErr
+		}
+		return apiErrorf(resp.StatusCode, "API error (status %d): %s", resp.StatusCode, string(respBody))
 	}
 
 	return nil
@@ -971,8 +997,11 @@ func (c *Client) GetAlert(org, alertID string) (*AlertResponse, error) {
 	}
 
 	if resp.StatusCode >= 400 {
-		respBody, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("API error (status %d): %s", resp.StatusCode, string(respBody))
+		respBody, readErr := readReply(resp)
+		if readErr != nil {
+			return nil, readErr
+		}
+		return nil, apiErrorf(resp.StatusCode, "API error (status %d): %s", resp.StatusCode, string(respBody))
 	}
 
 	var alertResp AlertResponse
@@ -1016,8 +1045,11 @@ func (c *Client) ListAlertsWithFolder(org, folder string) (*AlertListResponse, e
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
-		respBody, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("API error (status %d): %s", resp.StatusCode, string(respBody))
+		respBody, readErr := readReply(resp)
+		if readErr != nil {
+			return nil, readErr
+		}
+		return nil, apiErrorf(resp.StatusCode, "API error (status %d): %s", resp.StatusCode, string(respBody))
 	}
 
 	var listResp AlertListResponse
@@ -1069,8 +1101,11 @@ func (c *Client) CheckAlertExists(ctx context.Context, org, alertID, folderID st
 	}
 
 	// For any other status, return an error
-	body, _ := io.ReadAll(resp.Body)
-	return false, fmt.Errorf("unexpected status code %d: %s", resp.StatusCode, string(body))
+	body, readErr := readReply(resp)
+	if readErr != nil {
+		return false, readErr
+	}
+	return false, apiErrorf(resp.StatusCode, "unexpected status code %d: %s", resp.StatusCode, string(body))
 }
 
 // ToggleAlertEnabled enables or disables an alert using the dedicated endpoint
@@ -1099,12 +1134,15 @@ func (c *Client) ToggleAlertEnabled(ctx context.Context, org, alertID string, en
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
-		body, _ := io.ReadAll(resp.Body)
+		body, readErr := readReply(resp)
+		if readErr != nil {
+			return readErr
+		}
 		action := "enable"
 		if !enabled {
 			action = "disable"
 		}
-		return fmt.Errorf("failed to %s alert (status %d): %s", action, resp.StatusCode, string(body))
+		return apiErrorf(resp.StatusCode, "failed to %s alert (status %d): %s", action, resp.StatusCode, string(body))
 	}
 
 	return nil
@@ -1172,8 +1210,11 @@ func (c *Client) ListDestinations(org string) ([]DestinationTemplate, error) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
-		respBody, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("API error (status %d): %s", resp.StatusCode, string(respBody))
+		respBody, readErr := readReply(resp)
+		if readErr != nil {
+			return nil, readErr
+		}
+		return nil, apiErrorf(resp.StatusCode, "API error (status %d): %s", resp.StatusCode, string(respBody))
 	}
 
 	var destinations []DestinationTemplate
@@ -1284,8 +1325,11 @@ func (c *Client) GetStream(org, streamName, streamType string) (*Stream, error) 
 		}
 
 		if resp.StatusCode >= 400 {
-			respBody, _ := io.ReadAll(resp.Body)
-			return nil, fmt.Errorf("API error (status %d): %s", resp.StatusCode, string(respBody))
+			respBody, readErr := readReply(resp)
+			if readErr != nil {
+				return nil, readErr
+			}
+			return nil, apiErrorf(resp.StatusCode, "API error (status %d): %s", resp.StatusCode, string(respBody))
 		}
 
 		var stream Stream
@@ -1331,9 +1375,12 @@ func (c *Client) ListStreams(org, streamType string) ([]Stream, error) {
 	c.Log.V(1).Info("ListStreams response", "statusCode", resp.StatusCode)
 
 	if resp.StatusCode >= 400 {
-		respBody, _ := io.ReadAll(resp.Body)
+		respBody, readErr := readReply(resp)
+		if readErr != nil {
+			return nil, readErr
+		}
 		c.Log.V(1).Info("ListStreams error response", "statusCode", resp.StatusCode, "body", string(respBody))
-		return nil, fmt.Errorf("API error (status %d): %s", resp.StatusCode, string(respBody))
+		return nil, apiErrorf(resp.StatusCode, "API error (status %d): %s", resp.StatusCode, string(respBody))
 	}
 
 	// The /api/{org_id}/streams endpoint returns: {"list": [...], "total": N}
@@ -1353,7 +1400,7 @@ func (c *Client) ListStreams(org, streamType string) ([]Stream, error) {
 		Total int `json:"total"`
 	}
 
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := readReply(resp)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read response: %w", err)
 	}
@@ -1439,8 +1486,11 @@ func (c *Client) ListFolders(ctx context.Context, org, folderType string) ([]Fol
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
-		respBody, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("API error (status %d): %s", resp.StatusCode, string(respBody))
+		respBody, readErr := readReply(resp)
+		if readErr != nil {
+			return nil, readErr
+		}
+		return nil, apiErrorf(resp.StatusCode, "API error (status %d): %s", resp.StatusCode, string(respBody))
 	}
 
 	var folderList FolderListResponse
@@ -1472,8 +1522,11 @@ func (c *Client) GetFolderByName(ctx context.Context, org, folderType, folderNam
 	}
 
 	if resp.StatusCode >= 400 {
-		respBody, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("API error (status %d): %s", resp.StatusCode, string(respBody))
+		respBody, readErr := readReply(resp)
+		if readErr != nil {
+			return nil, readErr
+		}
+		return nil, apiErrorf(resp.StatusCode, "API error (status %d): %s", resp.StatusCode, string(respBody))
 	}
 
 	var folder FolderResponse
@@ -1505,8 +1558,11 @@ func (c *Client) GetFolderByID(ctx context.Context, org, folderType, folderID st
 	}
 
 	if resp.StatusCode >= 400 {
-		respBody, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("API error (status %d): %s", resp.StatusCode, string(respBody))
+		respBody, readErr := readReply(resp)
+		if readErr != nil {
+			return nil, readErr
+		}
+		return nil, apiErrorf(resp.StatusCode, "API error (status %d): %s", resp.StatusCode, string(respBody))
 	}
 
 	var folder FolderResponse
@@ -1544,8 +1600,11 @@ func (c *Client) CreateFolder(ctx context.Context, org, folderType, name, descri
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
-		respBody, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("API error (status %d): %s", resp.StatusCode, string(respBody))
+		respBody, readErr := readReply(resp)
+		if readErr != nil {
+			return nil, readErr
+		}
+		return nil, apiErrorf(resp.StatusCode, "API error (status %d): %s", resp.StatusCode, string(respBody))
 	}
 
 	var folder FolderResponse
@@ -1580,8 +1639,11 @@ func (c *Client) UpdateFolder(ctx context.Context, org, folderType, folderID, na
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
-		respBody, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("API error (status %d): %s", resp.StatusCode, string(respBody))
+		respBody, readErr := readReply(resp)
+		if readErr != nil {
+			return readErr
+		}
+		return apiErrorf(resp.StatusCode, "API error (status %d): %s", resp.StatusCode, string(respBody))
 	}
 
 	return nil
@@ -1603,8 +1665,11 @@ func (c *Client) DeleteFolder(ctx context.Context, org, folderType, folderID str
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 && resp.StatusCode != 404 {
-		respBody, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("API error (status %d): %s", resp.StatusCode, string(respBody))
+		respBody, readErr := readReply(resp)
+		if readErr != nil {
+			return readErr
+		}
+		return apiErrorf(resp.StatusCode, "API error (status %d): %s", resp.StatusCode, string(respBody))
 	}
 
 	return nil
@@ -1636,8 +1701,11 @@ func (c *Client) GetOrCreateFolder(org, folderType, folderName string) (string, 
 
 	if resp.StatusCode != 200 {
 		// Creating on a failed lookup would make a second folder with the same name.
-		respBody, _ := io.ReadAll(resp.Body)
-		return "", fmt.Errorf("failed to list folders (status %d): %s", resp.StatusCode, string(respBody))
+		respBody, readErr := readReply(resp)
+		if readErr != nil {
+			return "", readErr
+		}
+		return "", apiErrorf(resp.StatusCode, "failed to list folders (status %d): %s", resp.StatusCode, string(respBody))
 	}
 	{
 		var folderList FolderListResponse
@@ -1682,8 +1750,11 @@ func (c *Client) GetOrCreateFolder(org, folderType, folderName string) (string, 
 	defer createResp.Body.Close()
 
 	if createResp.StatusCode >= 400 {
-		respBody, _ := io.ReadAll(createResp.Body)
-		return "", fmt.Errorf("failed to create folder (status %d): %s", createResp.StatusCode, string(respBody))
+		respBody, readErr := readReply(createResp)
+		if readErr != nil {
+			return "", readErr
+		}
+		return "", apiErrorf(createResp.StatusCode, "failed to create folder (status %d): %s", createResp.StatusCode, string(respBody))
 	}
 
 	var folderResp FolderResponse
@@ -1700,7 +1771,9 @@ func (c *Client) ValidateConnection(org string) error {
 	ctx := c.context()
 	// build_type is informational only: every resource the operator manages exists on all builds.
 	if configInfo, err := c.GetConfigInfoForOrg(ctx, org); err != nil {
-		c.Log.V(1).Info("Could not read OpenObserve config, continuing", "error", err.Error())
+		// Fixed fields only: a refused redirect's error names the Location the server chose, which may carry tokens.
+		c.Log.V(1).Info("Could not read OpenObserve config, continuing", "status", HTTPStatus(err), "redirected", errors.Is(err, ErrRedirect),
+			"temporary", IsTemporary(err))
 	} else {
 		c.Log.Info("Connected to OpenObserve", "endpoint", CanonicalEndpoint(c.BaseURL), "build_type", configInfo.BuildType)
 	}
@@ -1719,7 +1792,7 @@ func (c *Client) ValidateConnection(org string) error {
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := readReply(resp)
 	if err != nil {
 		return fmt.Errorf("failed to read response: %w", err)
 	}
@@ -1729,9 +1802,15 @@ func (c *Client) ValidateConnection(org string) error {
 		return fmt.Errorf("authentication failed: invalid credentials")
 	}
 
+	// In status page proxy mode every host outside the app and operational host lists, IP literals and localhost is a page domain.
+	if resp.StatusCode == http.StatusNotFound && strings.Contains(string(body), "isn't connected to a status page") {
+		return apiErrorf(resp.StatusCode, "the server answered %s as a custom status page domain, not its API (status 404): point the "+
+			"Config at the server's own URL, or add %s to ZO_STATUS_PAGE_DOMAIN_APP_HOSTS (or ZO_STATUS_PAGE_DOMAIN_OPERATIONAL_HOSTS) "+
+			"on the server", req.URL.Host, req.URL.Hostname())
+	}
 	if resp.StatusCode >= 400 {
 		c.Log.Info("API error", "status", resp.StatusCode, "response", string(body))
-		return fmt.Errorf("API error (status %d): %s", resp.StatusCode, string(body))
+		return apiErrorf(resp.StatusCode, "API error (status %d): %s", resp.StatusCode, string(body))
 	}
 
 	// A proxy's HTML sign-in page also answers 200, so only the organization list envelope proves the API answered.
@@ -1797,8 +1876,11 @@ func (c *Client) fetchConfig(ctx context.Context, url string) (*ConfigInfo, int,
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
-		respBody, _ := io.ReadAll(resp.Body)
-		return nil, resp.StatusCode, fmt.Errorf("failed to get config (status %d): %s", resp.StatusCode, string(respBody))
+		respBody, readErr := readReply(resp)
+		if readErr != nil {
+			return nil, 0, readErr
+		}
+		return nil, resp.StatusCode, apiErrorf(resp.StatusCode, "failed to get config (status %d): %s", resp.StatusCode, string(respBody))
 	}
 
 	var configInfo ConfigInfo
@@ -2369,13 +2451,13 @@ func (c *Client) CreatePipeline(ctx context.Context, org string, pipeline *o2ope
 	}
 	defer resp.Body.Close()
 
-	respBody, readErr := io.ReadAll(resp.Body)
+	respBody, readErr := readReply(resp)
 	if readErr != nil {
 		return nil, fmt.Errorf("failed to read response: %w", readErr)
 	}
 
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("API error (status %d): %s", resp.StatusCode, string(respBody))
+		return nil, apiErrorf(resp.StatusCode, "API error (status %d): %s", resp.StatusCode, string(respBody))
 	}
 
 	// API returns empty JSON {} with no ID, so we just return success
@@ -2412,8 +2494,11 @@ func (c *Client) UpdatePipeline(ctx context.Context, org, pipelineID string, ver
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
-		respBody, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("API error (status %d): %s", resp.StatusCode, string(respBody))
+		respBody, readErr := readReply(resp)
+		if readErr != nil {
+			return readErr
+		}
+		return apiErrorf(resp.StatusCode, "API error (status %d): %s", resp.StatusCode, string(respBody))
 	}
 
 	return nil
@@ -2436,8 +2521,11 @@ func (c *Client) DeletePipeline(ctx context.Context, org, pipelineID string) err
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 && resp.StatusCode != 404 {
-		respBody, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("API error (status %d): %s", resp.StatusCode, string(respBody))
+		respBody, readErr := readReply(resp)
+		if readErr != nil {
+			return readErr
+		}
+		return apiErrorf(resp.StatusCode, "API error (status %d): %s", resp.StatusCode, string(respBody))
 	}
 
 	return nil
@@ -2461,8 +2549,11 @@ func (c *Client) DeletePipelineByName(org, pipelineName string) error {
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 && resp.StatusCode != 404 {
-		respBody, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("API error (status %d): %s", resp.StatusCode, string(respBody))
+		respBody, readErr := readReply(resp)
+		if readErr != nil {
+			return readErr
+		}
+		return apiErrorf(resp.StatusCode, "API error (status %d): %s", resp.StatusCode, string(respBody))
 	}
 
 	return nil
@@ -2484,13 +2575,13 @@ func (c *Client) ListPipelines(ctx context.Context, org string) (*PipelineListRe
 	}
 	defer resp.Body.Close()
 
-	respBody, readErr := io.ReadAll(resp.Body)
+	respBody, readErr := readReply(resp)
 	if readErr != nil {
 		return nil, fmt.Errorf("failed to read response: %w", readErr)
 	}
 
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("API error (status %d): %s", resp.StatusCode, string(respBody))
+		return nil, apiErrorf(resp.StatusCode, "API error (status %d): %s", resp.StatusCode, string(respBody))
 	}
 
 	var listResp PipelineListResponse
@@ -2517,13 +2608,13 @@ func (c *Client) ListPipelinesByStream(org string) (*PipelineStreamListResponse,
 	}
 	defer resp.Body.Close()
 
-	respBody, readErr := io.ReadAll(resp.Body)
+	respBody, readErr := readReply(resp)
 	if readErr != nil {
 		return nil, fmt.Errorf("failed to read response: %w", readErr)
 	}
 
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("API error (status %d): %s", resp.StatusCode, string(respBody))
+		return nil, apiErrorf(resp.StatusCode, "API error (status %d): %s", resp.StatusCode, string(respBody))
 	}
 
 	var listResp PipelineStreamListResponse
@@ -2550,13 +2641,13 @@ func (c *Client) GetStreamsInUseByPipelines(ctx context.Context, org string) (*P
 	}
 	defer resp.Body.Close()
 
-	respBody, readErr := io.ReadAll(resp.Body)
+	respBody, readErr := readReply(resp)
 	if readErr != nil {
 		return nil, fmt.Errorf("failed to read response: %w", readErr)
 	}
 
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("API error (status %d): %s", resp.StatusCode, string(respBody))
+		return nil, apiErrorf(resp.StatusCode, "API error (status %d): %s", resp.StatusCode, string(respBody))
 	}
 
 	var listResp PipelineStreamsInUseResponse
@@ -2583,13 +2674,13 @@ func (c *Client) ListFunctions(ctx context.Context, org string) (*FunctionsListR
 	}
 	defer resp.Body.Close()
 
-	respBody, readErr := io.ReadAll(resp.Body)
+	respBody, readErr := readReply(resp)
 	if readErr != nil {
 		return nil, fmt.Errorf("failed to read response: %w", readErr)
 	}
 
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("API error (status %d): %s", resp.StatusCode, string(respBody))
+		return nil, apiErrorf(resp.StatusCode, "API error (status %d): %s", resp.StatusCode, string(respBody))
 	}
 
 	var listResp FunctionsListResponse
@@ -2616,13 +2707,13 @@ func (c *Client) ListPipelineDestinations(ctx context.Context, org string) ([]Pi
 	}
 	defer resp.Body.Close()
 
-	respBody, readErr := io.ReadAll(resp.Body)
+	respBody, readErr := readReply(resp)
 	if readErr != nil {
 		return nil, fmt.Errorf("failed to read response: %w", readErr)
 	}
 
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("API error (status %d): %s", resp.StatusCode, string(respBody))
+		return nil, apiErrorf(resp.StatusCode, "API error (status %d): %s", resp.StatusCode, string(respBody))
 	}
 
 	var destinations []PipelineDestination
@@ -2649,13 +2740,13 @@ func (c *Client) ListOrganizations(ctx context.Context) (*OrganizationsResponse,
 	}
 	defer resp.Body.Close()
 
-	respBody, readErr := io.ReadAll(resp.Body)
+	respBody, readErr := readReply(resp)
 	if readErr != nil {
 		return nil, fmt.Errorf("failed to read response: %w", readErr)
 	}
 
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("API error (status %d): %s", resp.StatusCode, string(respBody))
+		return nil, apiErrorf(resp.StatusCode, "API error (status %d): %s", resp.StatusCode, string(respBody))
 	}
 
 	var orgsResp OrganizationsResponse
@@ -2694,13 +2785,13 @@ func (c *Client) CreateOrganization(ctx context.Context, name, identifier string
 	}
 	defer resp.Body.Close()
 
-	respBody, readErr := io.ReadAll(resp.Body)
+	respBody, readErr := readReply(resp)
 	if readErr != nil {
 		return nil, fmt.Errorf("failed to read response: %w", readErr)
 	}
 
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("API error (status %d): %s", resp.StatusCode, string(respBody))
+		return nil, apiErrorf(resp.StatusCode, "API error (status %d): %s", resp.StatusCode, string(respBody))
 	}
 
 	var org Organization
@@ -2754,13 +2845,13 @@ func (c *Client) GetOrganizationSummary(ctx context.Context, org string) (*Organ
 	}
 	defer resp.Body.Close()
 
-	respBody, readErr := io.ReadAll(resp.Body)
+	respBody, readErr := readReply(resp)
 	if readErr != nil {
 		return nil, fmt.Errorf("failed to read response: %w", readErr)
 	}
 
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("API error (status %d): %s", resp.StatusCode, string(respBody))
+		return nil, apiErrorf(resp.StatusCode, "API error (status %d): %s", resp.StatusCode, string(respBody))
 	}
 
 	var summary OrganizationSummary
@@ -2849,8 +2940,11 @@ func (c *Client) GetPipeline(org, pipelineID string) (*PipelineResponse, error) 
 	}
 
 	if resp.StatusCode >= 400 {
-		respBody, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("API error (status %d): %s", resp.StatusCode, string(respBody))
+		respBody, readErr := readReply(resp)
+		if readErr != nil {
+			return nil, readErr
+		}
+		return nil, apiErrorf(resp.StatusCode, "API error (status %d): %s", resp.StatusCode, string(respBody))
 	}
 
 	var pipelineResp PipelineResponse
@@ -3549,8 +3643,11 @@ func (c *Client) GetFunctionByName(ctx context.Context, org, functionName string
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("failed to list functions: status %d, body: %s", resp.StatusCode, string(body))
+		body, readErr := readReply(resp)
+		if readErr != nil {
+			return nil, readErr
+		}
+		return nil, apiErrorf(resp.StatusCode, "failed to list functions: status %d, body: %s", resp.StatusCode, string(body))
 	}
 
 	var listResp FunctionListResponse
@@ -3594,7 +3691,10 @@ func (c *Client) CreateFunction(ctx context.Context, org string, function *o2ope
 	}
 	defer resp.Body.Close()
 
-	body, _ := io.ReadAll(resp.Body)
+	body, readErr := readReply(resp)
+	if readErr != nil {
+		return readErr
+	}
 
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
 		// Check if function already exists
@@ -3606,7 +3706,7 @@ func (c *Client) CreateFunction(ctx context.Context, org string, function *o2ope
 			c.Log.Info("Function already exists, will update instead", "functionName", function.Spec.Name)
 			return nil
 		}
-		return fmt.Errorf("failed to create function: status %d, body: %s", resp.StatusCode, string(body))
+		return apiErrorf(resp.StatusCode, "failed to create function: status %d, body: %s", resp.StatusCode, string(body))
 	}
 
 	c.Log.Info("Function created successfully", "functionName", function.Spec.Name)
@@ -3640,8 +3740,11 @@ func (c *Client) UpdateFunction(ctx context.Context, org, functionName string, f
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("failed to update function: status %d, body: %s", resp.StatusCode, string(body))
+		body, readErr := readReply(resp)
+		if readErr != nil {
+			return readErr
+		}
+		return apiErrorf(resp.StatusCode, "failed to update function: status %d, body: %s", resp.StatusCode, string(body))
 	}
 
 	c.Log.Info("Function updated successfully", "functionName", functionName)
@@ -3671,14 +3774,17 @@ func (c *Client) DeleteFunctionWithForce(ctx context.Context, org, functionName 
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
-		body, _ := io.ReadAll(resp.Body)
+		body, readErr := readReply(resp)
+		if readErr != nil {
+			return readErr
+		}
 		// Parse error response to provide better error messages
 		if resp.StatusCode == http.StatusConflict {
-			return fmt.Errorf("function has dependencies: status %d, body: %s", resp.StatusCode, string(body))
+			return apiErrorf(resp.StatusCode, "function has dependencies: status %d, body: %s", resp.StatusCode, string(body))
 		} else if resp.StatusCode == http.StatusBadRequest && strings.Contains(string(body), "associated with streams") {
-			return fmt.Errorf("function is associated with streams: status %d, body: %s", resp.StatusCode, string(body))
+			return apiErrorf(resp.StatusCode, "function is associated with streams: status %d, body: %s", resp.StatusCode, string(body))
 		}
-		return fmt.Errorf("failed to delete function: status %d, body: %s", resp.StatusCode, string(body))
+		return apiErrorf(resp.StatusCode, "failed to delete function: status %d, body: %s", resp.StatusCode, string(body))
 	}
 
 	c.Log.Info("Function deleted successfully", "functionName", functionName, "force", force)
@@ -3701,8 +3807,11 @@ func (c *Client) GetFunctionDependencies(ctx context.Context, org, functionName 
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("failed to get function dependencies: status %d, body: %s", resp.StatusCode, string(body))
+		body, readErr := readReply(resp)
+		if readErr != nil {
+			return nil, readErr
+		}
+		return nil, apiErrorf(resp.StatusCode, "failed to get function dependencies: status %d, body: %s", resp.StatusCode, string(body))
 	}
 
 	var depResp FunctionDependencyResponse
@@ -3748,7 +3857,7 @@ func (c *Client) TestFunctionWithType(ctx context.Context, org, functionCode str
 	}
 	defer resp.Body.Close()
 
-	body, readErr := io.ReadAll(resp.Body)
+	body, readErr := readReply(resp)
 	if readErr != nil {
 		return "", fmt.Errorf("failed to read response: %w", readErr)
 	}
@@ -3757,7 +3866,7 @@ func (c *Client) TestFunctionWithType(ctx context.Context, org, functionCode str
 		return "", fmt.Errorf("%w: status %d, body: %s", ErrFunctionTestUnavailable, resp.StatusCode, string(body))
 	}
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("function test failed: status %d, body: %s", resp.StatusCode, string(body))
+		return "", apiErrorf(resp.StatusCode, "function test failed: status %d, body: %s", resp.StatusCode, string(body))
 	}
 
 	var testResp FunctionTestResponse
@@ -3824,9 +3933,12 @@ func (c *Client) CreateTemplateRaw(ctx context.Context, org string, rawJSON []by
 		return fmt.Errorf("failed to send request: %w", err)
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(resp.Body)
+	body, readErr := readReply(resp)
+	if readErr != nil {
+		return readErr
+	}
 	if resp.StatusCode >= 400 {
-		return fmt.Errorf("API error (status %d): %s", resp.StatusCode, string(body))
+		return apiErrorf(resp.StatusCode, "API error (status %d): %s", resp.StatusCode, string(body))
 	}
 	return nil
 }
@@ -3844,9 +3956,12 @@ func (c *Client) CreateDestinationRaw(ctx context.Context, org string, rawJSON [
 		return fmt.Errorf("failed to send request: %w", err)
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(resp.Body)
+	body, readErr := readReply(resp)
+	if readErr != nil {
+		return readErr
+	}
 	if resp.StatusCode >= 400 {
-		return fmt.Errorf("API error (status %d): %s", resp.StatusCode, string(body))
+		return apiErrorf(resp.StatusCode, "API error (status %d): %s", resp.StatusCode, string(body))
 	}
 	return nil
 }
@@ -3864,9 +3979,12 @@ func (c *Client) CreatePipelineRaw(ctx context.Context, org string, rawJSON []by
 		return fmt.Errorf("failed to send request: %w", err)
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(resp.Body)
+	body, readErr := readReply(resp)
+	if readErr != nil {
+		return readErr
+	}
 	if resp.StatusCode >= 400 {
-		return fmt.Errorf("API error (status %d): %s", resp.StatusCode, string(body))
+		return apiErrorf(resp.StatusCode, "API error (status %d): %s", resp.StatusCode, string(body))
 	}
 	return nil
 }
@@ -3884,9 +4002,12 @@ func (c *Client) CreateFunctionRaw(ctx context.Context, org string, rawJSON []by
 		return fmt.Errorf("failed to send request: %w", err)
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(resp.Body)
+	body, readErr := readReply(resp)
+	if readErr != nil {
+		return readErr
+	}
 	if resp.StatusCode >= 400 {
-		return fmt.Errorf("API error (status %d): %s", resp.StatusCode, string(body))
+		return apiErrorf(resp.StatusCode, "API error (status %d): %s", resp.StatusCode, string(body))
 	}
 	return nil
 }
@@ -3925,13 +4046,13 @@ func (c *Client) CreateAlertTemplate(ctx context.Context, org string, alertTempl
 	}
 	defer resp.Body.Close()
 
-	respBody, readErr := io.ReadAll(resp.Body)
+	respBody, readErr := readReply(resp)
 	if readErr != nil {
 		return nil, fmt.Errorf("failed to read response: %w", readErr)
 	}
 
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("API error (status %d): %s", resp.StatusCode, string(respBody))
+		return nil, apiErrorf(resp.StatusCode, "API error (status %d): %s", resp.StatusCode, string(respBody))
 	}
 
 	var templateResp AlertTemplateResponse
@@ -3978,8 +4099,11 @@ func (c *Client) UpdateAlertTemplate(ctx context.Context, org, templateName stri
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
-		respBody, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("API error (status %d): %s", resp.StatusCode, string(respBody))
+		respBody, readErr := readReply(resp)
+		if readErr != nil {
+			return readErr
+		}
+		return apiErrorf(resp.StatusCode, "API error (status %d): %s", resp.StatusCode, string(respBody))
 	}
 
 	return nil
@@ -4002,8 +4126,11 @@ func (c *Client) DeleteAlertTemplate(ctx context.Context, org, templateName stri
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 && resp.StatusCode != 404 {
-		respBody, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("API error (status %d): %s", resp.StatusCode, string(respBody))
+		respBody, readErr := readReply(resp)
+		if readErr != nil {
+			return readErr
+		}
+		return apiErrorf(resp.StatusCode, "API error (status %d): %s", resp.StatusCode, string(respBody))
 	}
 
 	return nil
@@ -4030,8 +4157,11 @@ func (c *Client) GetAlertTemplateByName(ctx context.Context, org, templateName s
 	}
 
 	if resp.StatusCode >= 400 {
-		respBody, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("API error (status %d): %s", resp.StatusCode, string(respBody))
+		respBody, readErr := readReply(resp)
+		if readErr != nil {
+			return nil, readErr
+		}
+		return nil, apiErrorf(resp.StatusCode, "API error (status %d): %s", resp.StatusCode, string(respBody))
 	}
 
 	var template AlertTemplate
@@ -4059,8 +4189,11 @@ func (c *Client) ListAlertTemplates(ctx context.Context, org string) ([]AlertTem
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
-		respBody, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("API error (status %d): %s", resp.StatusCode, string(respBody))
+		respBody, readErr := readReply(resp)
+		if readErr != nil {
+			return nil, readErr
+		}
+		return nil, apiErrorf(resp.StatusCode, "API error (status %d): %s", resp.StatusCode, string(respBody))
 	}
 
 	var templates []AlertTemplate
@@ -4080,12 +4213,29 @@ func IsNotFoundError(err error) bool {
 	if errors.As(err, &statusErr) {
 		return statusErr.Missing
 	}
+	// A typed reply is classified by its status, so a 503 whose text quotes a 404 is not absence.
+	if code := HTTPStatus(err); code != 0 {
+		return code == http.StatusNotFound
+	}
 	return strings.Contains(err.Error(), "(status 404)")
+}
+
+// IsFunctionInUse reports the server's refusal to delete a function that streams still use.
+func IsFunctionInUse(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.Code == http.StatusBadRequest && strings.HasPrefix(apiErr.msg, "function is associated with streams")
 }
 
 // IsConflictError checks if error is a 409 conflict error
 func IsConflictError(err error) bool {
 	if err == nil {
+		return false
+	}
+	// A typed temporary reply is never a conflict, whatever its text quotes; other refusals may word an in-use answer.
+	switch code := HTTPStatus(err); {
+	case code == http.StatusConflict:
+		return true
+	case code == http.StatusTooManyRequests || code >= 500:
 		return false
 	}
 	errStr := err.Error()
@@ -4145,8 +4295,12 @@ func (c *Client) CreateDestination(ctx context.Context, org string, destination 
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
-		body, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("failed to create destination: %s (status %d)", string(body), resp.StatusCode)
+		body, readErr := readReply(resp)
+		if readErr != nil {
+			return readErr
+		}
+		return destinationEdition(destination, apiErrorf(resp.StatusCode, "failed to create destination: %s (status %d)", string(body),
+			resp.StatusCode), resp.StatusCode, body)
 	}
 
 	return nil
@@ -4182,11 +4336,27 @@ func (c *Client) UpdateDestination(ctx context.Context, org, destinationName str
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("failed to update destination: %s (status %d)", string(body), resp.StatusCode)
+		body, readErr := readReply(resp)
+		if readErr != nil {
+			return readErr
+		}
+		return destinationEdition(destination, apiErrorf(resp.StatusCode, "failed to update destination: %s (status %d)", string(body),
+			resp.StatusCode), resp.StatusCode, body)
 	}
 
 	return nil
+}
+
+// destinationEdition is err as EnterpriseRequired when the edition refuses the destination, as open source refuses pipeline ones.
+func destinationEdition(destination *o2operator.OpenObserveDestination, err error, code int, body []byte) error {
+	if !editionRefusal(code, string(body)) {
+		return err
+	}
+	feature := "Pipeline destinations"
+	if destination.IsAlertDestination() {
+		feature = fmt.Sprintf("Alert destinations of type %q", destination.Spec.Type)
+	}
+	return &EnterpriseRequiredError{Feature: feature, Err: err}
 }
 
 // destinationBody builds the create/update body; current, when set, supplies values the spec leaves unset
@@ -4278,12 +4448,15 @@ func (c *Client) DeleteDestination(ctx context.Context, org, destinationName str
 
 	// Check response
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
-		body, _ := io.ReadAll(resp.Body)
+		body, readErr := readReply(resp)
+		if readErr != nil {
+			return readErr
+		}
 		// Check for conflict error (destination in use)
 		if resp.StatusCode == http.StatusConflict {
-			return fmt.Errorf("destination is currently in use: %s (status %d)", string(body), resp.StatusCode)
+			return apiErrorf(resp.StatusCode, "destination is currently in use: %s (status %d)", string(body), resp.StatusCode)
 		}
-		return fmt.Errorf("failed to delete destination: %s (status %d)", string(body), resp.StatusCode)
+		return apiErrorf(resp.StatusCode, "failed to delete destination: %s (status %d)", string(body), resp.StatusCode)
 	}
 
 	return nil
@@ -4304,14 +4477,16 @@ func (c *Client) GetDestinationByName(ctx context.Context, org, destinationName 
 	}
 	defer resp.Body.Close()
 
-	// Check if destination exists
 	if resp.StatusCode == http.StatusNotFound {
-		return nil, fmt.Errorf("destination not found (status 404)")
+		return nil, apiErrorf(resp.StatusCode, "destination not found (status 404)")
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("failed to get destination: %s (status %d)", string(body), resp.StatusCode)
+		body, readErr := readReply(resp)
+		if readErr != nil {
+			return nil, readErr
+		}
+		return nil, apiErrorf(resp.StatusCode, "failed to get destination: %s (status %d)", string(body), resp.StatusCode)
 	}
 
 	// Parse response
@@ -4339,8 +4514,11 @@ func (c *Client) ListDestinationsWithContext(ctx context.Context, org string) ([
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("failed to list destinations: %s (status %d)", string(body), resp.StatusCode)
+		body, readErr := readReply(resp)
+		if readErr != nil {
+			return nil, readErr
+		}
+		return nil, apiErrorf(resp.StatusCode, "failed to list destinations: %s (status %d)", string(body), resp.StatusCode)
 	}
 
 	// Parse response
@@ -4413,12 +4591,12 @@ func (c *Client) CreateDashboardRaw(ctx context.Context, org, folderID string, r
 	}
 	defer resp.Body.Close()
 
-	respBody, readErr := io.ReadAll(resp.Body)
+	respBody, readErr := readReply(resp)
 	if readErr != nil {
 		return nil, fmt.Errorf("failed to read response: %w", readErr)
 	}
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("API error (status %d): %s", resp.StatusCode, string(respBody))
+		return nil, apiErrorf(resp.StatusCode, "API error (status %d): %s", resp.StatusCode, string(respBody))
 	}
 
 	created, err := decodeDashboardEnvelope(respBody)
@@ -4480,12 +4658,15 @@ func (c *Client) CreateDashboard(ctx context.Context, org, folderID string, dash
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
-		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("failed to create dashboard: %s (status %d)", string(body), resp.StatusCode)
+		body, readErr := readReply(resp)
+		if readErr != nil {
+			return nil, readErr
+		}
+		return nil, apiErrorf(resp.StatusCode, "failed to create dashboard: %s (status %d)", string(body), resp.StatusCode)
 	}
 
 	// Read the response body
-	body, err := io.ReadAll(resp.Body)
+	body, err := readReply(resp)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read response body: %w", err)
 	}
@@ -4570,8 +4751,11 @@ func (c *Client) UpdateDashboard(ctx context.Context, org, dashboardID, folderID
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("failed to update dashboard: %s (status %d)", string(body), resp.StatusCode)
+		body, readErr := readReply(resp)
+		if readErr != nil {
+			return readErr
+		}
+		return apiErrorf(resp.StatusCode, "failed to update dashboard: %s (status %d)", string(body), resp.StatusCode)
 	}
 
 	c.Log.V(1).Info("Dashboard updated successfully", "dashboardId", dashboardID)
@@ -4602,12 +4786,15 @@ func (c *Client) DeleteDashboard(ctx context.Context, org, dashboardID, folderID
 	}
 
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
-		body, _ := io.ReadAll(resp.Body)
+		body, readErr := readReply(resp)
+		if readErr != nil {
+			return readErr
+		}
 		// Check for conflict error (dashboard in use)
 		if resp.StatusCode == http.StatusConflict {
-			return fmt.Errorf("dashboard is currently in use: %s (status %d)", string(body), resp.StatusCode)
+			return apiErrorf(resp.StatusCode, "dashboard is currently in use: %s (status %d)", string(body), resp.StatusCode)
 		}
-		return fmt.Errorf("failed to delete dashboard: %s (status %d)", string(body), resp.StatusCode)
+		return apiErrorf(resp.StatusCode, "failed to delete dashboard: %s (status %d)", string(body), resp.StatusCode)
 	}
 
 	c.Log.V(1).Info("Dashboard deleted successfully", "dashboardId", dashboardID)
@@ -4635,11 +4822,14 @@ func (c *Client) GetDashboard(ctx context.Context, org, dashboardID string) (*Da
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("failed to get dashboard: %s (status %d)", string(body), resp.StatusCode)
+		body, readErr := readReply(resp)
+		if readErr != nil {
+			return nil, readErr
+		}
+		return nil, apiErrorf(resp.StatusCode, "failed to get dashboard: %s (status %d)", string(body), resp.StatusCode)
 	}
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := readReply(resp)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read dashboard response: %w", err)
 	}
@@ -4780,12 +4970,15 @@ func (c *Client) GetDashboardByTitle(ctx context.Context, org, folderID, title s
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("failed to list dashboards: %s (status %d)", string(body), resp.StatusCode)
+		body, readErr := readReply(resp)
+		if readErr != nil {
+			return nil, readErr
+		}
+		return nil, apiErrorf(resp.StatusCode, "failed to list dashboards: %s (status %d)", string(body), resp.StatusCode)
 	}
 
 	// Parse response - could be array or object with dashboards field
-	body, err := io.ReadAll(resp.Body)
+	body, err := readReply(resp)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read response body: %w", err)
 	}
@@ -4849,12 +5042,15 @@ func (c *Client) GetDashboardsByTitle(ctx context.Context, org, folderID, title 
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("failed to list dashboards: %s (status %d)", string(body), resp.StatusCode)
+		body, readErr := readReply(resp)
+		if readErr != nil {
+			return nil, readErr
+		}
+		return nil, apiErrorf(resp.StatusCode, "failed to list dashboards: %s (status %d)", string(body), resp.StatusCode)
 	}
 
 	// Parse response
-	body, err := io.ReadAll(resp.Body)
+	body, err := readReply(resp)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read response body: %w", err)
 	}
@@ -4902,12 +5098,15 @@ func (c *Client) ListDashboards(ctx context.Context, org, folderID string) ([]Da
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("failed to list dashboards: %s (status %d)", string(body), resp.StatusCode)
+		body, readErr := readReply(resp)
+		if readErr != nil {
+			return nil, readErr
+		}
+		return nil, apiErrorf(resp.StatusCode, "failed to list dashboards: %s (status %d)", string(body), resp.StatusCode)
 	}
 
 	// Parse response
-	body, err := io.ReadAll(resp.Body)
+	body, err := readReply(resp)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read response body: %w", err)
 	}

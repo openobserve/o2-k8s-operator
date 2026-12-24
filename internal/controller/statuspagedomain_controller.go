@@ -96,9 +96,11 @@ func (r *StatusPageDomainReconciler) Reconcile(ctx context.Context, req ctrl.Req
 	}
 	if d.Status.DomainID != "" && d.Status.StatusPageID != "" && d.Status.StatusPageID != pageID {
 		if !pageSynced {
-			return ctrl.Result{RequeueAfter: enterpriseRetry}, r.fail(ctx, d, "ChildNotReady", &refNotReady{fmt.Sprintf(
-				"StatusPage %s now records page %s, but its last sync failed; claim %s on page %s is kept until it syncs",
-				d.Spec.StatusPageRef, pageID, d.Status.DomainID, d.Status.StatusPageID)})
+			err := &refNotReady{fmt.Sprintf("StatusPage %s now records page %s, but its last sync failed; claim %s on page %s is kept until it syncs",
+				d.Spec.StatusPageRef, pageID, d.Status.DomainID, d.Status.StatusPageID)}
+			// Replacing or deleting the old page can release the claim, so what was verified is no longer known.
+			unverified(d, "ChildNotReady", err)
+			return ctrl.Result{RequeueAfter: enterpriseRetry}, r.fail(ctx, d, "ChildNotReady", err)
 		}
 		// The referenced page was replaced; a claim cannot move, so the old one is released and the new page claims the hostname.
 		if err := releaseOwnClaim(ctx, o2, d); err != nil {
@@ -251,9 +253,9 @@ func (r *StatusPageDomainReconciler) find(ctx context.Context, d *o2operator.Ope
 			claim = &claims[i]
 		}
 	}
+	verified := false
 	if claim == nil {
 		c, err := o2.CheckStatusPageDomain(ctx, org, id)
-		verified := false
 		if openobserve.IsFeatureDisabled(err) || openobserve.IsEnterpriseRequired(err) {
 			// Servers before v1.3.0 have no check route; verify reads the claim by its ID there.
 			c, err = o2.VerifyStatusPageDomain(ctx, org, id)
@@ -267,10 +269,6 @@ func (r *StatusPageDomainReconciler) find(ctx context.Context, d *o2operator.Ope
 		default:
 			c.StatusPageID, claim = pageID, c
 		}
-		if verified {
-			// That read was a verification, so sync does not verify the claim a second time.
-			d.Status.LastVerifyTime = &metav1.Time{Time: time.Now()}
-		}
 	}
 	// The claim's ID was recorded from this resource's own claim, so it is this page's; its hostname must be the spec's too.
 	if claim != nil {
@@ -279,6 +277,10 @@ func (r *StatusPageDomainReconciler) find(ctx context.Context, d *o2operator.Ope
 		}
 	}
 	if claim != nil && claim.Live() {
+		if verified {
+			// That read was a verification of this live claim, so sync does not verify it a second time.
+			d.Status.LastVerifyTime = &metav1.Time{Time: time.Now()}
+		}
 		return claim, "Updated", nil
 	}
 	r.reclaimed(ctx, d, fmt.Sprintf("the claim %s on %s is gone (expired, released, or its page was deleted); %s", id, d.Spec.Domain, reclaimHint))
@@ -366,7 +368,7 @@ func (r *StatusPageDomainReconciler) finalize(ctx context.Context, d *o2operator
 		return ctrl.Result{}, nil
 	}
 	if id := d.Status.DomainID; id != "" {
-		reason, err := statusPageCleanup(ctx, r.Client, d.Spec.ConfigRef, d.Namespace, d.Spec.Org, "custom domain", func(o2 *openobserve.Client) error {
+		reason, err := statusPageCleanup(ctx, r.Client, d.Spec.ConfigRef, d, d.Spec.Org, "custom domain", func(o2 *openobserve.Client) error {
 			if server := openobserve.CanonicalEndpoint(o2.BaseURL); !sameServer(d.Status.Endpoint, server) {
 				return fmt.Errorf("claim %s is on %s, but the Config now points at %s; point the Config back so the claim is released, "+
 					"or remove the finalizer to leave it there", id, openobserve.CanonicalEndpoint(d.Status.Endpoint), server)
@@ -374,7 +376,7 @@ func (r *StatusPageDomainReconciler) finalize(ctx context.Context, d *o2operator
 			return releaseOwnClaim(ctx, o2, d)
 		})
 		if err != nil {
-			return ctrl.Result{RequeueAfter: enterpriseRetry}, r.fail(ctx, d, reason, err)
+			return keptResult(reason, err, enterpriseRetry), r.fail(ctx, d, reason, err)
 		}
 	}
 	controllerutil.RemoveFinalizer(d, statusPageDomainFinalizer)
@@ -384,11 +386,13 @@ func (r *StatusPageDomainReconciler) finalize(ctx context.Context, d *o2operator
 // fail records Ready=False and returns err for a retry, or nil when the reconcile retries on its own schedule.
 func (r *StatusPageDomainReconciler) fail(ctx context.Context, d *o2operator.OpenObserveStatusPageDomain, reason string, err error) error {
 	err = withoutReply(err)
-	readyCondition(&d.Status.Conditions, d.Generation, metav1.ConditionFalse, reason, err.Error())
-	if updateErr := r.Status().Update(ctx, d); updateErr != nil && !errors.IsConflict(updateErr) {
-		log.FromContext(ctx).Error(updateErr, "Failed to update status")
+	// A deleting object's same failure is not written again, so a kept finalizer does not rewrite it on each retry.
+	if readyCondition(&d.Status.Conditions, d.Generation, metav1.ConditionFalse, reason, err.Error()) || d.DeletionTimestamp.IsZero() {
+		if updateErr := r.Status().Update(ctx, d); updateErr != nil && !errors.IsConflict(updateErr) {
+			log.FromContext(ctx).Error(updateErr, "Failed to update status")
+		}
 	}
-	if reason == "DeleteFailed" || reason == "ChildNotReady" {
+	if deleteKept(reason) || reason == "ChildNotReady" {
 		return nil
 	}
 	return err
@@ -474,11 +478,13 @@ func refusedClaimID(err error) bool {
 	return stderrors.As(err, &apiErr) && (apiErr.Code == http.StatusBadRequest || apiErr.Code == http.StatusNotFound)
 }
 
-// unverified forgets what was last read about the claim's verification while its page does not resolve, since deleting a page
-// releases its claims; the next read after the page resolves records it again.
+// unverified forgets everything a verification or read reported about the claim while its page does not resolve, since
+// deleting a page releases its claims; the claim ID and DNS record stay for recovery, and the next read records the rest.
 func unverified(d *o2operator.OpenObserveStatusPageDomain, reason string, err error) {
 	setDomainCondition(d, "Verified", metav1.ConditionUnknown, reason, withoutReply(err).Error())
-	d.Status.VerificationState, d.Status.ServingState, d.Status.IsHolder = "", "", false
+	s := &d.Status
+	s.VerificationState, s.FailureReason, s.ServingState, s.IsHolder = "", "", "", false
+	s.LastCheckedAt, s.VerifiedAt, s.ExpiresAt, s.LastVerifyTime = nil, nil, nil, nil
 }
 
 // setDomainCondition sets one condition of the claim at its generation.

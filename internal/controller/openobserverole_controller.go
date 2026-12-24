@@ -130,11 +130,11 @@ func (r *RoleReconciler) finalize(ctx context.Context, role *o2operator.OpenObse
 		return ctrl.Result{}, nil
 	}
 	if role.Status.Organization != "" {
-		reason, err := remoteDelete(ctx, r.Client, role.Spec.ConfigRef, role.Namespace, role.Spec.Org, "role", func(o2 *openobserve.Client) error {
+		reason, err := remoteDelete(ctx, r.Client, role.Spec.ConfigRef, role, role.Spec.Org, "role", func(o2 *openobserve.Client) error {
 			return o2.DeleteFGARole(ctx, role.Status.Organization, role.Spec.Name)
 		})
 		if err != nil {
-			return ctrl.Result{RequeueAfter: enterpriseRetry}, identityFail(ctx, r.Client, role, reason, err)
+			return keptResult(reason, err, enterpriseRetry), identityFail(ctx, r.Client, role, reason, err)
 		}
 	}
 	controllerutil.RemoveFinalizer(role, roleFinalizer)

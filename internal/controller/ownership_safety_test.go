@@ -506,6 +506,7 @@ func TestAlertDeleteDoesNotWaitForItsDestinations(t *testing.T) {
 	a := syncedAlert("")
 	k8s, o2 := driftFixture(t, map[string]http.HandlerFunc{
 		"GET /api/default/alerts/destinations": answer(`[]`),
+		"GET /api/v2/default/alerts":           answer(`{"list":[{"alert_id":"A1","name":"a1","folder_id":"default"}]}`),
 		"DELETE /api/v2/default/alerts/A1":     answer(`{}`),
 	}, a)
 	r := &AlertReconciler{Client: k8s, Scheme: k8s.Scheme(), Recorder: record.NewFakeRecorder(10)}

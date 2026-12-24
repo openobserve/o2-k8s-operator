@@ -278,15 +278,15 @@ func (r *IncidentIntegrationReconciler) finalize(ctx context.Context, ii *o2oper
 	}
 	if ii.Status.IntegrationID != "" {
 		reached := false
-		reason, err := remoteRevoke(ctx, r.Client, ii.Spec.ConfigRef, ii.Namespace, ii.Spec.Org, "incident integration", func(o2 *openobserve.Client, _ string) error {
+		reason, err := remoteRevoke(ctx, r.Client, ii.Spec.ConfigRef, ii, ii.Spec.Org, "incident integration", func(o2 *openobserve.Client, _ string) error {
 			reached = true
 			return o2.DeleteIncidentIntegration(ctx, ii.Status.Organization, ii.Status.IntegrationID)
 		})
 		if err != nil {
-			return ctrl.Result{RequeueAfter: enterpriseRetry}, r.fail(ctx, ii, reason, err)
+			return keptResult(reason, err, enterpriseRetry), r.fail(ctx, ii, reason, err)
 		}
-		if !reached {
-			msg := fmt.Sprintf("incident integration %s was not deleted and its token still works: its Config or credentials Secret is gone; delete it in OpenObserve",
+		if !reached || reason == leftInOpenObserve {
+			msg := fmt.Sprintf("incident integration %s was not deleted and its token still works: its Config or credentials Secret is gone, or its namespace is being deleted; delete it in OpenObserve",
 				ii.Status.IntegrationID)
 			if r.Recorder != nil {
 				r.Recorder.Event(ii, "Warning", "IntegrationNotDeleted", msg)
@@ -303,11 +303,13 @@ func (r *IncidentIntegrationReconciler) finalize(ctx context.Context, ii *o2oper
 
 // fail records Ready=False and returns err for a retry, or nil when the reconcile retries on its own schedule.
 func (r *IncidentIntegrationReconciler) fail(ctx context.Context, ii *o2operator.OpenObserveIncidentIntegration, reason string, err error) error {
-	readyCondition(&ii.Status.Conditions, ii.Generation, metav1.ConditionFalse, reason, err.Error())
-	if updateErr := r.Status().Update(ctx, ii); updateErr != nil && !errors.IsConflict(updateErr) {
-		log.FromContext(ctx).Error(updateErr, "Failed to update status")
+	// A deleting object's same failure is not written again, so a kept finalizer does not rewrite it on each retry.
+	if readyCondition(&ii.Status.Conditions, ii.Generation, metav1.ConditionFalse, reason, err.Error()) || ii.DeletionTimestamp.IsZero() {
+		if updateErr := r.Status().Update(ctx, ii); updateErr != nil && !errors.IsConflict(updateErr) {
+			log.FromContext(ctx).Error(updateErr, "Failed to update status")
+		}
 	}
-	if reason == "DeleteFailed" {
+	if deleteKept(reason) {
 		return nil
 	}
 	return err

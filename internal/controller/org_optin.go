@@ -217,7 +217,7 @@ func (r *OrgSingletonReconciler) finalize(ctx context.Context, obj orgSingleton)
 	ready := meta.FindStatusCondition(st.Conditions, "Ready")
 	wrote := st.AppliedGeneration > 0 && st.Organization != "" && (ready == nil || ready.Reason != "DuplicateSingleton")
 	if wrote && !r.ObserveOnly && policy != orgPolicyObserve {
-		reason, err := remoteDelete(ctx, r.Client, ref, obj.GetNamespace(), specOrg, h.kind(), func(o2 *openobserve.Client) error {
+		reason, err := remoteDelete(ctx, r.Client, ref, obj, specOrg, h.kind(), func(o2 *openobserve.Client) error {
 			return h.release(ctx, o2, st.Organization, obj)
 		})
 		if err != nil {
@@ -225,7 +225,7 @@ func (r *OrgSingletonReconciler) finalize(ctx context.Context, obj orgSingleton)
 			if updateErr := r.Status().Update(ctx, obj); updateErr != nil && !errors.IsConflict(updateErr) {
 				log.FromContext(ctx).Error(updateErr, "Failed to update status")
 			}
-			return ctrl.Result{RequeueAfter: enterpriseRetry}, nil
+			return keptResult(reason, err, enterpriseRetry), nil
 		}
 	}
 	controllerutil.RemoveFinalizer(obj, h.finalizer())
@@ -287,8 +287,8 @@ func orgFail(ctx context.Context, c client.Client, obj orgObject, reason string,
 	case *blocked, *refNotReady:
 		return ctrl.Result{RequeueAfter: enterpriseRetry}, nil
 	}
-	if reason == "DeleteFailed" {
-		return ctrl.Result{RequeueAfter: enterpriseRetry}, nil
+	if deleteKept(reason) {
+		return keptResult(reason, err, enterpriseRetry), nil
 	}
 	return ctrl.Result{}, err
 }

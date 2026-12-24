@@ -67,7 +67,7 @@ type OpenObserveDashboardStatus struct {
 	// +optional
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
 
-	// DeletionRetryCount tracks the number of deletion attempts
+	// DeletionRetryCount counts the delete failures recorded on Ready, in-use refusals aside; the same failure again is not counted
 	// +optional
 	DeletionRetryCount int `json:"deletionRetryCount,omitempty"`
 }

@@ -5,15 +5,11 @@ import (
 	stderrors "errors"
 	"fmt"
 	"maps"
-	"net"
-	"net/http"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
-	"unicode/utf8"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
@@ -33,7 +29,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	o2operator "github.com/openobserve/o2-k8s-operator/v2/api/v1"
-	"github.com/openobserve/o2-k8s-operator/v2/internal/configref"
 	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
 )
 
@@ -42,8 +37,11 @@ const statusPageFinalizer = "openobserve.ai/statuspage-finalizer"
 // statusPagePasswordCheck is how often a password page rereads its Secret, whatever RESYNC_INTERVAL_SECONDS is.
 const statusPagePasswordCheck = 2 * time.Minute
 
-// statusPageQuietRetries is how many checks in a row a synced page retries quietly before the failure is reported.
-const statusPageQuietRetries = 3
+// statusPageQuietWindow is how long after its first transient failure a synced page retries quietly before it is reported.
+const statusPageQuietWindow = 3 * enterpriseRetry
+
+// statusPageDraftRetry is how soon a failed draft write is retried, since the page may stay visible to an audience it should not have.
+const statusPageDraftRetry = 10 * time.Second
 
 // restrictedPrefix starts the Ready message of a page drafted because a change cannot be applied, which restrict recognizes.
 const restrictedPrefix = "the page is draft until the change can be applied: "
@@ -68,15 +66,19 @@ type StatusPageReconciler struct {
 	Concurrency    int
 	ResyncInterval time.Duration
 
+	// now is the clock the quiet retries are timed by; nil is time.Now.
+	now func() time.Time
+
 	mu sync.Mutex
-	// retries counts each page's quiet retries in a row; a reconcile that gets past the checks, or the page going, clears it.
+	// retries holds each page's quiet retries in a row; a reconcile that gets past the checks, or the page going, clears it.
 	retries map[types.NamespacedName]quietRetries
 }
 
-// quietRetries is a page's count of quiet retries in a row; uid keeps a re-created page with the same name from inheriting it.
+// quietRetries is a page's run of quiet retries since its first failure; uid keeps a re-created page from inheriting it.
 type quietRetries struct {
-	uid types.UID
-	n   int
+	uid   types.UID
+	first time.Time
+	n     int
 }
 
 // statusPagePassword is the password a page is to be sent with and the Secret version it was read from.
@@ -164,6 +166,9 @@ func (r *StatusPageReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 
 	action, dropped, err := r.sync(ctx, page, o2, org, server, comps, password)
 	if err != nil {
+		if draftWriteFailed(err) {
+			return r.draftRetry(ctx, page, statusPageReason(err, "SyncFailed"), err)
+		}
 		if b, ok := statusPageBlocked(err).(*blocked); ok {
 			return r.block(ctx, page, b)
 		}
@@ -211,8 +216,8 @@ func (r *StatusPageReconciler) settled(page *o2operator.OpenObserveStatusPage) b
 		!resyncDue(s.LastSyncTime, r.ResyncInterval)
 }
 
-// quietRetry reports whether a transient err on a page whose last sync succeeded is retried without a condition, at most
-// statusPageQuietRetries times in a row and each time with a Warning event; otherwise the caller reports it.
+// quietRetry reports whether a transient err on a synced page is retried without a condition, with a Warning event, for
+// statusPageQuietWindow after the first failure in a row; time, not a count, so a burst of reconciles cannot use it up.
 func (r *StatusPageReconciler) quietRetry(ctx context.Context, page *o2operator.OpenObserveStatusPage, err error) bool {
 	key := client.ObjectKeyFromObject(page)
 	r.mu.Lock()
@@ -225,8 +230,15 @@ func (r *StatusPageReconciler) quietRetry(ctx context.Context, page *o2operator.
 	if !transientRead(err) {
 		return false
 	}
-	if !lastSyncSucceeded(page) || count.n >= statusPageQuietRetries {
-		delete(r.retries, key)
+	now := time.Now()
+	if r.now != nil {
+		now = r.now()
+	}
+	if count.n == 0 {
+		count.first = now
+	}
+	// An expired window is kept until the checks pass, so a report whose status write failed is not followed by a new window.
+	if !lastSyncSucceeded(page) || now.Sub(count.first) >= statusPageQuietWindow {
 		return false
 	}
 	if r.retries == nil {
@@ -234,8 +246,8 @@ func (r *StatusPageReconciler) quietRetry(ctx context.Context, page *o2operator.
 	}
 	count.n++
 	r.retries[key] = count
-	msg := fmt.Sprintf("could not check the synced status page (try %d of %d, again in %v): %s", count.n, statusPageQuietRetries, enterpriseRetry,
-		withoutReply(err).Error())
+	msg := fmt.Sprintf("could not check the synced status page (try %d; reported once it has failed for %v; again in %v): %s", count.n,
+		statusPageQuietWindow, enterpriseRetry, withoutReply(err).Error())
 	log.FromContext(ctx).Info(msg)
 	if r.Recorder != nil {
 		r.Recorder.Event(page, "Warning", "CheckRetrying", msg)
@@ -313,7 +325,8 @@ func (r *StatusPageReconciler) sync(ctx context.Context, page *o2operator.OpenOb
 	state := current
 	if !created {
 		if state, err = setDraft(ctx, o2, org, id); err != nil {
-			return "", nil, fmt.Errorf("status page %s could not be set to draft before it is edited, so nothing else was written: %w", id, err)
+			return "", nil, withNote(fmt.Errorf("status page %s could not be set to draft before it is edited, so nothing else was written: %w",
+				id, err), draftFailedPrefix, "")
 		}
 		page.Status.PublicURL = ""
 	}
@@ -363,8 +376,8 @@ func (r *StatusPageReconciler) sync(ctx context.Context, page *o2operator.OpenOb
 	}
 	if err := publish(ctx, o2, org, id, target, password != nil); err != nil {
 		if _, draftErr := setDraft(ctx, o2, org, id); draftErr != nil {
-			return "", nil, fmt.Errorf("status page %s could not be published (%w), and setting it back to draft failed: %s", id, err,
-				withoutReply(draftErr).Error())
+			return "", nil, withNote(fmt.Errorf("status page %s could not be published (%w), and setting it back to draft failed: %s", id, err,
+				withoutReply(draftErr).Error()), draftFailedPrefix, "")
 		}
 		return "", nil, fmt.Errorf("status page %s stays draft: %w", id, err)
 	}
@@ -567,9 +580,8 @@ func (r *StatusPageReconciler) password(ctx context.Context, page *o2operator.Op
 	if len(v) == 0 {
 		return nil, &unusableSecret{fmt.Sprintf("spec.passwordSecretRef: Secret %s has no key %q", ref.Name, key)}
 	}
-	if !utf8.Valid(v) {
-		return nil, &unusableSecret{fmt.Sprintf("spec.passwordSecretRef: key %q of Secret %s is not UTF-8 text, so it cannot be sent as the password",
-			key, ref.Name)}
+	if _, err := secretText("spec.passwordSecretRef", ref.Name, key, v); err != nil {
+		return nil, &unusableSecret{err.Error()}
 	}
 	if b := unresolvedOutbound(nil, secretSources{{field: "spec.passwordSecretRef", secret: ref.Name, key: key, value: string(v)}}); b != nil {
 		return nil, b
@@ -605,12 +617,18 @@ func (r *StatusPageReconciler) unready(ctx context.Context, page *o2operator.Ope
 			return ctrl.Result{}, recordErr
 		}
 	}
+	if draftWriteFailed(cause) {
+		return r.draftRetry(ctx, page, unreadyReason(cause, pwErr), cause)
+	}
 	switch {
 	case pwErr != nil:
 		if b, ok := cause.(*blocked); ok {
 			// Only a block from the Secret can be lifted by the Secret, so only it is reread sooner.
 			res, err := r.block(ctx, page, b)
-			return passwordCheckSooner(res), err
+			if err != nil {
+				return ctrl.Result{}, err
+			}
+			return passwordCheckSooner(res), nil
 		}
 		return ctrl.Result{RequeueAfter: enterpriseRetry}, r.fail(ctx, page, "SecretError", cause)
 	case transientRead(cause):
@@ -690,6 +708,11 @@ func (r *StatusPageReconciler) restrict(ctx context.Context, page *o2operator.Op
 	return withNote(cause, restrictedPrefix, "")
 }
 
+// draftWriteFailed reports an error restrict noted as a failed draft write; the note leads the message.
+func draftWriteFailed(err error) bool {
+	return err != nil && strings.HasPrefix(err.Error(), draftFailedPrefix)
+}
+
 // withNote is cause with its reply text dropped and prefix and suffix added, keeping cause's kind so its reason is reported;
 // the prefix leads, because a later pass that drops reply text cuts everything after a status code.
 func withNote(cause error, prefix, suffix string) error {
@@ -737,6 +760,18 @@ func (r *StatusPageReconciler) refFailed(ctx context.Context, page *o2operator.O
 	return ctrl.Result{}, r.fail(ctx, page, "InvalidReference", err)
 }
 
+// draftRetry reports cause, whose draft write failed, and retries on statusPageDraftRetry rather than cause's own schedule.
+func (r *StatusPageReconciler) draftRetry(ctx context.Context, page *o2operator.OpenObserveStatusPage, reason string, cause error) (ctrl.Result, error) {
+	if b, ok := cause.(*blocked); ok {
+		reason = b.reason
+	}
+	readyCondition(&page.Status.Conditions, page.Generation, metav1.ConditionFalse, reason, withoutReply(cause).Error())
+	if err := r.writeStatus(ctx, page); err != nil {
+		return ctrl.Result{}, err
+	}
+	return ctrl.Result{RequeueAfter: statusPageDraftRetry}, nil
+}
+
 // block records a state the page reports and rechecks every five minutes.
 func (r *StatusPageReconciler) block(ctx context.Context, page *o2operator.OpenObserveStatusPage, b *blocked) (ctrl.Result, error) {
 	readyCondition(&page.Status.Conditions, page.Generation, metav1.ConditionFalse, b.reason, withoutReply(b).Error())
@@ -753,7 +788,7 @@ func (r *StatusPageReconciler) finalize(ctx context.Context, page *o2operator.Op
 		return ctrl.Result{}, nil
 	}
 	if id := page.Status.StatusPageID; id != "" {
-		reason, err := statusPageCleanup(ctx, r.Client, page.Spec.ConfigRef, page.Namespace, page.Spec.Org, "status page", func(o2 *openobserve.Client) error {
+		reason, err := statusPageCleanup(ctx, r.Client, page.Spec.ConfigRef, page, page.Spec.Org, "status page", func(o2 *openobserve.Client) error {
 			if server := openobserve.CanonicalEndpoint(o2.BaseURL); !sameServer(page.Status.Endpoint, server) {
 				return fmt.Errorf("status page %s is on %s, but the Config now points at %s; point the Config back so the page is deleted, "+
 					"or remove the finalizer to leave the page there", id, openobserve.CanonicalEndpoint(page.Status.Endpoint), server)
@@ -761,7 +796,8 @@ func (r *StatusPageReconciler) finalize(ctx context.Context, page *o2operator.Op
 			return o2.DeleteStatusPage(ctx, page.Status.Organization, id)
 		})
 		if err != nil {
-			return ctrl.Result{RequeueAfter: enterpriseRetry}, r.fail(ctx, page, statusPageReason(err, reason), err)
+			reason = statusPageReason(err, reason)
+			return keptResult(reason, err, enterpriseRetry), r.fail(ctx, page, reason, err)
 		}
 	}
 	controllerutil.RemoveFinalizer(page, statusPageFinalizer)
@@ -772,11 +808,13 @@ func (r *StatusPageReconciler) finalize(ctx context.Context, page *o2operator.Op
 // condition nor the returned error keeps OpenObserve's reply.
 func (r *StatusPageReconciler) fail(ctx context.Context, page *o2operator.OpenObserveStatusPage, reason string, err error) error {
 	err = withoutReply(err)
-	readyCondition(&page.Status.Conditions, page.Generation, metav1.ConditionFalse, reason, err.Error())
-	if updateErr := r.writeStatus(ctx, page); updateErr != nil {
-		log.FromContext(ctx).Error(updateErr, "Failed to update status")
+	// A deleting page's same failure is not written again, so a kept finalizer does not rewrite it on each retry.
+	if readyCondition(&page.Status.Conditions, page.Generation, metav1.ConditionFalse, reason, err.Error()) || page.DeletionTimestamp.IsZero() {
+		if updateErr := r.writeStatus(ctx, page); updateErr != nil {
+			log.FromContext(ctx).Error(updateErr, "Failed to update status")
+		}
 	}
-	if reason == "SecretError" || reason == "DeleteFailed" || reason == "ChildNotReady" || reason == "SyntheticsDisabled" {
+	if reason == "SecretError" || deleteKept(reason) || reason == "ChildNotReady" || reason == "SyntheticsDisabled" {
 		return nil
 	}
 	return err
@@ -962,6 +1000,10 @@ func checksOnServer(ctx context.Context, o2 *openobserve.Client, org string, ref
 	for _, id := range ids {
 		t := refs[id]
 		check, err := o2.GetSynthetic(ctx, org, id)
+		if openobserve.IsSyntheticsDisabled(err) {
+			return &blocked{"SyntheticsDisabled", fmt.Sprintf("synthetic %s: the page's server does not serve synthetics, so check %s cannot be "+
+				"confirmed; nothing is written until synthetics are switched on", t.resource, id)}
+		}
 		if err != nil {
 			return &redactedError{msg: fmt.Sprintf("synthetic %s: checking that its check %s is on the page's server: %s", t.resource, id,
 				withoutReply(err).Error()), cause: err}
@@ -1086,22 +1128,19 @@ func lastSyncSucceeded(page *o2operator.OpenObserveStatusPage) bool {
 	return s.StatusPageID != "" && s.ObservedGeneration == page.Generation && syncedAt(s.Conditions, page.Generation)
 }
 
-// statusPageCleanup deletes through one checked connection. Only a Config that is gone releases the finalizer without a
-// delete; every other failure, a server that now refuses the feature included, keeps the finalizer.
-func statusPageCleanup(ctx context.Context, c client.Client, ref o2operator.ConfigReference, ns, specOrg, what string,
+// statusPageCleanup deletes through one checked connection. Every failure, a server that now refuses the feature included,
+// keeps the finalizer unless keepFinalizer releases it: a missing Config or Secret, or a namespace being deleted.
+func statusPageCleanup(ctx context.Context, c client.Client, ref o2operator.ConfigReference, obj client.Object, specOrg, what string,
 	del func(*openobserve.Client) error) (string, error) {
-	if _, err := configref.Get(ctx, c, ref, ns); errors.IsNotFound(err) {
-		log.FromContext(ctx).Info("Config is gone; removing the finalizer without deleting the " + what)
+	left := fmt.Sprintf("the %s of %s/%s", what, obj.GetNamespace(), obj.GetName())
+	o2, _, _, err := connectOrg(ctx, c, ref, obj.GetNamespace(), specOrg)
+	if err == nil {
+		err = del(o2)
+	}
+	if err == nil || !keepFinalizer(ctx, c, obj, left, err) {
 		return "", nil
 	}
-	o2, _, reason, err := connectOrg(ctx, c, ref, ns, specOrg)
-	if err != nil {
-		return orDefault(reason, "DeleteFailed"), err
-	}
-	if err := del(o2); err != nil {
-		return "DeleteFailed", err
-	}
-	return "", nil
+	return deleteReason(err), err
 }
 
 // withoutReply drops the reply text an API error carries after its status, keeping the status; status page and domain
@@ -1127,21 +1166,4 @@ func withoutReply(err error) error {
 		return err
 	}
 	return &redactedError{msg: replyText.ReplaceAllString(msg, "(status $1): the reply is not kept"), cause: err}
-}
-
-// transientRead reports an error that says nothing about the resources: a timeout, a reset connection, or a 429 or 5xx
-// from Kubernetes or OpenObserve. A missing, unready or refused Config and rejected credentials are not transient.
-func transientRead(err error) bool {
-	if err == nil {
-		return false
-	}
-	var netErr net.Error
-	var k8sStatus errors.APIStatus
-	if stderrors.As(err, &k8sStatus) && k8sStatus.Status().Code >= 500 {
-		return true
-	}
-	code, _ := openobserve.APIStatus(err)
-	return errors.IsTimeout(err) || errors.IsServerTimeout(err) || errors.IsServiceUnavailable(err) || errors.IsTooManyRequests(err) ||
-		errors.IsInternalError(err) || errors.IsUnexpectedServerError(err) || stderrors.Is(err, context.DeadlineExceeded) ||
-		stderrors.Is(err, syscall.ECONNRESET) || stderrors.As(err, &netErr) || code == http.StatusTooManyRequests || code >= 500
 }

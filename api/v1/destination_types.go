@@ -81,6 +81,17 @@ type OpenObserveDestinationSpec struct {
 	SNSTopicArn string `json:"snsTopicArn,omitempty"`
 }
 
+// SecretKeyRef selects one key of a Secret in the referring resource's namespace
+type SecretKeyRef struct {
+	// Name is the Secret's name
+	// +kubebuilder:validation:MinLength=1
+	Name string `json:"name"`
+
+	// Key is the key in the Secret
+	// +kubebuilder:validation:MinLength=1
+	Key string `json:"key"`
+}
+
 // OpenObserveDestinationStatus defines the observed state of OpenObserveDestination
 type OpenObserveDestinationStatus struct {
 	// Conditions represent the latest available observations of the destination's state
@@ -108,7 +119,7 @@ type OpenObserveDestinationStatus struct {
 	// +kubebuilder:validation:Enum=alert;pipeline
 	DestinationCategory string `json:"destinationCategory,omitempty"`
 
-	// DeletionRetryCount tracks the number of deletion attempts
+	// DeletionRetryCount counts the delete failures recorded on Ready, in-use refusals aside; the same failure again is not counted
 	// +optional
 	DeletionRetryCount int `json:"deletionRetryCount,omitempty"`
 }

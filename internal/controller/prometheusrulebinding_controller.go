@@ -111,7 +111,7 @@ func (r *PrometheusRuleBindingReconciler) Reconcile(ctx context.Context, req ctr
 	}
 
 	if !binding.DeletionTimestamp.IsZero() {
-		return ctrl.Result{}, r.finalize(ctx, binding)
+		return r.finalize(ctx, binding)
 	}
 	if !controllerutil.ContainsFinalizer(binding, alertFinalizer) {
 		controllerutil.AddFinalizer(binding, alertFinalizer)
@@ -641,26 +641,29 @@ func (r *PrometheusRuleBindingReconciler) deleteAlerts(ctx context.Context, s *b
 }
 
 // finalize deletes every alert this binding owns, then releases the binding.
-func (r *PrometheusRuleBindingReconciler) finalize(ctx context.Context, binding *o2operator.PrometheusRuleBinding) error {
+func (r *PrometheusRuleBindingReconciler) finalize(ctx context.Context, binding *o2operator.PrometheusRuleBinding) (ctrl.Result, error) {
 	if !controllerutil.ContainsFinalizer(binding, alertFinalizer) {
-		return nil
+		return ctrl.Result{}, nil
 	}
 	s, err := r.connect(ctx, binding)
-	switch {
-	case errors.IsNotFound(err):
-		// Matches the Alert controller: a deleted Config or Secret must not block deletion forever.
-		log.FromContext(ctx).Info("Skipping OpenObserve cleanup for deleted binding", "reason", err.Error())
-	case err != nil:
-		return fmt.Errorf("clean up alerts of deleted binding: %w", err)
-	default:
+	if err == nil {
 		// The alerts live where they were last applied, which a changed Config org does not move.
-		if err := r.deleteOwned(ctx, s.o2, firstNonEmpty(binding.Status.Organization, s.org), binding); err != nil {
-			return err
+		err = r.deleteOwned(ctx, s.o2, firstNonEmpty(binding.Status.Organization, s.org), binding)
+	}
+	left := fmt.Sprintf("the alerts of PrometheusRuleBinding %s/%s", binding.Namespace, binding.Name)
+	if err != nil && keepFinalizer(ctx, r.Client, binding, left, err) {
+		err = fmt.Errorf("clean up alerts of deleted binding: %w", err)
+		log.FromContext(ctx).Info("Failed to clean up the alerts of a deleted binding, will retry", "binding", binding.Name, "error", err.Error())
+		if _, changed := deleteFailure(&binding.Status.Conditions, binding.Generation, err); changed {
+			if updateErr := r.Status().Update(ctx, binding); updateErr != nil && !errors.IsConflict(updateErr) {
+				log.FromContext(ctx).Error(updateErr, "Failed to update status")
+			}
 		}
+		return deleteRetry(err)
 	}
 	forgetBindingMetrics(binding)
 	controllerutil.RemoveFinalizer(binding, alertFinalizer)
-	return r.Update(ctx, binding)
+	return ctrl.Result{}, r.Update(ctx, binding)
 }
 
 // finish writes status and metrics, then schedules the next pass.

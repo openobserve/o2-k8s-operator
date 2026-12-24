@@ -15,7 +15,12 @@
    webhook's `caBundle` is unchanged and equals the certificate Secret's CA.
 5. Creates the `openobserve-account` Config and applies the examples in
    dependency order (all but `configs/` and `prometheusrules/`).
-   `function-test-failure-example.yaml` must be rejected.
+   `function-test-failure-example.yaml` must be rejected. A server that
+   refuses pipeline destinations as Enterprise only (current open source
+   releases) must make each pipeline destination example report
+   `EnterpriseRequired`; those are then deleted, and the pipeline example that
+   sends to one (`promql-query-pipeline3.yaml`) is skipped, as is the
+   `statuspages.sh` in-use check below.
 6. Checks the operator logged no RBAC errors, `checks.sh` confirms every
    resource exists in OpenObserve (folders included), and `updates.sh` confirms
    edits and folder changes keep IDs, that renames are refused, and that a
@@ -52,10 +57,12 @@
    by its Secret's password and, after the Secret changes, by the new one only,
    the password cleared when the page is made public, `StatusPageExists`, and
    deletion. It also checks the webhook refuses to delete a pipeline
-   destination a `Pipeline` still uses.
+   destination a `Pipeline` still uses, when the server accepts both.
    `enterprise.sh` covers the Enterprise kinds against a second server in the
    cluster, `openobserve-enterprise.yaml` (`ENTERPRISE_IMAGE`, with
-   `O2_INCIDENTS_ENABLED=true` and `ZO_STATUS_PAGE_DOMAIN_TLS=proxy`) and its
+   `O2_INCIDENTS_ENABLED=true`, `ZO_STATUS_PAGE_DOMAIN_TLS=proxy`, and
+   `ZO_WEB_URL` set to its Service, which proxy mode needs to answer the
+   operator's requests as its API) and its
    `openobserve-enterprise` Config: one
    object of each kind against the open source Config must report
    `EnterpriseRequired` and write nothing; the `AnomalyAlert`, `Downtime`,

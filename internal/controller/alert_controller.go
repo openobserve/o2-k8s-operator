@@ -14,6 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/record"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -22,7 +23,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	o2operator "github.com/openobserve/o2-k8s-operator/v2/api/v1"
-	"github.com/openobserve/o2-k8s-operator/v2/internal/configref"
 	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
 )
 
@@ -67,54 +67,33 @@ func (r *AlertReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	if !alert.DeletionTimestamp.IsZero() {
 		if controllerutil.ContainsFinalizer(alert, alertFinalizer) {
 			// Delete the alert from OpenObserve
-			if err := r.deleteExternalAlert(ctx, alert); err != nil {
+			// Every failure keeps the finalizer and is retried, unless its Config or Secret is gone or the namespace is being deleted.
+			if err := r.deleteExternalAlert(ctx, alert); err != nil &&
+				keepFinalizer(ctx, r.Client, alert, fmt.Sprintf("alert %s in organization %s", alert.Status.OpenObserveID, alert.Status.Organization), err) {
 				// Check if the alert is in use (conflict error)
-				if openobserve.IsConflictError(err) {
-					// Alert is in use, update status and don't retry
+				if inUse(err) {
 					log.Info("Alert cannot be deleted - it is in use",
 						"alert", alert.Name,
 						"error", err.Error())
 
-					// Update status to indicate the alert is in use
-					r.setCondition(alert, "Ready", metav1.ConditionFalse, "AlertInUse",
-						"Alert cannot be deleted from OpenObserve: "+err.Error())
+					// The same refusal again is not written, so the retry does not rewrite the resource.
+					if inUseFailure(&alert.Status.Conditions, alert.Generation, "AlertInUse", "Alert cannot be deleted from OpenObserve: "+err.Error()) {
+						if updateErr := r.Status().Update(ctx, alert); updateErr != nil {
+							log.Error(updateErr, "Failed to update status")
+						}
+					}
+
+					return ctrl.Result{RequeueAfter: inUseRetry}, nil
+				}
+
+				if _, changed := deleteFailure(&alert.Status.Conditions, alert.Generation, err); changed {
+					alert.Status.DeletionRetryCount++
 					if updateErr := r.Status().Update(ctx, alert); updateErr != nil {
 						log.Error(updateErr, "Failed to update status")
 					}
-
-					// Retried slowly: a composite or SLO deleted in the same apply releases the alert soon after.
-					return ctrl.Result{RequeueAfter: time.Minute}, nil
 				}
-
-				// For other errors, check retry count
-				alert.Status.DeletionRetryCount++
-				if alert.Status.DeletionRetryCount >= 3 {
-					// Max retries exceeded, stop retrying
-					log.Error(err, "Failed to delete external alert after max retries",
-						"alert", alert.Name,
-						"retryCount", alert.Status.DeletionRetryCount)
-
-					// Update status to indicate deletion failed
-					r.setCondition(alert, "Ready", metav1.ConditionFalse, "DeletionFailed",
-						fmt.Sprintf("Failed to delete from OpenObserve after %d attempts: %v", alert.Status.DeletionRetryCount, err))
-					if updateErr := r.Status().Update(ctx, alert); updateErr != nil {
-						log.Error(updateErr, "Failed to update status")
-					}
-
-					// Don't return error to stop retries
-					return ctrl.Result{}, nil
-				}
-
-				// Update retry count in status
-				if updateErr := r.Status().Update(ctx, alert); updateErr != nil {
-					log.Error(updateErr, "Failed to update retry count")
-				}
-
-				// Other errors should be retried (up to max)
-				log.Error(err, "Failed to delete external alert, will retry",
-					"alert", alert.Name,
-					"retryCount", alert.Status.DeletionRetryCount)
-				return ctrl.Result{}, err
+				log.Info("Failed to delete external alert, will retry", "alert", alert.Name, "error", err.Error())
+				return deleteRetry(err)
 			}
 
 			// Deletion successful, remove finalizer
@@ -512,24 +491,13 @@ func (r *AlertReconciler) deleteExternalAlert(ctx context.Context, alert *o2oper
 		return nil
 	}
 
-	// Resolve config
 	config, err := r.resolveConfig(ctx, alert)
 	if err != nil {
-		// A synced resource is only deleted with its namespace still granted; otherwise the finalizer stays.
-		if configref.IsNotPermitted(err) {
-			return err
-		}
-		log.Error(err, "Failed to resolve config for deletion, skipping")
-		// Don't block deletion if config is gone
-		return nil
+		return err
 	}
-
-	// Create client
 	o2Client, err := r.createClientFromConfig(ctx, config)
 	if err != nil {
-		log.Error(err, "Failed to create client for deletion, skipping")
-		// Don't block deletion if we can't create client
-		return nil
+		return err
 	}
 
 	// Determine and resolve the organization
@@ -551,14 +519,33 @@ func (r *AlertReconciler) deleteExternalAlert(ctx context.Context, alert *o2oper
 	if org == "" {
 		org, err = o2Client.ResolveOrgIdentifier(ctx, orgName)
 		if err != nil {
-			log.Error(err, "Failed to resolve organization for deletion, using name as-is", "orgName", orgName)
-			org = orgName
+			// A guessed organization could answer 404 for an object that is still there, which would release the finalizer.
+			return fmt.Errorf("failed to resolve organization %s: %w", orgName, err)
 		}
+	}
+
+	// An alert synced before v2 has no recorded folder and may have moved in the UI since; a service account's delete is
+	// refused without the folder it is in.
+	folderID := alert.Status.FolderID
+	if folderID == "" {
+		hint := ""
+		if alert.Spec.FolderName == "" || alert.Spec.FolderName == "default" {
+			hint = orDefault(alert.Spec.FolderID, "default")
+		}
+		if folderID, err = o2Client.FindAlertFolder(ctx, org, alert.Status.OpenObserveID, hint); err != nil {
+			if temporary(err) {
+				return fmt.Errorf("find the folder of alert %s before deleting it: %w", alert.Status.OpenObserveID, err)
+			}
+			// A folder list refused for good must not block a delete whose 404 can still release the finalizer.
+			log.Info("Could not find the alert's folder; deleting it from the default folder", "alertID", alert.Status.OpenObserveID, "error", err.Error())
+			folderID = orDefault(alert.Spec.FolderID, "default")
+		}
+		folderID = orDefault(folderID, "default")
 	}
 
 	// Deleted by its stored ID alone: its destinations may already be gone in the same teardown.
 	log.Info("Deleting alert from OpenObserve", "alert", alert.Name, "alertID", alert.Status.OpenObserveID, "org", org)
-	err = o2Client.DeleteAlertWithFolder(ctx, org, alert.Status.OpenObserveID, alert.Status.FolderID)
+	err = o2Client.DeleteAlertWithFolder(ctx, org, alert.Status.OpenObserveID, folderID)
 	if err != nil {
 		log.Error(err, "Failed to delete alert from OpenObserve")
 		return err
@@ -590,7 +577,7 @@ func (r *AlertReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	}
 
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&o2operator.OpenObserveAlert{}).
+		For(&o2operator.OpenObserveAlert{}, builder.WithPredicates(deletingUpdates)).
 		Watches(&o2operator.OpenObserveSLO{}, handler.EnqueueRequestsFromMapFunc(r.alertsReferencing)).
 		WithOptions(controller.Options{
 			MaxConcurrentReconciles: concurrency,

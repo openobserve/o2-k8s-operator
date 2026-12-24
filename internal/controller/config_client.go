@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -13,14 +14,17 @@ import (
 	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
 )
 
+// errConfigNotReady marks a Config whose current generation is not validated yet.
+var errConfigNotReady = errors.New("is not ready")
+
 // checkConfigReady returns an error unless the Config's current generation has been validated (Ready=True)
 func checkConfigReady(config *o2operator.OpenObserveConfig) error {
 	ready := meta.FindStatusCondition(config.Status.Conditions, "Ready")
 	if ready == nil || ready.Status != metav1.ConditionTrue {
-		return fmt.Errorf("OpenObserveConfig '%s' is not ready", config.Name)
+		return fmt.Errorf("OpenObserveConfig '%s' %w", config.Name, errConfigNotReady)
 	}
 	if ready.ObservedGeneration != config.Generation {
-		return fmt.Errorf("OpenObserveConfig '%s' is not ready: generation %d is not validated yet", config.Name, config.Generation)
+		return fmt.Errorf("OpenObserveConfig '%s' %w: generation %d is not validated yet", config.Name, errConfigNotReady, config.Generation)
 	}
 	return nil
 }
@@ -49,6 +53,10 @@ func resolveReadyConfig(ctx context.Context, c client.Reader, ref o2operator.Con
 		return nil, err
 	}
 	if err := checkConfigReady(config); err != nil {
+		// The Config goes not ready once its credentials Secret is deleted; saying so lets a finalizer go instead of waiting.
+		if _, credErr := configref.ReadCredentials(ctx, c, config); configref.IsSecretNotFound(credErr) {
+			return nil, fmt.Errorf("%w: %w", err, credErr)
+		}
 		return nil, err
 	}
 	return config, nil

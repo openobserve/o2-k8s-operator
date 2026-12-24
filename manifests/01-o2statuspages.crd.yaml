@@ -40,6 +40,8 @@ spec:
                 properties:
                   name:
                     type: string
+                    maxLength: 253
+                    pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$'
                     description: Name of the OpenObserveConfig resource
                   namespace:
                     type: string
@@ -79,10 +81,14 @@ spec:
                   name:
                     type: string
                     minLength: 1
+                    maxLength: 253
+                    pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$'
                     description: Name of a Secret in the page's namespace
                   key:
                     type: string
                     default: password
+                    maxLength: 253
+                    pattern: '^(?:|(?:[-_a-zA-Z0-9]|\.[-_a-zA-Z0-9])[-._a-zA-Z0-9]*)$'
                     description: Key holding the password
                 description: The Secret key holding the page password; set exactly when visibility is password. While the page is synced or blocked on the Secret, the operator rereads the Secret every 2 minutes, whatever RESYNC_INTERVAL_SECONDS is (a failed sync retries with backoff, other blocks every 5 minutes), and sends the password when the Secret's uid, resourceVersion or key changes, and records only those. A password changed in the OpenObserve UI is not detected, because OpenObserve never returns it.
               branding:

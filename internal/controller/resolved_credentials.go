@@ -49,8 +49,3 @@ func credentialsReason(err error, fallback string) string {
 	}
 	return fallback
 }
-
-// keepForDelete reports whether a failed connection keeps the finalizer, since a delete needs the grant, the organization and usable credentials.
-func keepForDelete(err error, reason string) bool {
-	return configref.IsNotPermitted(err) || configref.IsUnresolvedCredentials(err) || configref.IsEmptyCredentials(err) || reason == "OrgResolveFailed"
-}

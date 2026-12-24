@@ -122,14 +122,14 @@ func (r *RegexPatternReconciler) finalize(ctx context.Context, p *o2operator.Ope
 		return ctrl.Result{}, nil
 	}
 	if p.Status.PatternID != "" {
-		reason, err := remoteDelete(ctx, r.Client, p.Spec.ConfigRef, p.Namespace, p.Spec.Org, "regex pattern", func(o2 *openobserve.Client) error {
+		reason, err := remoteDelete(ctx, r.Client, p.Spec.ConfigRef, p, p.Spec.Org, "regex pattern", func(o2 *openobserve.Client) error {
 			return o2.DeleteRegexPattern(ctx, p.Status.Organization, p.Status.PatternID)
 		})
 		if err != nil {
 			if openobserve.IsRegexPatternInUse(err) {
 				reason = "PatternInUse"
 			}
-			return ctrl.Result{RequeueAfter: enterpriseRetry}, r.fail(ctx, p, reason, err)
+			return keptResult(reason, err, enterpriseRetry), r.fail(ctx, p, reason, err)
 		}
 	}
 	controllerutil.RemoveFinalizer(p, regexPatternFinalizer)
@@ -138,11 +138,13 @@ func (r *RegexPatternReconciler) finalize(ctx context.Context, p *o2operator.Ope
 
 // fail records Ready=False and returns err for a retry, or nil when the reconcile retries on its own schedule.
 func (r *RegexPatternReconciler) fail(ctx context.Context, p *o2operator.OpenObserveRegexPattern, reason string, err error) error {
-	readyCondition(&p.Status.Conditions, p.Generation, metav1.ConditionFalse, reason, err.Error())
-	if updateErr := r.Status().Update(ctx, p); updateErr != nil && !errors.IsConflict(updateErr) {
-		log.FromContext(ctx).Error(updateErr, "Failed to update status")
+	// A deleting object's same failure is not written again, so a kept finalizer does not rewrite it on each retry.
+	if readyCondition(&p.Status.Conditions, p.Generation, metav1.ConditionFalse, reason, err.Error()) || p.DeletionTimestamp.IsZero() {
+		if updateErr := r.Status().Update(ctx, p); updateErr != nil && !errors.IsConflict(updateErr) {
+			log.FromContext(ctx).Error(updateErr, "Failed to update status")
+		}
 	}
-	if reason == "DeleteFailed" || reason == "PatternInUse" {
+	if deleteKept(reason) || reason == "PatternInUse" {
 		return nil
 	}
 	return err

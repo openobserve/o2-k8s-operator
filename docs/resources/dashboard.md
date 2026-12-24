@@ -115,7 +115,7 @@ spec:
 | `status.conditions[].status` | string |  |  |  |  |
 | `status.conditions[].type` | string |  |  |  |  |
 | `status.dashboardId` | string |  |  |  | Dashboard ID assigned by OpenObserve. |
-| `status.deletionRetryCount` | integer |  |  |  | Tracks the number of deletion attempts. |
+| `status.deletionRetryCount` | integer |  |  |  | Counts the delete failures recorded on Ready, in-use refusals aside; the same failure again is not counted. |
 | `status.folderId` | string |  |  |  | Folder ID where the dashboard is stored. |
 | `status.lastSyncTime` | string |  |  |  | Timestamp of the last successful sync with OpenObserve. |
 | `status.observedGeneration` | integer (int64) |  |  |  | The generation of the most recently observed dashboard. |

@@ -162,7 +162,7 @@ spec:
                 description: Last error encountered during reconciliation
               deletionRetryCount:
                 type: integer
-                description: Tracks the number of deletion attempts
+                description: Counts the delete failures recorded on Ready, in-use refusals aside; the same failure again is not counted.
     subresources:
       status: {}
     additionalPrinterColumns:

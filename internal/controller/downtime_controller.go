@@ -241,11 +241,11 @@ func (r *DowntimeReconciler) finalize(ctx context.Context, d *o2operator.OpenObs
 		return ctrl.Result{}, nil
 	}
 	if d.Status.DowntimeID != "" {
-		reason, err := remoteDelete(ctx, r.Client, d.Spec.ConfigRef, d.Namespace, d.Spec.Org, "downtime", func(o2 *openobserve.Client) error {
+		reason, err := remoteDelete(ctx, r.Client, d.Spec.ConfigRef, d, d.Spec.Org, "downtime", func(o2 *openobserve.Client) error {
 			return r.deleteDowntime(ctx, o2, d)
 		})
 		if err != nil {
-			return ctrl.Result{RequeueAfter: enterpriseRetry}, r.fail(ctx, d, reason, err)
+			return keptResult(reason, err, enterpriseRetry), r.fail(ctx, d, reason, err)
 		}
 	}
 	controllerutil.RemoveFinalizer(d, downtimeFinalizer)
@@ -283,11 +283,13 @@ func (r *DowntimeReconciler) deleteDowntime(ctx context.Context, o2 *openobserve
 
 // fail records Ready=False and returns err for a retry, or nil when the reconcile retries on its own schedule.
 func (r *DowntimeReconciler) fail(ctx context.Context, d *o2operator.OpenObserveDowntime, reason string, err error) error {
-	readyCondition(&d.Status.Conditions, d.Generation, metav1.ConditionFalse, reason, err.Error())
-	if updateErr := r.Status().Update(ctx, d); updateErr != nil && !errors.IsConflict(updateErr) {
-		log.FromContext(ctx).Error(updateErr, "Failed to update status")
+	// A deleting object's same failure is not written again, so a kept finalizer does not rewrite it on each retry.
+	if readyCondition(&d.Status.Conditions, d.Generation, metav1.ConditionFalse, reason, err.Error()) || d.DeletionTimestamp.IsZero() {
+		if updateErr := r.Status().Update(ctx, d); updateErr != nil && !errors.IsConflict(updateErr) {
+			log.FromContext(ctx).Error(updateErr, "Failed to update status")
+		}
 	}
-	if isRefNotReady(err) || reason == "DeleteFailed" {
+	if isRefNotReady(err) || deleteKept(reason) {
 		return nil
 	}
 	return err

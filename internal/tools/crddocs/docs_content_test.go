@@ -104,12 +104,22 @@ func TestPasswordCheckDocsQualifyFailingPages(t *testing.T) {
 }
 
 func TestQuietRetryIsDocumentedWithItsBound(t *testing.T) {
-	for _, path := range []string{"templates/resources/status_page.md.tmpl", "docs/resources/status_page.md", "CHANGELOG.md"} {
+	// #39: the bound is a time window from 2.2.0, so the docs and this release's CHANGELOG entry must say 90 seconds.
+	for _, path := range []string{"templates/resources/status_page.md.tmpl", "docs/resources/status_page.md"} {
 		doc := strings.Join(strings.Fields(readRepoFile(t, path)), " ")
-		for _, want := range []string{"CheckRetrying", "3 times in a row", "rejected credentials"} {
+		for _, want := range []string{"CheckRetrying", "90 seconds after the first failure in a row", "rejected credentials"} {
 			if !strings.Contains(doc, want) {
 				t.Errorf("%s: the quiet retry of a synced page is not documented with %q", path, want)
 			}
 		}
+	}
+	changelog := readRepoFile(t, "CHANGELOG.md")
+	start := strings.Index(changelog, "## [2.2.0]")
+	end := strings.Index(changelog[start+1:], "\n## [")
+	if start < 0 || end < 0 {
+		t.Fatal("CHANGELOG.md has no 2.2.0 section")
+	}
+	if entry := strings.Join(strings.Fields(changelog[start:start+1+end]), " "); !strings.Contains(entry, "90 seconds after the first failure in a row") {
+		t.Error("the 2.2.0 CHANGELOG entry does not give the quiet retry's 90-second bound")
 	}
 }

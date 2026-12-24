@@ -162,11 +162,11 @@ func (r *GroupReconciler) finalize(ctx context.Context, g *o2operator.OpenObserv
 		return ctrl.Result{}, nil
 	}
 	if g.Status.Organization != "" {
-		reason, err := remoteDelete(ctx, r.Client, g.Spec.ConfigRef, g.Namespace, g.Spec.Org, "group", func(o2 *openobserve.Client) error {
+		reason, err := remoteDelete(ctx, r.Client, g.Spec.ConfigRef, g, g.Spec.Org, "group", func(o2 *openobserve.Client) error {
 			return o2.DeleteFGAGroup(ctx, g.Status.Organization, g.Spec.Name)
 		})
 		if err != nil {
-			return ctrl.Result{RequeueAfter: enterpriseRetry}, identityFail(ctx, r.Client, g, reason, err)
+			return keptResult(reason, err, enterpriseRetry), identityFail(ctx, r.Client, g, reason, err)
 		}
 	}
 	controllerutil.RemoveFinalizer(g, groupFinalizer)

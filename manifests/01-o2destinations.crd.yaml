@@ -37,6 +37,8 @@ spec:
                 properties:
                   name:
                     type: string
+                    maxLength: 253
+                    pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$'
                     description: Name of the OpenObserveConfig resource
                   namespace:
                     type: string
@@ -158,7 +160,7 @@ spec:
                 description: Automatically determined category based on type and destinationTypeName
               deletionRetryCount:
                 type: integer
-                description: Tracks the number of deletion attempts
+                description: Counts the delete failures recorded on Ready, in-use refusals aside; the same failure again is not counted.
     additionalPrinterColumns:
     - name: Type
       type: string

@@ -10,17 +10,20 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	o2operator "github.com/openobserve/o2-k8s-operator/v2/api/v1"
-	"github.com/openobserve/o2-k8s-operator/v2/internal/configref"
 	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
 )
 
 const destinationFinalizer = "openobserve.ai/destination-finalizer"
+
+// oldCopyLeftReason is the event reason of a moved destination whose copy in the old organization could not be deleted.
+const oldCopyLeftReason = "OldCopyLeftInOpenObserve"
 
 // DestinationReconciler reconciles a Destination object
 type DestinationReconciler struct {
@@ -60,56 +63,33 @@ func (r *DestinationReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	if !destination.DeletionTimestamp.IsZero() {
 		if controllerutil.ContainsFinalizer(destination, destinationFinalizer) {
 			// Delete the destination from OpenObserve
-			if err := r.deleteExternalDestination(ctx, destination); err != nil {
+			// Every failure keeps the finalizer and is retried, unless its Config or Secret is gone or the namespace is being deleted.
+			if err := r.deleteExternalDestination(ctx, destination); err != nil &&
+				keepFinalizer(ctx, r.Client, destination, fmt.Sprintf("destination %s in organization %s", destination.Spec.Name, destination.Status.Organization), err) {
 				// Check if the destination is in use (conflict error)
-				if openobserve.IsConflictError(err) {
-					// Destination is in use, update status and don't retry
+				if inUse(err) {
 					log.Info("Destination cannot be deleted - it is in use",
 						"destination", destination.Name,
 						"error", err.Error())
 
-					// Update status to indicate the destination is in use
-					r.setCondition(destination, "Ready", metav1.ConditionFalse, "DestinationInUse",
-						"Destination cannot be deleted from OpenObserve: "+err.Error())
+					// The same refusal again is not written, so the retry does not rewrite the resource.
+					if inUseFailure(&destination.Status.Conditions, destination.Generation, "DestinationInUse", "Destination cannot be deleted from OpenObserve: "+err.Error()) {
+						if updateErr := r.Status().Update(ctx, destination); updateErr != nil {
+							log.Error(updateErr, "Failed to update status")
+						}
+					}
+
+					return ctrl.Result{RequeueAfter: inUseRetry}, nil
+				}
+
+				if _, changed := deleteFailure(&destination.Status.Conditions, destination.Generation, err); changed {
+					destination.Status.DeletionRetryCount++
 					if updateErr := r.Status().Update(ctx, destination); updateErr != nil {
 						log.Error(updateErr, "Failed to update status")
 					}
-
-					// Don't return error to prevent continuous retries
-					// The resource will remain in Kubernetes with the finalizer
-					// User must remove references to this destination first
-					return ctrl.Result{}, nil
 				}
-
-				// For other errors, check retry count
-				destination.Status.DeletionRetryCount++
-				if destination.Status.DeletionRetryCount >= 3 {
-					// Max retries exceeded, stop retrying
-					log.Error(err, "Failed to delete external destination after max retries",
-						"destination", destination.Name,
-						"retryCount", destination.Status.DeletionRetryCount)
-
-					// Update status to indicate deletion failed
-					r.setCondition(destination, "Ready", metav1.ConditionFalse, "DeletionFailed",
-						fmt.Sprintf("Failed to delete from OpenObserve after %d attempts: %v", destination.Status.DeletionRetryCount, err))
-					if updateErr := r.Status().Update(ctx, destination); updateErr != nil {
-						log.Error(updateErr, "Failed to update status")
-					}
-
-					// Don't return error to stop retries
-					return ctrl.Result{}, nil
-				}
-
-				// Update retry count in status
-				if updateErr := r.Status().Update(ctx, destination); updateErr != nil {
-					log.Error(updateErr, "Failed to update retry count")
-				}
-
-				// Other errors should be retried (up to max)
-				log.Error(err, "Failed to delete external destination, will retry",
-					"destination", destination.Name,
-					"retryCount", destination.Status.DeletionRetryCount)
-				return ctrl.Result{}, err
+				log.Info("Failed to delete external destination, will retry", "destination", destination.Name, "error", err.Error())
+				return deleteRetry(err)
 			}
 
 			// Deletion successful, remove finalizer
@@ -199,22 +179,13 @@ func (r *DestinationReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 
 	log.Info("Resolved organization", "orgName", orgName, "orgIdentifier", org)
 
-	// Only a successful write records the organization and server; nothing else is this resource's to move or delete.
+	// Only a write the server accepted records the organization and server. The organization last written on this server
+	// is deleted only after the new one is written, so a move that fails never loses the destination.
 	server := serverOf(config)
-	if destination.Status.ObservedGeneration == 0 || !sameServer(destination.Status.Endpoint, server) {
-		forgetDestinationTarget(destination)
-	}
-	orgChanged := destination.Status.Organization != "" && destination.Status.Organization != org
-	if orgChanged {
-		log.Info("Organization changed, deleting the destination from the old organization",
-			"oldOrg", destination.Status.Organization, "newOrg", org, "destinationName", destination.Spec.Name)
-		if err := o2Client.DeleteDestination(ctx, destination.Status.Organization, destination.Spec.Name); err != nil {
-			if !openobserve.IsNotFoundError(err) {
-				log.Error(err, "Failed to delete destination from old organization", "org", destination.Status.Organization)
-				// Continue with creation in new org even if deletion fails
-			}
-		}
-		forgetDestinationTarget(destination)
+	sameRecordedServer := sameServer(destination.Status.Endpoint, server)
+	oldOrg := ""
+	if destination.Status.ObservedGeneration > 0 && sameRecordedServer && destination.Status.Organization != "" && destination.Status.Organization != org {
+		oldOrg = destination.Status.Organization
 	}
 
 	// Log if this is an alert destination with a template
@@ -223,102 +194,80 @@ func (r *DestinationReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		log.Info("Alert destination uses template", "templateName", destination.Spec.Template, "category", category)
 	}
 
-	// Check if destination needs to be synced (created or updated)
-	needsSync := destination.Status.ObservedGeneration != destination.Generation || orgChanged || destination.Status.Endpoint == "" ||
-		resyncDue(destination.Status.LastSyncTime, r.ResyncInterval)
-
-	if needsSync {
-		// Check if a destination with this name already exists
-		log.Info("Checking for existing destination", "destinationName", destination.Spec.Name, "organization", org)
-		existing, err := o2Client.GetDestinationByName(ctx, org, destination.Spec.Name)
-		if err != nil && !openobserve.IsNotFoundError(err) {
-			log.Error(err, "Failed to check for existing destination")
-			r.setCondition(destination, "Ready", metav1.ConditionFalse, "CheckFailed", err.Error())
-			if updateErr := r.Status().Update(ctx, destination); updateErr != nil {
-				log.Error(updateErr, "Failed to update status")
-			}
-			return ctrl.Result{}, err
-		}
-
-		if existing != nil {
-			// Update existing destination
-			log.Info("Updating destination in OpenObserve", "destination", destination.Name, "organization", org, "category", category)
-			err := o2Client.UpdateDestination(ctx, org, destination.Spec.Name, destination)
-			if err != nil {
-				log.Error(err, "Failed to update destination in OpenObserve")
-				r.setCondition(destination, "Ready", metav1.ConditionFalse, "UpdateFailed", err.Error())
-				destination.Status.LastSyncTime = &metav1.Time{Time: metav1.Now().Time}
-
-				// Fetch fresh resource before updating status
-				freshDestination := &o2operator.OpenObserveDestination{}
-				if getErr := r.Get(ctx, req.NamespacedName, freshDestination); getErr != nil {
-					log.Error(getErr, "Failed to get fresh destination resource")
-					return ctrl.Result{}, getErr
-				}
-
-				// Update status on fresh resource
-				freshDestination.Status = destination.Status
-				if updateErr := r.Status().Update(ctx, freshDestination); updateErr != nil {
-					log.Error(updateErr, "Failed to update status")
-				}
-				return ctrl.Result{}, err
-			}
-			log.Info("Successfully updated destination in OpenObserve", "destination", destination.Name)
-		} else {
-			// Create new destination
-			log.Info("Creating destination in OpenObserve", "destination", destination.Name, "organization", org, "category", category)
-			err := o2Client.CreateDestination(ctx, org, destination)
-			if err != nil {
-				log.Error(err, "Failed to create destination in OpenObserve")
-				r.setCondition(destination, "Ready", metav1.ConditionFalse, "CreateFailed", err.Error())
-				destination.Status.LastSyncTime = &metav1.Time{Time: metav1.Now().Time}
-
-				// Fetch fresh resource before updating status
-				freshDestination := &o2operator.OpenObserveDestination{}
-				if getErr := r.Get(ctx, req.NamespacedName, freshDestination); getErr != nil {
-					log.Error(getErr, "Failed to get fresh destination resource")
-					return ctrl.Result{}, getErr
-				}
-
-				// Update status on fresh resource
-				freshDestination.Status = destination.Status
-				if updateErr := r.Status().Update(ctx, freshDestination); updateErr != nil {
-					log.Error(updateErr, "Failed to update status")
-				}
-				return ctrl.Result{}, err
-			}
-			log.Info("Successfully created destination in OpenObserve", "destination", destination.Name)
-		}
-
-		// Update status to reflect successful sync
-		r.setCondition(destination, "Ready", metav1.ConditionTrue, "Synced", fmt.Sprintf("Destination synced successfully as %s destination", category))
-		destination.Status.Organization, destination.Status.Endpoint = org, server
-		destination.Status.ObservedGeneration = destination.Generation
-		destination.Status.LastSyncTime = &metav1.Time{Time: metav1.Now().Time}
-
-		// Fetch fresh resource before updating status
-		freshDestination := &o2operator.OpenObserveDestination{}
-		if getErr := r.Get(ctx, req.NamespacedName, freshDestination); getErr != nil {
-			log.Error(getErr, "Failed to get fresh destination resource")
-			return ctrl.Result{}, getErr
-		}
-
-		// Update status on fresh resource
-		freshDestination.Status = destination.Status
-		if updateErr := r.Status().Update(ctx, freshDestination); updateErr != nil {
-			log.Error(updateErr, "Failed to update status after successful sync")
-			return ctrl.Result{}, updateErr
-		}
-	} else {
-		// Already in sync
+	needsSync := destination.Status.ObservedGeneration != destination.Generation || oldOrg != "" || !sameRecordedServer ||
+		destination.Status.Endpoint == "" || resyncDue(destination.Status.LastSyncTime, r.ResyncInterval)
+	if !needsSync {
 		log.Info("Destination already in sync", "destination", destination.Name, "generation", destination.Generation)
 		r.setCondition(destination, "Ready", metav1.ConditionTrue, "InSync", fmt.Sprintf("Destination is in sync as %s destination", category))
 		if updateErr := r.Status().Update(ctx, destination); updateErr != nil {
 			log.Error(updateErr, "Failed to update status")
 		}
+		return resyncResult(r.ResyncInterval), nil
 	}
 
+	log.Info("Checking for existing destination", "destinationName", destination.Spec.Name, "organization", org)
+	existing, err := o2Client.GetDestinationByName(ctx, org, destination.Spec.Name)
+	if err != nil && !openobserve.IsNotFoundError(err) {
+		return r.syncFailed(ctx, req, destination, "CheckFailed", err)
+	}
+	reason := "CreateFailed"
+	if existing != nil {
+		reason = "UpdateFailed"
+		log.Info("Updating destination in OpenObserve", "destination", destination.Name, "organization", org, "category", category)
+		err = o2Client.UpdateDestination(ctx, org, destination.Spec.Name, destination)
+	} else {
+		log.Info("Creating destination in OpenObserve", "destination", destination.Name, "organization", org, "category", category)
+		err = o2Client.CreateDestination(ctx, org, destination)
+	}
+	if b, ok := enterpriseBlocked(err).(*blocked); ok {
+		r.setCondition(destination, "Ready", metav1.ConditionFalse, b.reason, b.msg)
+		if err := writeStatusRetrying(ctx, r.Client, destination, func(fresh client.Object) {
+			fresh.(*o2operator.OpenObserveDestination).Status = destination.Status
+		}); err != nil {
+			return ctrl.Result{}, err
+		}
+		return ctrl.Result{RequeueAfter: 5 * time.Minute}, nil
+	}
+	if err != nil {
+		return r.syncFailed(ctx, req, destination, reason, err)
+	}
+	log.Info("Successfully wrote destination to OpenObserve", "destination", destination.Name, "organization", org)
+
+	r.setCondition(destination, "Ready", metav1.ConditionTrue, "Synced", fmt.Sprintf("Destination synced successfully as %s destination", category))
+	destination.Status.Organization, destination.Status.Endpoint = org, server
+	destination.Status.ObservedGeneration = destination.Generation
+	destination.Status.LastSyncTime = &metav1.Time{Time: metav1.Now().Time}
+	if err := writeStatusRetrying(ctx, r.Client, destination, func(fresh client.Object) {
+		fresh.(*o2operator.OpenObserveDestination).Status = destination.Status
+	}); err != nil {
+		log.Error(err, "Failed to update status after successful sync")
+		return ctrl.Result{}, err
+	}
+	if oldOrg != "" {
+		if err := o2Client.DeleteDestination(ctx, oldOrg, destination.Spec.Name); err != nil && !openobserve.IsNotFoundError(err) {
+			oldCopyLeft(ctx, destination, oldOrg, org, eventCause(err))
+		}
+	}
 	return resyncResult(r.ResyncInterval), nil
+}
+
+// syncFailed records a failed check or write on a fresh copy and returns err for a retry.
+func (r *DestinationReconciler) syncFailed(ctx context.Context, req ctrl.Request, destination *o2operator.OpenObserveDestination,
+	reason string, err error) (ctrl.Result, error) {
+	log.FromContext(ctx).Error(err, "Failed to sync destination", "reason", reason)
+	r.setCondition(destination, "Ready", metav1.ConditionFalse, reason, err.Error())
+	// lastSyncTime is only set by a write the server accepted; a failure must not postpone the next drift resync.
+	fresh := &o2operator.OpenObserveDestination{}
+	if getErr := r.Get(ctx, req.NamespacedName, fresh); getErr != nil {
+		return ctrl.Result{}, getErr
+	}
+	fresh.Status = destination.Status
+	if updateErr := writeStatusRetrying(ctx, r.Client, fresh, func(newer client.Object) {
+		newer.(*o2operator.OpenObserveDestination).Status = destination.Status
+	}); updateErr != nil {
+		log.FromContext(ctx).Error(updateErr, "Failed to update status")
+	}
+	return ctrl.Result{}, err
 }
 
 // validateDestination validates the destination configuration
@@ -404,26 +353,13 @@ func (r *DestinationReconciler) deleteExternalDestination(ctx context.Context, d
 		return nil
 	}
 
-	// Resolve config and create client
 	config, err := r.resolveConfig(ctx, destination)
 	if err != nil {
-		// A synced resource is only deleted with its namespace still granted; otherwise the finalizer stays.
-		if configref.IsNotPermitted(err) {
-			return err
-		}
-		// If config is not found during deletion, consider it a success
-		if errors.IsNotFound(err) {
-			log.Info("OpenObserveConfig not found during deletion, skipping external deletion")
-			return nil
-		}
 		return err
 	}
-
 	o2Client, err := r.createClientFromConfig(ctx, config)
 	if err != nil {
-		log.Error(err, "Failed to create OpenObserve client during deletion")
-		// Consider this non-fatal during deletion
-		return nil
+		return err
 	}
 	if !sameServer(destination.Status.Endpoint, serverOf(config)) {
 		log.Info("The destination was written to another server than the Config's, skipping external deletion", "endpoint", openobserve.CanonicalEndpoint(destination.Status.Endpoint))
@@ -441,13 +377,10 @@ func (r *DestinationReconciler) deleteExternalDestination(ctx context.Context, d
 			orgName = "default"
 		}
 		if org, err = o2Client.ResolveOrgIdentifier(ctx, orgName); err != nil {
-			log.Error(err, "Failed to resolve organization during deletion")
-			// Consider this non-fatal during deletion
-			return nil
+			return fmt.Errorf("failed to resolve organization %s: %w", orgName, err)
 		}
 	}
 
-	// Delete the destination from OpenObserve
 	err = o2Client.DeleteDestination(ctx, org, destination.Spec.Name)
 	if err != nil {
 		if openobserve.IsNotFoundError(err) {
@@ -463,12 +396,6 @@ func (r *DestinationReconciler) deleteExternalDestination(ctx context.Context, d
 
 	log.Info("Successfully deleted destination from OpenObserve", "destination", destination.Spec.Name)
 	return nil
-}
-
-// forgetDestinationTarget drops the recorded target, so the next successful write records a new one.
-func forgetDestinationTarget(destination *o2operator.OpenObserveDestination) {
-	destination.Status.ObservedGeneration = 0
-	destination.Status.Organization, destination.Status.Endpoint = "", ""
 }
 
 func (r *DestinationReconciler) setCondition(destination *o2operator.OpenObserveDestination, conditionType string, status metav1.ConditionStatus, reason, message string) {
@@ -490,9 +417,19 @@ func (r *DestinationReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	}
 
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&o2operator.OpenObserveDestination{}).
+		For(&o2operator.OpenObserveDestination{}, builder.WithPredicates(deletingUpdates)).
 		WithOptions(controller.Options{
 			MaxConcurrentReconciles: concurrency,
 		}).
 		Complete(r)
+}
+
+// oldCopyLeft announces that a moved destination's copy in organization from could not be deleted and must be by hand.
+func oldCopyLeft(ctx context.Context, destination *o2operator.OpenObserveDestination, from, to string, err error) {
+	msg := fmt.Sprintf("destination %s moved to organization %s, and its copy in organization %s could not be deleted and is left "+
+		"there; delete it in OpenObserve (%v)", destination.Spec.Name, to, from, err)
+	log.FromContext(ctx).Info("The moved destination's old copy was not deleted", "organization", from, "cause", err.Error())
+	if finalizerEvents != nil {
+		finalizerEvents.Event(destination, "Warning", oldCopyLeftReason, msg)
+	}
 }

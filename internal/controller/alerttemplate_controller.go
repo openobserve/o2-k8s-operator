@@ -11,13 +11,13 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	o2operator "github.com/openobserve/o2-k8s-operator/v2/api/v1"
-	"github.com/openobserve/o2-k8s-operator/v2/internal/configref"
 	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
 )
 
@@ -57,56 +57,33 @@ func (r *AlertTemplateReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	if !alertTemplate.DeletionTimestamp.IsZero() {
 		if controllerutil.ContainsFinalizer(alertTemplate, alertTemplateFinalizer) {
 			// Delete the alert template from OpenObserve
-			if err := r.deleteExternalAlertTemplate(ctx, alertTemplate); err != nil {
+			// Every failure keeps the finalizer and is retried, unless its Config or Secret is gone or the namespace is being deleted.
+			if err := r.deleteExternalAlertTemplate(ctx, alertTemplate); err != nil &&
+				keepFinalizer(ctx, r.Client, alertTemplate, fmt.Sprintf("alert template %s in organization %s", alertTemplate.Spec.Name, alertTemplate.Status.Organization), err) {
 				// Check if the template is in use (conflict error)
-				if openobserve.IsConflictError(err) {
-					// Template is in use, update status and don't retry
+				if inUse(err) {
 					log.Info("Alert template cannot be deleted - it is in use",
 						"template", alertTemplate.Name,
 						"error", err.Error())
 
-					// Update status to indicate the template is in use
-					r.setCondition(alertTemplate, "Ready", metav1.ConditionFalse, "TemplateInUse",
-						"Template cannot be deleted from OpenObserve: "+err.Error())
+					// The same refusal again is not written, so the retry does not rewrite the resource.
+					if inUseFailure(&alertTemplate.Status.Conditions, alertTemplate.Generation, "TemplateInUse", "Template cannot be deleted from OpenObserve: "+err.Error()) {
+						if updateErr := r.Status().Update(ctx, alertTemplate); updateErr != nil {
+							log.Error(updateErr, "Failed to update status")
+						}
+					}
+
+					return ctrl.Result{RequeueAfter: inUseRetry}, nil
+				}
+
+				if _, changed := deleteFailure(&alertTemplate.Status.Conditions, alertTemplate.Generation, err); changed {
+					alertTemplate.Status.DeletionRetryCount++
 					if updateErr := r.Status().Update(ctx, alertTemplate); updateErr != nil {
 						log.Error(updateErr, "Failed to update status")
 					}
-
-					// Don't return error to prevent continuous retries
-					// The resource will remain in Kubernetes with the finalizer
-					// User must remove the destination using this template first
-					return ctrl.Result{}, nil
 				}
-
-				// For other errors, check retry count
-				alertTemplate.Status.DeletionRetryCount++
-				if alertTemplate.Status.DeletionRetryCount >= 3 {
-					// Max retries exceeded, stop retrying
-					log.Error(err, "Failed to delete external alert template after max retries",
-						"template", alertTemplate.Name,
-						"retryCount", alertTemplate.Status.DeletionRetryCount)
-
-					// Update status to indicate deletion failed
-					r.setCondition(alertTemplate, "Ready", metav1.ConditionFalse, "DeletionFailed",
-						fmt.Sprintf("Failed to delete from OpenObserve after %d attempts: %v", alertTemplate.Status.DeletionRetryCount, err))
-					if updateErr := r.Status().Update(ctx, alertTemplate); updateErr != nil {
-						log.Error(updateErr, "Failed to update status")
-					}
-
-					// Don't return error to stop retries
-					return ctrl.Result{}, nil
-				}
-
-				// Update retry count in status
-				if updateErr := r.Status().Update(ctx, alertTemplate); updateErr != nil {
-					log.Error(updateErr, "Failed to update retry count")
-				}
-
-				// Other errors should be retried (up to max)
-				log.Error(err, "Failed to delete external alert template, will retry",
-					"template", alertTemplate.Name,
-					"retryCount", alertTemplate.Status.DeletionRetryCount)
-				return ctrl.Result{}, err
+				log.Info("Failed to delete external alert template, will retry", "alertTemplate", alertTemplate.Name, "error", err.Error())
+				return deleteRetry(err)
 			}
 
 			// Remove finalizer
@@ -285,24 +262,13 @@ func (r *AlertTemplateReconciler) deleteExternalAlertTemplate(ctx context.Contex
 		return nil
 	}
 
-	// Resolve config
 	config, err := r.resolveConfig(ctx, alertTemplate)
 	if err != nil {
-		// A synced resource is only deleted with its namespace still granted; otherwise the finalizer stays.
-		if configref.IsNotPermitted(err) {
-			return err
-		}
-		log.Error(err, "Failed to resolve config for deletion, skipping")
-		// Don't block deletion if config is gone
-		return nil
+		return err
 	}
-
-	// Create client
 	o2Client, err := r.createClientFromConfig(ctx, config)
 	if err != nil {
-		log.Error(err, "Failed to create client for deletion, skipping")
-		// Don't block deletion if we can't create client
-		return nil
+		return err
 	}
 	if !sameServer(alertTemplate.Status.Endpoint, serverOf(config)) {
 		log.Info("The template was written to another server than the Config's, skipping deletion", "endpoint", openobserve.CanonicalEndpoint(alertTemplate.Status.Endpoint))
@@ -320,8 +286,8 @@ func (r *AlertTemplateReconciler) deleteExternalAlertTemplate(ctx context.Contex
 			orgName = "default"
 		}
 		if org, err = o2Client.ResolveOrgIdentifier(ctx, orgName); err != nil {
-			log.Error(err, "Failed to resolve organization for deletion, using name as-is", "orgName", orgName)
-			org = orgName // Fallback to using name directly
+			// A guessed organization could answer 404 for an object that is still there, which would release the finalizer.
+			return fmt.Errorf("failed to resolve organization %s: %w", orgName, err)
 		}
 	}
 
@@ -358,7 +324,7 @@ func (r *AlertTemplateReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	}
 
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&o2operator.OpenObserveAlertTemplate{}).
+		For(&o2operator.OpenObserveAlertTemplate{}, builder.WithPredicates(deletingUpdates)).
 		WithOptions(controller.Options{
 			MaxConcurrentReconciles: concurrency,
 		}).

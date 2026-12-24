@@ -560,7 +560,7 @@ spec:
                   format: int64
                 deletionRetryCount:
                   type: integer
-                  description: Tracks the number of deletion attempts
+                  description: Counts the delete failures recorded on Ready, in-use refusals aside; the same failure again is not counted.
       subresources:
         status: {}
       additionalPrinterColumns:
@@ -691,7 +691,7 @@ spec:
                   format: int64
                 deletionRetryCount:
                   type: integer
-                  description: Tracks the number of deletion attempts
+                  description: Counts the delete failures recorded on Ready, in-use refusals aside; the same failure again is not counted.
       additionalPrinterColumns:
         - name: Type
           type: string
@@ -1456,7 +1456,7 @@ spec:
                   description: The generation of the most recently observed dashboard
                 deletionRetryCount:
                   type: integer
-                  description: Tracks the number of deletion attempts
+                  description: Counts the delete failures recorded on Ready, in-use refusals aside; the same failure again is not counted.
       additionalPrinterColumns:
         - name: Title
           type: string
@@ -1520,6 +1520,8 @@ spec:
                   properties:
                     name:
                       type: string
+                      maxLength: 253
+                      pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$'
                       description: Name of the OpenObserveConfig resource
                     namespace:
                       type: string
@@ -1641,7 +1643,7 @@ spec:
                   description: Automatically determined category based on type and destinationTypeName
                 deletionRetryCount:
                   type: integer
-                  description: Tracks the number of deletion attempts
+                  description: Counts the delete failures recorded on Ready, in-use refusals aside; the same failure again is not counted.
       additionalPrinterColumns:
         - name: Type
           type: string
@@ -2965,7 +2967,7 @@ spec:
                   description: Last error encountered during reconciliation
                 deletionRetryCount:
                   type: integer
-                  description: Tracks the number of deletion attempts
+                  description: Counts the delete failures recorded on Ready, in-use refusals aside; the same failure again is not counted.
       subresources:
         status: {}
       additionalPrinterColumns:
@@ -4902,7 +4904,7 @@ spec:
                   format: int64
                 deletionRetryCount:
                   type: integer
-                  description: Tracks the number of deletion attempts
+                  description: Counts the delete failures recorded on Ready, in-use refusals aside; the same failure again is not counted.
       subresources:
         status: {}
       additionalPrinterColumns:
@@ -5854,6 +5856,8 @@ spec:
                   properties:
                     name:
                       type: string
+                      maxLength: 253
+                      pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$'
                       description: Name of the OpenObserveConfig resource
                     namespace:
                       type: string
@@ -6048,6 +6052,8 @@ spec:
                   properties:
                     name:
                       type: string
+                      maxLength: 253
+                      pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$'
                       description: Name of the OpenObserveConfig resource
                     namespace:
                       type: string
@@ -6087,10 +6093,14 @@ spec:
                     name:
                       type: string
                       minLength: 1
+                      maxLength: 253
+                      pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$'
                       description: Name of a Secret in the page's namespace
                     key:
                       type: string
                       default: password
+                      maxLength: 253
+                      pattern: '^(?:|(?:[-_a-zA-Z0-9]|\.[-_a-zA-Z0-9])[-._a-zA-Z0-9]*)$'
                       description: Key holding the password
                   description: The Secret key holding the page password; set exactly when visibility is password. While the page is synced or blocked on the Secret, the operator rereads the Secret every 2 minutes, whatever RESYNC_INTERVAL_SECONDS is (a failed sync retries with backoff, other blocks every 5 minutes), and sends the password when the Secret's uid, resourceVersion or key changes, and records only those. A password changed in the OpenObserve UI is not detected, because OpenObserve never returns it.
                 branding:

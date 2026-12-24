@@ -222,7 +222,7 @@ func identityFail(ctx context.Context, c client.Client, obj client.Object, reaso
 	if updateErr := c.Status().Update(ctx, obj); updateErr != nil && !errors.IsConflict(updateErr) {
 		log.FromContext(ctx).Error(updateErr, "Failed to update status")
 	}
-	if reason == "DeleteFailed" {
+	if deleteKept(reason) {
 		return nil
 	}
 	return err

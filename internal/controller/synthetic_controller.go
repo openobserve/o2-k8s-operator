@@ -167,8 +167,12 @@ func (r *SyntheticReconciler) check(ctx context.Context, syn *o2operator.OpenObs
 		if !ok {
 			return "", fmt.Errorf("%s: Secret %s has no key %q", field, name, key)
 		}
-		sources.add(field, name, key, string(v))
-		return string(v), nil
+		text, err := secretText(field, name, key, v)
+		if err != nil {
+			return "", err
+		}
+		sources.add(field, name, key, text)
+		return text, nil
 	}
 	out := &openobserve.Synthetic{
 		TzOffset: s.TzOffset, Name: s.Name, Description: s.Description, Tags: nonNil(s.Tags), Type: s.Type, Target: s.Target,
@@ -236,16 +240,16 @@ func (r *SyntheticReconciler) finalize(ctx context.Context, syn *o2operator.Open
 		return ctrl.Result{}, nil
 	}
 	if syn.Status.SyntheticID != "" {
-		o2, _, reason, err := connectOrg(ctx, r.Client, syn.Spec.ConfigRef, syn.Namespace, syn.Spec.Org)
+		o2, _, _, err := connectOrg(ctx, r.Client, syn.Spec.ConfigRef, syn.Namespace, syn.Spec.Org)
 		switch {
-		case err != nil && keepForDelete(err, reason):
-			// Without the grant or the organization the check cannot be deleted, so the resource is kept rather than orphaning it.
-			return ctrl.Result{RequeueAfter: syntheticRetry}, r.fail(ctx, syn, reason, err)
+		case err != nil && keepFinalizer(ctx, r.Client, syn, fmt.Sprintf("synthetic check %s in organization %s", syn.Status.SyntheticID, syn.Status.Organization), err):
+			return keptResult(deleteReason(err), err, syntheticRetry), r.fail(ctx, syn, deleteReason(err), err)
 		case err != nil:
-			log.FromContext(ctx).Info("Config unavailable; removing the finalizer without deleting the synthetic", "error", err.Error())
+			// keepFinalizer announced what is left in OpenObserve.
 		default:
-			if err := o2.DeleteSynthetic(ctx, syn.Status.Organization, syn.Status.SyntheticID, syn.Status.FolderID); err != nil {
-				return ctrl.Result{RequeueAfter: syntheticRetry}, r.fail(ctx, syn, syntheticReason(err, "DeleteFailed"), err)
+			if err := o2.DeleteSynthetic(ctx, syn.Status.Organization, syn.Status.SyntheticID, syn.Status.FolderID); err != nil &&
+				keepFinalizer(ctx, r.Client, syn, "synthetic check "+syn.Status.SyntheticID, err) {
+				return keptResult(syntheticReason(err, deleteReason(err)), err, syntheticRetry), r.fail(ctx, syn, syntheticReason(err, deleteReason(err)), err)
 			}
 		}
 	}
@@ -255,11 +259,13 @@ func (r *SyntheticReconciler) finalize(ctx context.Context, syn *o2operator.Open
 
 // fail records Ready=False and returns err for a retry, or nil when the reconcile retries on its own schedule.
 func (r *SyntheticReconciler) fail(ctx context.Context, syn *o2operator.OpenObserveSynthetic, reason string, err error) error {
-	readyCondition(&syn.Status.Conditions, syn.Generation, metav1.ConditionFalse, reason, err.Error())
-	if updateErr := r.Status().Update(ctx, syn); updateErr != nil && !errors.IsConflict(updateErr) {
-		log.FromContext(ctx).Error(updateErr, "Failed to update status")
+	// A deleting object's same failure is not written again, so a kept finalizer does not rewrite it on each retry.
+	if readyCondition(&syn.Status.Conditions, syn.Generation, metav1.ConditionFalse, reason, err.Error()) || syn.DeletionTimestamp.IsZero() {
+		if updateErr := r.Status().Update(ctx, syn); updateErr != nil && !errors.IsConflict(updateErr) {
+			log.FromContext(ctx).Error(updateErr, "Failed to update status")
+		}
 	}
-	if reason == "SecretError" || reason == "DeleteFailed" || reason == "SyntheticsDisabled" {
+	if reason == "SecretError" || deleteKept(reason) || reason == "SyntheticsDisabled" {
 		return nil
 	}
 	return err

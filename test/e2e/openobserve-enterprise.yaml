@@ -29,6 +29,8 @@ spec:
         - {name: O2_INCIDENTS_ENABLED, value: "true"}
         # Custom status page domains are off without a TLS mode; proxy mode proves a claim by TXT record and needs no target.
         - {name: ZO_STATUS_PAGE_DOMAIN_TLS, value: proxy}
+        # Proxy mode answers hosts outside its app and operational lists as page domains; this server has no other URL to keep.
+        - {name: ZO_WEB_URL, value: "http://openobserve-enterprise.__NAMESPACE__.svc:5080"}
         ports:
         - containerPort: 5080
         readinessProbe:

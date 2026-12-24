@@ -72,8 +72,10 @@ server refuses them. A `Pipeline` sends to one from a `remote_stream` node's
 `destination_name`.
 
 Email and SNS destinations must be alert destinations. `spec.name` is
-immutable. A destination cannot be deleted while an `Alert` or a `Pipeline`
-on the same server and organization uses it (`Destination is in use by alert
-'...' in namespace '...'`, `... by pipeline ...`). Updates keep the
-server's `output_format`, `destination_type_name` and `metadata` when the
+immutable. A destination cannot be deleted while an `Alert` on the same
+server and organization uses it (`Destination is in use by alert '...' in
+namespace '...'`), or while `Pipeline`s last written there send to it
+(`Destination is in use by N pipeline(s) ...`, the count only). Updates keep
+the server's `output_format`, `destination_type_name` and `metadata` when the
 resource does not set them.
+

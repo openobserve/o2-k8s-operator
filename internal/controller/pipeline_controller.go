@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -13,13 +14,13 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/record"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	o2operator "github.com/openobserve/o2-k8s-operator/v2/api/v1"
-	"github.com/openobserve/o2-k8s-operator/v2/internal/configref"
 	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
 )
 
@@ -61,56 +62,33 @@ func (r *PipelineReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	if !pipeline.DeletionTimestamp.IsZero() {
 		if controllerutil.ContainsFinalizer(pipeline, pipelineFinalizer) {
 			// Delete the pipeline from OpenObserve
-			if err := r.deleteExternalPipeline(ctx, pipeline); err != nil {
+			// Every failure keeps the finalizer and is retried, unless its Config or Secret is gone or the namespace is being deleted.
+			if err := r.deleteExternalPipeline(ctx, pipeline); err != nil &&
+				keepFinalizer(ctx, r.Client, pipeline, fmt.Sprintf("pipeline %s in organization %s", pipeline.Status.OpenObservePipelineID, pipeline.Status.Organization), err) {
 				// Check if the pipeline is in use (conflict error)
-				if openobserve.IsConflictError(err) {
-					// Pipeline is in use, update status and don't retry
+				if inUse(err) {
 					log.Info("Pipeline cannot be deleted - it is in use",
 						"pipeline", pipeline.Name,
 						"error", err.Error())
 
-					// Update status to indicate the pipeline is in use
-					r.setCondition(pipeline, "Ready", metav1.ConditionFalse, "PipelineInUse",
-						"Pipeline cannot be deleted from OpenObserve: "+err.Error())
+					// The same refusal again is not written, so the retry does not rewrite the resource.
+					if inUseFailure(&pipeline.Status.Conditions, pipeline.Generation, "PipelineInUse", "Pipeline cannot be deleted from OpenObserve: "+err.Error()) {
+						if updateErr := r.Status().Update(ctx, pipeline); updateErr != nil {
+							log.Error(updateErr, "Failed to update status")
+						}
+					}
+
+					return ctrl.Result{RequeueAfter: inUseRetry}, nil
+				}
+
+				if _, changed := deleteFailure(&pipeline.Status.Conditions, pipeline.Generation, err); changed {
+					pipeline.Status.DeletionRetryCount++
 					if updateErr := r.Status().Update(ctx, pipeline); updateErr != nil {
 						log.Error(updateErr, "Failed to update status")
 					}
-
-					// Don't return error to prevent continuous retries
-					// The resource will remain in Kubernetes with the finalizer
-					// User must remove references to this pipeline first
-					return ctrl.Result{}, nil
 				}
-
-				// For other errors, check retry count
-				pipeline.Status.DeletionRetryCount++
-				if pipeline.Status.DeletionRetryCount >= 3 {
-					// Max retries exceeded, stop retrying
-					log.Error(err, "Failed to delete external pipeline after max retries",
-						"pipeline", pipeline.Name,
-						"retryCount", pipeline.Status.DeletionRetryCount)
-
-					// Update status to indicate deletion failed
-					r.setCondition(pipeline, "Ready", metav1.ConditionFalse, "DeletionFailed",
-						fmt.Sprintf("Failed to delete from OpenObserve after %d attempts: %v", pipeline.Status.DeletionRetryCount, err))
-					if updateErr := r.Status().Update(ctx, pipeline); updateErr != nil {
-						log.Error(updateErr, "Failed to update status")
-					}
-
-					// Don't return error to stop retries
-					return ctrl.Result{}, nil
-				}
-
-				// Update retry count in status
-				if updateErr := r.Status().Update(ctx, pipeline); updateErr != nil {
-					log.Error(updateErr, "Failed to update retry count")
-				}
-
-				// Other errors should be retried (up to max)
-				log.Error(err, "Failed to delete external pipeline, will retry",
-					"pipeline", pipeline.Name,
-					"retryCount", pipeline.Status.DeletionRetryCount)
-				return ctrl.Result{}, err
+				log.Info("Failed to delete external pipeline, will retry", "pipeline", pipeline.Name, "error", err.Error())
+				return deleteRetry(err)
 			}
 
 			// Deletion successful, remove finalizer
@@ -423,24 +401,13 @@ func (r *PipelineReconciler) deleteExternalPipeline(ctx context.Context, pipelin
 		return nil
 	}
 
-	// Resolve config
 	config, err := r.resolveConfig(ctx, pipeline)
 	if err != nil {
-		// A synced resource is only deleted with its namespace still granted; otherwise the finalizer stays.
-		if configref.IsNotPermitted(err) {
-			return err
-		}
-		log.Error(err, "Failed to resolve config for deletion, skipping")
-		// Don't block deletion if config is gone
-		return nil
+		return err
 	}
-
-	// Create client
 	o2Client, err := r.createClientFromConfig(ctx, config)
 	if err != nil {
-		log.Error(err, "Failed to create client for deletion, skipping")
-		// Don't block deletion if we can't create client
-		return nil
+		return err
 	}
 	if !sameServer(pipeline.Status.Endpoint, serverOf(config)) {
 		log.Info("The pipeline was written to another server than the Config's, skipping deletion", "endpoint", openobserve.CanonicalEndpoint(pipeline.Status.Endpoint))
@@ -460,8 +427,8 @@ func (r *PipelineReconciler) deleteExternalPipeline(ctx context.Context, pipelin
 	if org == "" {
 		org, err = o2Client.ResolveOrgIdentifier(ctx, orgName)
 		if err != nil {
-			log.Error(err, "Failed to resolve organization for deletion, using name as-is", "orgName", orgName)
-			org = orgName
+			// A guessed organization could answer 404 for an object that is still there, which would release the finalizer.
+			return fmt.Errorf("failed to resolve organization %s: %w", orgName, err)
 		}
 	}
 
@@ -479,6 +446,11 @@ func (r *PipelineReconciler) deleteExternalPipeline(ctx context.Context, pipelin
 
 	log.Info("Deleting pipeline from OpenObserve", "pipeline", pipeline.Name, "pipelineID", pipelineID, "org", org)
 	err = o2Client.DeletePipeline(ctx, org, pipelineID)
+	// Only the status says the pipeline is gone; a 503 whose text quotes a 404 does not.
+	if openobserve.HTTPStatus(err) == http.StatusNotFound {
+		log.Info("Pipeline already gone from OpenObserve", "pipelineID", pipelineID)
+		return nil
+	}
 	if err != nil {
 		log.Error(err, "Failed to delete pipeline from OpenObserve")
 		return err
@@ -510,7 +482,7 @@ func (r *PipelineReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	}
 
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&o2operator.OpenObservePipeline{}).
+		For(&o2operator.OpenObservePipeline{}, builder.WithPredicates(deletingUpdates)).
 		WithOptions(controller.Options{
 			MaxConcurrentReconciles: concurrency,
 		}).

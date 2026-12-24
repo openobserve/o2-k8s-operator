@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
@@ -111,14 +112,17 @@ func (r *FolderReconciler) finalize(ctx context.Context, folder *o2operator.Open
 		return ctrl.Result{}, nil
 	}
 	if folder.Status.FolderID != "" {
-		target, reason, err := r.connect(ctx, folder)
+		target, _, err := r.connect(ctx, folder)
 		switch {
-		case err != nil && keepForDelete(err, reason):
-			// Without the grant or the organization the folder cannot be checked, so it is kept rather than orphaned.
-			return ctrl.Result{RequeueAfter: folderRetry}, r.fail(ctx, folder, reason, err)
+		case err != nil && keepFinalizer(ctx, r.Client, folder, fmt.Sprintf("folder %s", folder.Status.FolderID), err):
+			return keptResult(deleteReason(err), err, folderRetry), r.fail(ctx, folder, deleteReason(err), err)
 		case err != nil:
-			log.FromContext(ctx).Info("Config unavailable; removing the finalizer without deleting the folder", "error", err.Error())
+			// keepFinalizer announced what is left in OpenObserve.
 		default:
+			// The folder is deleted where it was written, whatever the Config or spec names now.
+			if folder.Status.Organization != "" {
+				target.org = folder.Status.Organization
+			}
 			if result, blocked, err := r.deleteFolder(ctx, folder, target); blocked || err != nil {
 				return result, err
 			}
@@ -128,28 +132,37 @@ func (r *FolderReconciler) finalize(ctx context.Context, folder *o2operator.Open
 	return ctrl.Result{}, r.Update(ctx, folder)
 }
 
-// deleteFolder deletes the folder unless it holds anything; blocked is true while the folder must stay.
+// deleteFolder deletes the folder unless it holds anything; blocked is true while the folder must stay. Contents are an
+// in-use refusal, so a namespace being deleted waits namespaceDeleteGrace for them and then leaves the folder.
 func (r *FolderReconciler) deleteFolder(ctx context.Context, folder *o2operator.OpenObserveFolder, target *folderTarget) (ctrl.Result, bool, error) {
 	s := folder.Spec
+	left := fmt.Sprintf("folder %s", folder.Status.FolderID)
 	count, known, err := target.client.FolderItemCount(ctx, target.org, s.Type, folder.Status.FolderID)
-	if err != nil {
-		return ctrl.Result{}, true, err
+	if err == nil && known && count > 0 {
+		err = &inUseError{fmt.Sprintf("the %s folder %q still holds %d %s; move or delete them first", s.Type, s.Name, count, s.Type)}
 	}
-	if known && count > 0 {
-		msg := fmt.Sprintf("the %s folder %q still holds %d %s; move or delete them first", s.Type, s.Name, count, s.Type)
-		r.setCondition(folder, "Ready", metav1.ConditionFalse, "FolderNotEmpty", msg)
-		return ctrl.Result{RequeueAfter: folderRetry}, true, r.Status().Update(ctx, folder)
+	if err == nil {
+		err = target.client.DeleteFolder(ctx, target.org, s.Type, folder.Status.FolderID)
+		// The server refuses to delete a folder that is not empty with a 400 or 409, the only check for the other types.
+		if code := openobserve.HTTPStatus(err); code == http.StatusBadRequest || code == http.StatusConflict {
+			err = &inUseError{fmt.Sprintf("OpenObserve refused to delete the %s folder %q, usually because it is not empty: %v", s.Type, s.Name, err)}
+		}
 	}
-	if err := target.client.DeleteFolder(ctx, target.org, s.Type, folder.Status.FolderID); err != nil {
-		// The server refuses to delete a folder that is not empty, which is the only check for the other types.
-		r.setCondition(folder, "Ready", metav1.ConditionFalse, "FolderNotEmpty",
-			fmt.Sprintf("OpenObserve refused to delete the %s folder %q, usually because it is not empty: %v", s.Type, s.Name, err))
-		if updateErr := r.Status().Update(ctx, folder); updateErr != nil {
+	if err == nil || !keepFinalizer(ctx, r.Client, folder, left, err) {
+		return ctrl.Result{}, false, nil
+	}
+	reason, msg := deleteReason(err), strings.TrimSpace(err.Error())
+	if inUse(err) {
+		reason = "FolderNotEmpty"
+	}
+	same := sameFailure(folder.Status.Conditions, folder.Generation, reason, msg)
+	r.setCondition(folder, "Ready", metav1.ConditionFalse, reason, msg)
+	if !same {
+		if updateErr := r.Status().Update(ctx, folder); updateErr != nil && !errors.IsConflict(updateErr) {
 			return ctrl.Result{}, true, updateErr
 		}
-		return ctrl.Result{RequeueAfter: folderRetry}, true, nil
 	}
-	return ctrl.Result{}, false, nil
+	return keptResult(reason, err, folderRetry), true, nil
 }
 
 // connect resolves the Config, client and organization; the reason names what failed.
@@ -175,9 +188,17 @@ func (r *FolderReconciler) connect(ctx context.Context, folder *o2operator.OpenO
 
 // fail records a Ready=False condition and returns err for a retry.
 func (r *FolderReconciler) fail(ctx context.Context, folder *o2operator.OpenObserveFolder, reason string, err error) error {
-	r.setCondition(folder, "Ready", metav1.ConditionFalse, reason, strings.TrimSpace(err.Error()))
-	if updateErr := r.Status().Update(ctx, folder); updateErr != nil && !errors.IsConflict(updateErr) {
-		log.FromContext(ctx).Error(updateErr, "Failed to update status")
+	msg := strings.TrimSpace(err.Error())
+	// A deleting object's same failure is not written again, so a kept finalizer does not rewrite it on each retry.
+	same := !folder.DeletionTimestamp.IsZero() && sameFailure(folder.Status.Conditions, folder.Generation, reason, msg)
+	r.setCondition(folder, "Ready", metav1.ConditionFalse, reason, msg)
+	if !same {
+		if updateErr := r.Status().Update(ctx, folder); updateErr != nil && !errors.IsConflict(updateErr) {
+			log.FromContext(ctx).Error(updateErr, "Failed to update status")
+		}
+	}
+	if deleteKept(reason) {
+		return nil
 	}
 	return err
 }

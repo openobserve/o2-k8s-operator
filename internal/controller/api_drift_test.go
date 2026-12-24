@@ -598,8 +598,8 @@ func TestPipelineDeleteKeepsTheFinalizerWhenTheListFails(t *testing.T) {
 	}, pipeline)
 	r := &PipelineReconciler{Client: k8s, Scheme: k8s.Scheme(), Recorder: record.NewFakeRecorder(10)}
 	key := types.NamespacedName{Name: "p", Namespace: "ns"}
-	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: key}); err == nil {
-		t.Fatal("a failed pipeline list must be returned for a retry")
+	if res, _ := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: key}); res.RequeueAfter != deleteTemporaryRetry {
+		t.Fatalf("a failed pipeline list is retried after %v: %+v", deleteTemporaryRetry, res)
 	}
 	got := &o2operator.OpenObservePipeline{}
 	if err := k8s.Get(context.Background(), key, got); err != nil || len(got.Finalizers) != 1 {

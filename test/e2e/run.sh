@@ -94,7 +94,7 @@ done
 api GET /config | head -c 300; echo
 
 log "OpenObserve Enterprise (${enterprise_image}) for the Enterprise kinds"
-sed -e "s|__IMAGE__|${enterprise_image}|" -e "s|__USER__|${oo_user}|" -e "s|__PASS__|${oo_pass}|" \
+sed -e "s|__IMAGE__|${enterprise_image}|" -e "s|__USER__|${oo_user}|" -e "s|__PASS__|${oo_pass}|" -e "s|__NAMESPACE__|${oo_ns}|" \
   "${root}/test/e2e/openobserve-enterprise.yaml" | kubectl -n "$oo_ns" apply -f - >/dev/null
 kubectl -n "$oo_ns" rollout status deploy/openobserve-enterprise --timeout=300s
 kubectl -n "$oo_ns" port-forward svc/openobserve-enterprise "${ent_port}:5080" >/dev/null 2>&1 &
@@ -243,6 +243,20 @@ kubectl -n "$ns" wait --for=condition=Ready config/openobserve-enterprise --time
 
 # Examples written to show a rejection; the suite fails if one of these is accepted.
 expect_reject=" functions/function-test-failure-example.yaml "
+# Pipeline destinations the open source server refused as Enterprise only, which current releases do; older ones accept them.
+oss_refused=" "
+
+# Waits up to 90s for name to be Ready; returns 2 as soon as it reports EnterpriseRequired instead.
+ready_or_required() {
+  local name="$1" cond
+  for _ in $(seq 1 45); do
+    cond=$(kubectl -n "$ns" get "$name" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}/{.status.conditions[?(@.type=="Ready")].reason}' 2>/dev/null || true)
+    [[ "$cond" == True/* ]] && return 0
+    [[ "$cond" == */EnterpriseRequired ]] && return 2
+    sleep 2
+  done
+  return 1
+}
 
 # Applies a directory of examples in dependency order and waits for each resource to be Ready.
 apply_dir() {
@@ -260,6 +274,14 @@ apply_dir() {
       fi
       continue
     fi
+    local dest skip=""
+    for dest in $oss_refused; do
+      grep -Eq "destination_name: \"?${dest}\"?([[:space:]]|$)" "$f" && skip="$dest"
+    done
+    if [[ -n "$skip" ]]; then
+      echo "SKIP    ${rel}: sends to ${skip}, which this open source server refuses as Enterprise only"
+      continue
+    fi
     # A webhook call that times out or finds no endpoint is the test cluster, not the example; retry it.
     local tries=0 rc
     while :; do
@@ -273,9 +295,15 @@ apply_dir() {
     fi
     echo "$out"
   done
-  local name
+  local name rc
   for name in $(kubectl -n "$ns" get "$kind" -o name); do
-    if ! kubectl -n "$ns" wait --for=condition=Ready "$name" --timeout=90s >/dev/null 2>&1; then
+    rc=0; ready_or_required "$name" || rc=$?
+    if [[ $rc -eq 2 && "$kind" == destinations && -n "$(kubectl -n "$ns" get "$name" -o jsonpath='{.spec.destinationTypeName}')" ]]; then
+      echo "ok      ${name}: EnterpriseRequired, this open source server refuses pipeline destinations"
+      oss_refused+="$(kubectl -n "$ns" get "$name" -o jsonpath='{.spec.name}') "
+      # Removed so checks.sh and the later steps see only what the server holds; a never-synced delete sends nothing.
+      kubectl -n "$ns" delete "$name" --wait=true --timeout=60s >/dev/null || fail "delete ${name}"
+    elif [[ $rc -ne 0 ]]; then
       fail "${name} not Ready: $(kubectl -n "$ns" get "$name" -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}')"
     fi
   done

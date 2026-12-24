@@ -170,7 +170,7 @@ func (r *IngestionTokenReconciler) finalize(ctx context.Context, it *o2operator.
 	}
 	if it.Status.Organization != "" || secretToken != "" {
 		reached, foreign := false, false
-		reason, err := remoteRevoke(ctx, r.Client, it.Spec.ConfigRef, it.Namespace, it.Spec.Org, "ingestion token", func(o2 *openobserve.Client, resolved string) error {
+		reason, err := remoteRevoke(ctx, r.Client, it.Spec.ConfigRef, it, it.Spec.Org, "ingestion token", func(o2 *openobserve.Client, resolved string) error {
 			reached = true
 			org := firstNonEmpty(it.Status.Organization, resolved)
 			tok, err := o2.GetIngestionToken(ctx, org, it.Spec.Name)
@@ -181,7 +181,7 @@ func (r *IngestionTokenReconciler) finalize(ctx context.Context, it *o2operator.
 			return o2.SetIngestionTokenEnabled(ctx, org, it.Spec.Name, false)
 		})
 		if err != nil {
-			return ctrl.Result{RequeueAfter: enterpriseRetry}, identityFail(ctx, r.Client, it, reason, err)
+			return keptResult(reason, err, enterpriseRetry), identityFail(ctx, r.Client, it, reason, err)
 		}
 		if foreign {
 			controllerutil.RemoveFinalizer(it, ingestionTokenFinalizer)
@@ -189,8 +189,8 @@ func (r *IngestionTokenReconciler) finalize(ctx context.Context, it *o2operator.
 		}
 		msg := fmt.Sprintf("ingestion token %q %s; its name stays taken", it.Spec.Name, ingestionTokenNoDelete)
 		eventType, eventReason, condReason := "Normal", "TokenDisabled", "Disabled"
-		if !reached {
-			msg = fmt.Sprintf("ingestion token %q was not disabled: its Config or credentials Secret is gone; disable it in OpenObserve", it.Spec.Name)
+		if !reached || reason == leftInOpenObserve {
+			msg = fmt.Sprintf("ingestion token %q was not disabled: its Config or credentials Secret is gone, or its namespace is being deleted; disable it in OpenObserve", it.Spec.Name)
 			eventType, eventReason, condReason = "Warning", "TokenNotDisabled", "NotDisabled"
 		}
 		if r.Recorder != nil {

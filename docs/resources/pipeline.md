@@ -234,7 +234,7 @@ spec:
 | `status.conditions[].reason` | string |  |  |  |  |
 | `status.conditions[].status` | string | yes |  |  |  |
 | `status.conditions[].type` | string | yes |  |  |  |
-| `status.deletionRetryCount` | integer |  |  |  | Tracks the number of deletion attempts. |
+| `status.deletionRetryCount` | integer |  |  |  | Counts the delete failures recorded on Ready, in-use refusals aside; the same failure again is not counted. |
 | `status.endpoint` | string |  |  |  | Normalized Config endpoint of the server the pipeline was written to; deletion never reaches another server. |
 | `status.lastError` | string |  |  |  |  |
 | `status.lastSyncTime` | string |  |  |  |  |

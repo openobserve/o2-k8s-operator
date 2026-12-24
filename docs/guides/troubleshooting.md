@@ -97,6 +97,17 @@ kubectl describe configs.openobserve.ai openobserve-account -n o2operator
 - **`authentication failed: invalid credentials`**: OpenObserve answered 401 or
   403 to `GET /api/organizations`. Check the credentials and, on OpenObserve
   Cloud, that the service account has a role.
+- **`... as a custom status page domain, not its API (status 404)`**: an
+  Enterprise server with custom status page domains in proxy mode
+  (`ZO_STATUS_PAGE_DOMAIN_TLS=proxy`) keeps its API only for the host of
+  `ZO_WEB_URL`, the hosts in `ZO_STATUS_PAGE_DOMAIN_APP_HOSTS` and
+  `ZO_STATUS_PAGE_DOMAIN_OPERATIONAL_HOSTS`, IP literals and `localhost`, and
+  answers every other host as a status page domain. Point the `Config` at one of
+  those hosts, or add the host name the operator uses, such as its in-cluster
+  Service, without scheme or port, to `ZO_STATUS_PAGE_DOMAIN_APP_HOSTS` (or
+  `ZO_STATUS_PAGE_DOMAIN_OPERATIONAL_HOSTS`) on the server. Do not change
+  `ZO_WEB_URL` for this: its host would replace the public one, which then gets
+  the same 404.
 - **Connection errors**: check the endpoint is reachable from the operator pod.
   For a private or self-signed CA, set `caBundleSecretRef`.
 - The operator reads `/config`, and `/api/{org}/config` if `/config` returns an
@@ -169,17 +180,46 @@ fail with 429, lower the rate limit or the controller concurrency; see
 ## A deletion is stuck
 
 Deletion waits on a finalizer while the operator removes the object from
-OpenObserve. Some deletions are blocked on purpose:
+OpenObserve. It is released when the delete succeeds, the object is already
+gone, or the object was never synced. It is also released without the delete,
+with a `Warning` event `LeftInOpenObserve` naming the object left on the
+server, when the `Config` or its credentials Secret was deleted (also once the
+`Config` went not ready because of it), or when the resource's namespace is
+being deleted and the delete was refused, or failed temporarily or as in use
+for more than 2 minutes; a `Folder` is then left in OpenObserve with what it
+holds. Every other failure keeps it, for every kind, `PrometheusRuleBinding`
+included:
+
+- a timeout, a network failure, a reply cut short, a 429 or 5xx, or a
+  `Config` or credentials Secret that exists but cannot be read, or a
+  `Config` that is not ready: `Ready=False` reason `DeleteFailed`, retried
+  every 30 seconds (every minute for `Folder`, `SavedView` and `Stream`);
+- a refusal such as a 403 from rejected credentials: `Ready=False` reason
+  `DeleteRefused` with OpenObserve's answer, retried every 5 minutes. Fix the
+  credentials or permissions; it is never released on its own while the
+  namespace stays.
+
+The same failure is written to the status once, so a stuck deletion does not
+rewrite the resource on every retry.
+
+Some deletions are blocked on purpose:
 
 | Deleting | Blocked while |
 |----------|---------------|
 | `Config` | alerts or pipelines reference it |
 | `AlertTemplate` | a destination uses it |
-| `Destination` | an alert uses it |
-| `Function` | OpenObserve reports pipelines using it |
-| `Folder` | the folder still holds dashboards, alerts or other objects (`Ready=False`, reason `FolderNotEmpty`, retried every minute) |
-| `Stream` with `deletionPolicy: Delete` | OpenObserve refuses the delete (`Ready=False`, reason `DeleteFailed`, retried every minute) |
+| `Destination` | an alert uses it, or pipelines last written to its server and organization send to it (the refusal gives only how many) |
+| `Function` | OpenObserve reports pipelines or streams using it (`FunctionInUse`, retried every minute) |
+| `Folder` | the folder still holds dashboards, alerts or other objects, or OpenObserve refuses the delete with a 400 or 409 (`Ready=False`, reason `FolderNotEmpty`, retried every minute) |
+| `Stream` with `deletionPolicy: Delete` | OpenObserve refuses the delete (`Ready=False`, reason `DeleteRefused`, retried every 5 minutes) |
 | `Alert` | a composite uses it as a child, or an SLO measures it (`Ready=False`, reason `AlertInUse`, retried every minute) |
+| `AlertTemplate`, `Function`, `Dashboard`, `Pipeline`, `Destination` | OpenObserve answers 409 because something it does not show the operator uses it (`TemplateInUse`, `FunctionInUse`, `DashboardInUse`, `PipelineInUse`, `DestinationInUse`, retried every minute) |
+| `RegexPattern` | a stream field still uses it (`PatternInUse`, retried every 30 seconds) |
+
+An in-use refusal (these reasons and `FolderNotEmpty`), on every kind,
+follows the namespace rule above: in a namespace being
+deleted it is retried for 2 minutes, so a dependent deleted with it releases
+it first, and then the finalizer goes with a `LeftInOpenObserve` Warning.
 
 Delete the dependants first. If a resource stays in `Terminating`:
 
