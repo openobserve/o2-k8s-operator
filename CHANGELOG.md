@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-24
+
+### Added
+
+- **`Destination` header values from Secrets** (#29): `spec.headersFrom` lists `{name, valueFrom: {name, key}}` for
+  `http` destinations, at most 64. The Secret must be in the destination's namespace and labelled
+  `openobserve.ai/destination-headers=true` (`api/v1.DestinationHeadersLabel`); it is read uncached, by name. A
+  missing, unreadable or unlabelled Secret, a missing key, or a value that is shorter than 8 bytes, not UTF-8, over
+  8 KiB or holds a control character gives `Ready=False` reason `SecretError` naming the Secret and key, and nothing
+  is sent. The webhook refuses a name listed twice or also in `headers` (in any letter case), a name that is not an
+  HTTP token, and `headersFrom` on `email` and `sns` destinations; a pipeline destination's required header may come
+  from it, and the operator then checks that an `Authorization` value has the service's prefix and that the value
+  holds a credential that is not only spaces. After a successful sync the Secrets are reread within 5 minutes, and
+  no later than the next resync, and
+  the destination is written when the server's headers differ, so a rotation is picked up; a failed sync uses the
+  usual error backoff, which delays the rotation. Values never reach status, events or logs. For a destination with
+  `headersFrom`, no reply text from OpenObserve (body, message or redirect target) reaches a condition, event, log
+  or admission denial on any path, including delete: each failure is told by its kind and HTTP status in fixed
+  text. As a second layer, any error text left is scrubbed of the values in one pass, in raw, JSON-escaped,
+  URL-escaped and base64 form. Destinations without `headersFrom` behave as before.
+- `pkg/openobserve`: `IsHTTPToken`, `HeaderValueProblem`, `HeadersFromErrors`, `HasHeaderFrom`, `RedactValues`,
+  `MinHeaderValueBytes`, `MaxHeaderValueBytes`, `DropReply` and `ReplyDroppedError` (an error told only by its
+  classification and HTTP status), `CheckDestinationRead` and `ErrNotThisDestination`.
+
+### Changed
+
+- `pkg/openobserve`: `CreateDestination` and `UpdateDestination` refuse, without sending anything, a destination whose
+  `spec.headersFrom` was not resolved into `spec.headers`, instead of sending it without those headers.
+- `pkg/openobserve`: `UpdateDestination` writes nothing when its read before the update answers with another
+  destination, with none, or with one without its type, since the update keeps that read's unset fields
+  (`output_format`, `metadata`, the prebuilt type name); it used to copy or drop them. Every OpenObserve release
+  returns `type` on that read.
+
 ## [2.2.0] - 2026-12-24
 
 ### Added

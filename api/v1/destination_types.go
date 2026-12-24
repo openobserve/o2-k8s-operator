@@ -5,6 +5,9 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
+// DestinationHeadersLabel must be "true" on a Secret before the operator sends one of its keys as a destination header.
+const DestinationHeadersLabel = "openobserve.ai/destination-headers"
+
 // OpenObserveDestinationSpec defines the desired state of OpenObserveDestination
 type OpenObserveDestinationSpec struct {
 	// ConfigRef references the OpenObserveConfig containing connection details
@@ -45,6 +48,13 @@ type OpenObserveDestinationSpec struct {
 	// +kubebuilder:validation:Optional
 	Headers map[string]string `json:"headers,omitempty"`
 
+	// HeadersFrom are HTTP headers whose values come from Secrets labelled DestinationHeadersLabel in the destination's namespace
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:MaxItems=64
+	// +listType=map
+	// +listMapKey=name
+	HeadersFrom []HeaderFromSecret `json:"headersFrom,omitempty"`
+
 	// Metadata contains additional metadata for the destination
 	// +kubebuilder:validation:Optional
 	Metadata map[string]string `json:"metadata,omitempty"`
@@ -79,6 +89,18 @@ type OpenObserveDestinationSpec struct {
 	// SNSTopicArn for SNS destinations
 	// +kubebuilder:validation:Optional
 	SNSTopicArn string `json:"snsTopicArn,omitempty"`
+}
+
+// HeaderFromSecret is one HTTP header whose value is a key of a Secret
+type HeaderFromSecret struct {
+	// Name is the header name, an HTTP token
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=256
+	// +kubebuilder:validation:Pattern=`^[-!#$%&'*+.^_\x60|~0-9A-Za-z]+$`
+	Name string `json:"name"`
+
+	// ValueFrom is the Secret key holding the header's value
+	ValueFrom SecretKeyRef `json:"valueFrom"`
 }
 
 // SecretKeyRef selects one key of a Secret in the referring resource's namespace
@@ -164,6 +186,8 @@ func (in *OpenObserveDestinationSpec) DeepCopyInto(out *OpenObserveDestinationSp
 			(*out)[key] = val
 		}
 	}
+
+	out.HeadersFrom = copySlice(in.HeadersFrom)
 
 	if in.Metadata != nil {
 		in, out := &in.Metadata, &out.Metadata

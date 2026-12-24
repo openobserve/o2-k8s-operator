@@ -71,6 +71,44 @@ Pipeline destinations need OpenObserve Enterprise or Cloud; an open source
 server refuses them. A `Pipeline` sends to one from a `remote_stream` node's
 `destination_name`.
 
+**Header values from Secrets** (`headersFrom`, `http` destinations only; see
+`examples/destinations/http-alert-destination-headers-from.yaml`):
+
+```yaml
+  headers:
+    Content-Type: application/json
+  headersFrom:
+    - name: Authorization          # an HTTP token; at most 64 entries
+      valueFrom:
+        name: webhook-alert-headers  # Secret in the destination's namespace
+        key: authorization
+```
+
+- The Secret must carry the label `openobserve.ai/destination-headers=true`;
+  the operator reads it uncached, by name, in the destination's namespace only.
+  The label is the only eligibility check, so label only Secrets made for
+  destination headers.
+- A missing, unreadable or unlabelled Secret, a missing key, or a value that is
+  shorter than 8 bytes, not UTF-8, over 8 KiB or holds a control character
+  (CR, LF, tab) gives `Ready=False` reason `SecretError` naming the Secret and
+  key; nothing is sent.
+- The webhook refuses a name listed twice, a name also in `headers` (both
+  compared in any letter case), a name that is not an HTTP token, and
+  `headersFrom` on `email` or `sns` destinations.
+- A pipeline destination's required header (`Authorization`, `DD-API-KEY`,
+  `Api-Key`) may come from `headersFrom`; the operator then checks that an
+  `Authorization` value starts with the prefix (`Basic `, `Splunk `,
+  `Api-Token `) and that the value holds a credential that is not only spaces
+  (`SecretError` otherwise).
+- After a successful sync the operator rereads the Secrets within 5 minutes,
+  and no later than the next resync, and writes the destination when the
+  server's headers differ, so a rotated key is picked up; a failed sync uses
+  the usual error backoff, which delays the rotation until syncing works.
+  Values never appear in status, events or logs. For such a destination no
+  reply text from OpenObserve is kept anywhere: errors read like
+  `OpenObserve refused the request (status 400); the reply is not kept, ...`,
+  so check the server's own logs for its message.
+
 Email and SNS destinations must be alert destinations. `spec.name` is
 immutable. A destination cannot be deleted while an `Alert` on the same
 server and organization uses it (`Destination is in use by alert '...' in

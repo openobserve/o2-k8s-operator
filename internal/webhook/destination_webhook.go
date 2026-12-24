@@ -130,6 +130,7 @@ func (v *DestinationValidator) Handle(ctx context.Context, req admission.Request
 		log.Info("Validating and resolving organization", "orgName", org)
 		resolvedOrg, err := o2Client.ResolveOrgIdentifier(orgCheckCtx, org)
 		if err != nil {
+			err = replyFor(destination, err)
 			log.Error(err, "Could not resolve organization", "orgName", org)
 			// Organization doesn't exist or couldn't be resolved
 			errMsg := fmt.Sprintf("Organization '%s' does not exist or cannot be accessed: %v", org, err)
@@ -178,6 +179,8 @@ func (v *DestinationValidator) performComprehensiveValidation(ctx context.Contex
 		errors = append(errors, fmt.Sprintf("Invalid destination type '%s'. Must be one of: %v",
 			destination.Spec.Type, validTypes))
 	}
+
+	errors = append(errors, openobserve.HeadersFromErrors(destination.Spec)...)
 
 	// 3. Type-specific validations
 	switch destination.Spec.Type {
@@ -270,6 +273,7 @@ func (v *DestinationValidator) performComprehensiveValidation(ctx context.Contex
 				log.Info("Checking template existence", "template", destination.Spec.Template, "orgName", org, "orgIdentifier", orgIdentifier)
 				exists, err := o2Client.CheckAlertTemplateExists(ctx, orgIdentifier, destination.Spec.Template)
 				if err != nil {
+					err = replyFor(destination, err)
 					log.Error(err, "Failed to check template existence", "template", destination.Spec.Template, "org", orgIdentifier)
 					errors = append(errors, fmt.Sprintf("Failed to verify template '%s': %v",
 						destination.Spec.Template, err))
@@ -295,6 +299,7 @@ func (v *DestinationValidator) performComprehensiveValidation(ctx context.Contex
 		// Check for duplicate destination names
 		existingDestinations, err := o2Client.ListDestinationsWithContext(ctx, orgIdentifier)
 		if err != nil {
+			err = replyFor(destination, err)
 			log.Error(err, "Failed to list existing destinations", "org", orgIdentifier)
 			// Don't fail validation if we can't check duplicates
 		} else {
@@ -344,9 +349,12 @@ func (v *DestinationValidator) validatePipelineDestinationType(destination *o2op
 			}
 		}
 		// Validate Splunk specific requirements
-		if destination.Spec.Headers == nil || destination.Spec.Headers["Authorization"] == "" {
+		switch {
+		case fromSecret(destination, "Authorization"):
+			// Admission cannot see a headersFrom value; the operator checks its prefix after reading the Secret.
+		case destination.Spec.Headers == nil || destination.Spec.Headers["Authorization"] == "":
 			errors = append(errors, "Splunk destination requires Authorization header with HEC token")
-		} else if !strings.HasPrefix(destination.Spec.Headers["Authorization"], "Splunk ") {
+		case !strings.HasPrefix(destination.Spec.Headers["Authorization"], "Splunk "):
 			errors = append(errors, "Splunk Authorization header must start with 'Splunk '")
 		}
 
@@ -361,7 +369,7 @@ func (v *DestinationValidator) validatePipelineDestinationType(destination *o2op
 			}
 		}
 		// Validate Datadog specific requirements
-		if destination.Spec.Headers == nil || destination.Spec.Headers["DD-API-KEY"] == "" {
+		if !fromSecret(destination, "DD-API-KEY") && (destination.Spec.Headers == nil || destination.Spec.Headers["DD-API-KEY"] == "") {
 			errors = append(errors, "Datadog destination requires DD-API-KEY header")
 		}
 		// Validate mandatory metadata fields for Datadog
@@ -387,9 +395,12 @@ func (v *DestinationValidator) validatePipelineDestinationType(destination *o2op
 			}
 		}
 		// Validate Dynatrace specific requirements
-		if destination.Spec.Headers == nil || destination.Spec.Headers["Authorization"] == "" {
+		switch {
+		case fromSecret(destination, "Authorization"):
+			// Admission cannot see a headersFrom value; the operator checks its prefix after reading the Secret.
+		case destination.Spec.Headers == nil || destination.Spec.Headers["Authorization"] == "":
 			errors = append(errors, "Dynatrace destination requires Authorization header with API token")
-		} else if !strings.HasPrefix(destination.Spec.Headers["Authorization"], "Api-Token ") {
+		case !strings.HasPrefix(destination.Spec.Headers["Authorization"], "Api-Token "):
 			errors = append(errors, "Dynatrace Authorization header must start with 'Api-Token '")
 		}
 
@@ -404,7 +415,7 @@ func (v *DestinationValidator) validatePipelineDestinationType(destination *o2op
 			}
 		}
 		// Validate New Relic specific requirements
-		if destination.Spec.Headers == nil || destination.Spec.Headers["Api-Key"] == "" {
+		if !fromSecret(destination, "Api-Key") && (destination.Spec.Headers == nil || destination.Spec.Headers["Api-Key"] == "") {
 			errors = append(errors, "New Relic destination requires Api-Key header")
 		}
 
@@ -419,9 +430,12 @@ func (v *DestinationValidator) validatePipelineDestinationType(destination *o2op
 			}
 		}
 		// Validate OpenObserve specific requirements
-		if destination.Spec.Headers == nil || destination.Spec.Headers["Authorization"] == "" {
+		switch {
+		case fromSecret(destination, "Authorization"):
+			// Admission cannot see a headersFrom value; the operator checks its prefix after reading the Secret.
+		case destination.Spec.Headers == nil || destination.Spec.Headers["Authorization"] == "":
 			errors = append(errors, "OpenObserve destination requires Authorization header")
-		} else if !strings.HasPrefix(destination.Spec.Headers["Authorization"], "Basic ") {
+		case !strings.HasPrefix(destination.Spec.Headers["Authorization"], "Basic "):
 			errors = append(errors, "OpenObserve Authorization header must start with 'Basic '")
 		}
 
@@ -476,6 +490,7 @@ func (v *DestinationValidator) validateDeletion(ctx context.Context, destination
 			org = "default"
 		}
 		if orgIdentifier, err = o2Client.ResolveOrgIdentifier(ctx, org); err != nil {
+			err = replyFor(destination, err)
 			log.Error(err, "Failed to resolve organization during deletion", "org", org)
 			// Allow deletion if we can't resolve org
 			return admission.Allowed("")
@@ -507,6 +522,7 @@ func (v *DestinationValidator) validateDeletion(ctx context.Context, destination
 			continue
 		}
 		if same, err := sameOrg(ctx, o2Client, orgIdentifier, alertOrg); err != nil || same {
+			err = replyFor(destination, err)
 			return admission.Denied(fmt.Sprintf("Destination is in use by alert '%s' in namespace '%s'%s",
 				alert.Name, alert.Namespace, orgDoubt(err)))
 		}
@@ -579,6 +595,20 @@ func (v *DestinationValidator) resolveConfig(ctx context.Context, destination *o
 
 func (v *DestinationValidator) createClientFromConfig(ctx context.Context, config *o2operator.OpenObserveConfig) (*openobserve.Client, error) {
 	return configref.NewClient(ctx, v.Client, config)
+}
+
+// replyFor drops the reply text of an OpenObserve error for a destination with headersFrom, whose stored headers a reply may
+// echo; other destinations keep it, as on main.
+func replyFor(destination *o2operator.OpenObserveDestination, err error) error {
+	if err == nil || len(destination.Spec.HeadersFrom) == 0 {
+		return err
+	}
+	return openobserve.DropReply(err)
+}
+
+// fromSecret reports whether headersFrom supplies the required header name, whose value admission cannot see.
+func fromSecret(destination *o2operator.OpenObserveDestination, name string) bool {
+	return openobserve.HasHeaderFrom(destination.Spec, name)
 }
 
 // Helper functions

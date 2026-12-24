@@ -1,0 +1,39 @@
+# An HTTP alert destination whose Authorization and X-Api-Key headers come from a Secret, so the tokens never appear
+# in the Destination. The operator sends a key only from a Secret in the destination's namespace that carries the
+# label openobserve.ai/destination-headers=true.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: webhook-alert-headers
+  namespace: o2operator
+  labels:
+    openobserve.ai/destination-headers: "true"
+type: Opaque
+stringData:
+  authorization: Bearer change-me
+  api-key: change-me-too
+---
+apiVersion: openobserve.ai/v1alpha1
+kind: Destination
+metadata:
+  name: webhook-headers-from-dest
+  namespace: o2operator
+spec:
+  configRef:
+    name: openobserve-account
+  name: webhook-headers-from-dest
+  type: http                     # headersFrom is for http destinations only
+  url: https://webhook.example.com/alerts
+  method: post
+  headers:                       # plain values; a name must not also be in headersFrom, in any letter case
+    Content-Type: application/json
+  headersFrom:                   # reread within 5 minutes of a successful sync; a rotation is written
+    - name: Authorization
+      valueFrom:
+        name: webhook-alert-headers
+        key: authorization
+    - name: X-Api-Key
+      valueFrom:
+        name: webhook-alert-headers
+        key: api-key
+  template: prebuilt_slack
