@@ -129,12 +129,20 @@ checks.
 - On a page whose last sync succeeded and whose spec and Secret are not known
   to have changed, a check that cannot read the Secret, a referenced
   Synthetic, the `Config` or the organization for a transient reason (a
-  timeout, a reset connection, a 429 or 5xx) is retried after 30 seconds, at
-  most 3 times in a row, each with a `Warning` event `CheckRetrying`, and
-  leaves the page as it is. The fourth failure in a row, and every other
-  error (a deleted, unready or refused `Config`, rejected credentials, a
-  Secret without the key), is reported on `Ready`; for a password page whose
-  Secret stays unreadable, the page is set to `draft` then.
+  timeout, a reset connection, a reply cut short, a 429 or 5xx, recognized
+  by type or HTTP status, never by text) is retried after 30 seconds, for up
+  to 90 seconds after the first failure in a row, each with a `Warning` event
+  `CheckRetrying`, and leaves the page as it is. A failure after that, and
+  every other error (a deleted, unready or refused `Config`, rejected
+  credentials, a Secret without the key), is reported on `Ready`; for a
+  password page whose Secret stays unreadable, the page is set to `draft`
+  then.
+- When a draft write itself fails, the page may still be visible to an
+  audience the spec takes away, so it is retried every 10 seconds until it
+  succeeds, whatever the cause's own schedule.
+- A referenced check on a server whose synthetics route is switched off
+  reports `SyntheticsDisabled` and is rechecked every 5 minutes; it is not
+  an `InvalidReference`.
 - Each spec change, Secret change seen at such a check, and every
   `RESYNC_INTERVAL_SECONDS` compares the page with the spec and edits it as
   above when it differs, undoing changes made in the UI. A page that answers
@@ -144,9 +152,16 @@ checks.
   domains. The finalizer stays until the page is deleted or the page list
   confirms it gone: a 404 alone, a server that now refuses the feature, a
   `Config` that cannot be used, or a `Config` that now points at another
-  server all keep it, and the deletion is retried. Only a deleted `Config`
-  releases the finalizer without deleting the page; to leave a page behind
-  deliberately, remove the finalizer.
+  server all keep it, and the deletion is retried. Only a deleted `Config` or
+  credentials Secret, or the resource's namespace being deleted, releases the
+  finalizer without deleting the page, with a `Warning` event
+  `LeftInOpenObserve` naming it; to leave a page behind deliberately, remove
+  the finalizer.
+- While the server has status pages switched off (`SyntheticsDisabled`), a
+  deleted resource stays in `Terminating`: the page may still exist and comes
+  back when the feature is switched on, so the finalizer waits for that.
+  Switch the feature on again so the page is deleted, or remove the
+  finalizer to leave it.
 - `spec.org` cannot be changed. When the `Config` points at another server or
   organization than the one recorded, the resource reports `Ready=False`
   `ServerChanged` and writes nothing: point the `Config` back, or delete the

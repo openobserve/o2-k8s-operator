@@ -50,11 +50,22 @@ wait_reason() {
   return 1
 }
 
-# unlocks SLUG PASSWORD: whether the public page accepts the password.
-unlocks() {
-  [[ "$(curl -sS -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -X POST \
-    "$(url "/api/status_pages_public/$1/auth")" -d "{\"password\":\"$2\"}")" == 2* ]]
+# auth_status SLUG PASSWORD: the status of the public page's password check; throttling, a 5xx or a transport error is
+# retried, since only a 2xx or the documented 401 for a wrong password says anything about the password.
+auth_status() {
+  local code=000
+  for _ in $(seq 1 10); do
+    code=$(curl -sS -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -X POST \
+      "$(url "/api/status_pages_public/$1/auth")" -d "{\"password\":\"$2\"}") || code=000
+    case "$code" in 2??|401) break ;; esac
+    sleep 3
+  done
+  echo "$code"
 }
+# unlocks SLUG PASSWORD: whether the public page accepts the password.
+unlocks() { [[ "$(auth_status "$1" "$2")" == 2* ]]; }
+# refuses SLUG PASSWORD: whether the public page answers the password with 401, not an outage that proves nothing.
+refuses() { [[ "$(auth_status "$1" "$2")" == 401 ]]; }
 
 build=$(api "$(url /config)" | jq -r .build_type)
 check=$(field synthetic.openobserve.ai/example-homepage '{.status.syntheticId}')
@@ -108,7 +119,7 @@ for _ in $(seq 1 60); do
   [[ "$(field "$res" '{.status.passwordSecret.resourceVersion}')" == "$rv" ]] && { rotated=1; break; }
   sleep 3
 done
-if [[ -n "$rotated" ]] && unlocks "$slug" rotated-e2e && ! unlocks "$slug" "$first"; then
+if [[ -n "$rotated" ]] && unlocks "$slug" rotated-e2e && refuses "$slug" "$first"; then
   ok "password page: a changed Secret reached the server at the next sync"
 else
   bad "password page: the rotated password was not sent (status rv $(field "$res" '{.status.passwordSecret.resourceVersion}'), Secret rv ${rv})"
@@ -118,8 +129,10 @@ wait_synced "$res" || rc=1
 expect "password page: made public, password cleared" "$(api "$(url "/api/default/status_pages/${pw_id}")")" '[.visibility, .password_set]' '[1,false]'
 if out=$(kubectl -n "$ns" patch "$res" --type=merge -p '{"spec":{"visibility":"password"}}' 2>&1); then
   bad "password page: visibility password without a Secret was accepted"
-else
+elif grep -qE 'passwordSecretRef(:| is) required when visibility is password' <<<"$out"; then
   ok "password page: visibility password needs passwordSecretRef"
+else
+  bad "password page: the patch failed for another reason than the missing passwordSecretRef: ${out}"
 fi
 
 echo "-- the CRD refuses components that cannot resolve"

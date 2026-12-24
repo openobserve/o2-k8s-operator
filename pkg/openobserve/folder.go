@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	neturl "net/url"
 )
@@ -52,12 +51,12 @@ func (c *Client) SaveFolder(ctx context.Context, org, folderType, folderID, name
 		return nil, fmt.Errorf("failed to save folder: %w", err)
 	}
 	defer resp.Body.Close()
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := readReply(resp)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read response: %w", err)
 	}
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("API error (status %d): %s", resp.StatusCode, string(respBody))
+		return nil, apiErrorf(resp.StatusCode, "API error (status %d): %s", resp.StatusCode, string(respBody))
 	}
 	out := &FolderResponse{FolderID: folderID, Name: name, Description: description, Icon: icon}
 	// Older servers answer a write with an empty body; the request already says what was stored.
@@ -101,12 +100,12 @@ func (c *Client) FolderItemCount(ctx context.Context, org, folderType, folderID 
 		return 0, false, fmt.Errorf("failed to list the folder's %s: %w", folderType, err)
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
+	body, err := readReply(resp)
 	if err != nil {
 		return 0, false, fmt.Errorf("failed to read response: %w", err)
 	}
 	if resp.StatusCode >= 400 {
-		return 0, false, fmt.Errorf("API error (status %d): %s", resp.StatusCode, string(body))
+		return 0, false, apiErrorf(resp.StatusCode, "API error (status %d): %s", resp.StatusCode, string(body))
 	}
 	var list map[string]json.RawMessage
 	if err := json.Unmarshal(body, &list); err != nil {

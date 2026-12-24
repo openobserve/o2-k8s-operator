@@ -92,7 +92,7 @@ func (c *Client) classify(ctx context.Context, f enterpriseFeature, err error) e
 	switch {
 	case code == 0:
 		return err
-	case code == http.StatusForbidden && (strings.Contains(lower, "not supported") || containsAny(lower, f.required)):
+	case code == http.StatusForbidden && (editionRefusal(code, lower) || containsAny(lower, f.required)):
 		return &EnterpriseRequiredError{Feature: f.name, Err: err}
 	case code == http.StatusBadRequest:
 		for marker, hint := range f.badRequest {
@@ -164,6 +164,11 @@ func (c *Client) buildType(ctx context.Context) string {
 		return ""
 	}
 	return info.BuildType
+}
+
+// editionRefusal reports the 403 "Not supported in the open source version" an edition without a feature answers.
+func editionRefusal(code int, body string) bool {
+	return code == http.StatusForbidden && strings.Contains(strings.ToLower(body), "not supported")
 }
 
 // containsAny reports whether s contains one of the markers.

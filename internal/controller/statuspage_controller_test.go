@@ -28,6 +28,19 @@ import (
 	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
 )
 
+// statusPageQuietRetries is how many quiet retries fit in statusPageQuietWindow when each check comes enterpriseRetry after
+// the one before, as the requeues of a page that keeps failing do.
+const statusPageQuietRetries = int(statusPageQuietWindow / enterpriseRetry)
+
+// tickingClock reads enterpriseRetry later at each call, so a loop of reconciles spans the time the requeues would.
+func tickingClock() func() time.Time {
+	t := time.Now()
+	return func() time.Time {
+		t = t.Add(enterpriseRetry)
+		return t
+	}
+}
+
 var statusPageKey = types.NamespacedName{Name: "page1", Namespace: "ns"}
 
 func newStatusPage(mutate func(*o2operator.OpenObserveStatusPageSpec)) *o2operator.OpenObserveStatusPage {
@@ -1645,7 +1658,7 @@ func TestStatusPageCheckReportsADefiniteConfigError(t *testing.T) {
 func TestStatusPageQuietRetriesAreBoundedThenDraftThePage(t *testing.T) {
 	base, k8s, _, server := transientFixture(t, time.Now(), secretRead)
 	events := record.NewFakeRecorder(10)
-	r := &StatusPageReconciler{Client: k8s, Scheme: k8s.Scheme(), Recorder: events}
+	r := &StatusPageReconciler{now: tickingClock(), Client: k8s, Scheme: k8s.Scheme(), Recorder: events}
 	got := &o2operator.OpenObserveStatusPage{}
 	for i := 1; i <= statusPageQuietRetries; i++ {
 		_, _ = r.Reconcile(context.Background(), ctrl.Request{NamespacedName: statusPageKey})
@@ -1688,7 +1701,7 @@ func TestStatusPageDraftedPageIsNeverLeftReportedSynced(t *testing.T) {
 			}
 			return c.SubResource(sub).Update(ctx, obj, opts...)
 		}})
-	r := &StatusPageReconciler{Client: k8s, Scheme: k8s.Scheme(), ResyncInterval: 10 * time.Minute}
+	r := &StatusPageReconciler{now: tickingClock(), Client: k8s, Scheme: k8s.Scheme(), ResyncInterval: 10 * time.Minute}
 	for i := 0; i < statusPageQuietRetries; i++ {
 		_, _ = r.Reconcile(context.Background(), ctrl.Request{NamespacedName: statusPageKey})
 	}
@@ -1741,7 +1754,7 @@ func TestStatusPageUnrecordedRestrictionDraftsOnlyAKnownChange(t *testing.T) {
 			SubResourceUpdate: func(context.Context, client.Client, string, client.Object, ...client.SubResourceUpdateOption) error {
 				return apierrors.NewServiceUnavailable("the API server is busy")
 			}})
-		r := &StatusPageReconciler{Client: k8s, Scheme: k8s.Scheme(), ResyncInterval: 10 * time.Minute}
+		r := &StatusPageReconciler{now: tickingClock(), Client: k8s, Scheme: k8s.Scheme(), ResyncInterval: 10 * time.Minute}
 		var err error
 		for i := 0; i <= statusPageQuietRetries; i++ {
 			_, err = r.Reconcile(context.Background(), ctrl.Request{NamespacedName: statusPageKey})
@@ -1999,7 +2012,7 @@ func TestStatusPageOwnStatusWritesDoNotRequeue(t *testing.T) {
 
 func TestStatusPageRestrictedPageIsPublishedAgainOnceTheSecretReads(t *testing.T) {
 	base, k8s, _, server := transientFixture(t, time.Now(), secretRead)
-	r := &StatusPageReconciler{Client: k8s, Scheme: k8s.Scheme(), ResyncInterval: 10 * time.Minute}
+	r := &StatusPageReconciler{now: tickingClock(), Client: k8s, Scheme: k8s.Scheme(), ResyncInterval: 10 * time.Minute}
 	for i := 0; i <= statusPageQuietRetries; i++ {
 		_, _ = r.Reconcile(context.Background(), ctrl.Request{NamespacedName: statusPageKey})
 	}

@@ -135,7 +135,7 @@ spec:
 | `status.conditions[].reason` | string |  |  |  |  |
 | `status.conditions[].status` | string |  |  |  |  |
 | `status.conditions[].type` | string |  |  |  |  |
-| `status.deletionRetryCount` | integer |  |  |  | Tracks the number of deletion attempts. |
+| `status.deletionRetryCount` | integer |  |  |  | Counts the delete failures recorded on Ready, in-use refusals aside; the same failure again is not counted. |
 | `status.endpoint` | string |  |  |  | Normalized Config endpoint of the server the template was written to; deletion never reaches another server. |
 | `status.lastSyncTime` | string |  |  |  |  |
 | `status.observedGeneration` | integer (int64) |  |  |  |  |

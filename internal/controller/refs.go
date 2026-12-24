@@ -227,12 +227,16 @@ func blockedReference(what string, conds []metav1.Condition) *blocked {
 	return nil
 }
 
-// readyCondition sets Ready and Synced, which report whether the last sync of the generation succeeded.
-func readyCondition(conds *[]metav1.Condition, generation int64, status metav1.ConditionStatus, reason, message string) {
+// readyCondition sets Ready and Synced, which report whether the last sync of the generation succeeded, and reports a change.
+func readyCondition(conds *[]metav1.Condition, generation int64, status metav1.ConditionStatus, reason, message string) bool {
+	changed := false
 	for _, t := range []string{"Ready", "Synced"} {
-		meta.SetStatusCondition(conds, metav1.Condition{Type: t, Status: status, ObservedGeneration: generation,
-			LastTransitionTime: metav1.Now(), Reason: reason, Message: strings.TrimSpace(message)})
+		if meta.SetStatusCondition(conds, metav1.Condition{Type: t, Status: status, ObservedGeneration: generation,
+			LastTransitionTime: metav1.Now(), Reason: reason, Message: strings.TrimSpace(message)}) {
+			changed = true
+		}
 	}
+	return changed
 }
 
 // syncedAt reports whether the last reconcile of this generation ended in a successful sync; fail and block set Synced to False.

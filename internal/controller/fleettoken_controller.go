@@ -220,7 +220,7 @@ func (r *FleetTokenReconciler) finalize(ctx context.Context, ft *o2operator.Open
 		ids = append(ids, id)
 	}
 	if len(ids) > 0 {
-		reason, err := remoteRevoke(ctx, r.Client, ft.Spec.ConfigRef, ft.Namespace, ft.Spec.Org, "enrollment token", func(o2 *openobserve.Client, org string) error {
+		reason, err := remoteRevoke(ctx, r.Client, ft.Spec.ConfigRef, ft, ft.Spec.Org, "enrollment token", func(o2 *openobserve.Client, org string) error {
 			for _, id := range ids {
 				if err := o2.RevokeFleetToken(ctx, firstNonEmpty(ft.Status.Organization, org), id); err != nil {
 					return err

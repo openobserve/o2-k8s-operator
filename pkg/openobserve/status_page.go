@@ -537,7 +537,7 @@ func (c *Client) statusCall(ctx context.Context, f enterpriseFeature, method, ur
 		return nil, transportError(err, secret)
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(resp.Body)
+	raw, err := readReply(resp)
 	if err != nil {
 		return nil, transportError(err, true)
 	}
@@ -610,7 +610,11 @@ func withClassification(classified error, apiErr *StatusPageAPIError) error {
 // transportError keeps whether a request failed before a reply and how, never the request; secret drops even the cause.
 func transportError(err error, secret bool) error {
 	var netErr net.Error
+	var reply *ReplyReadError
 	switch {
+	case errors.As(err, &reply):
+		// It names the method, path and status only, so it is safe even for a request that carried the password.
+		return reply
 	case errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()):
 		return fmt.Errorf("the request to OpenObserve timed out: %w", context.DeadlineExceeded)
 	case errors.Is(err, context.Canceled):

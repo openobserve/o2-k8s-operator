@@ -11,6 +11,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -58,54 +59,33 @@ func (r *DashboardReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 		if controllerutil.ContainsFinalizer(dashboard, dashboardFinalizer) {
 			log.Info("Deleting dashboard from OpenObserve", "dashboardID", dashboard.Status.DashboardID)
 			// Delete the dashboard from OpenObserve
-			if err := r.deleteExternalDashboard(ctx, dashboard); err != nil {
+			// Every failure keeps the finalizer and is retried, unless its Config or Secret is gone or the namespace is being deleted.
+			if err := r.deleteExternalDashboard(ctx, dashboard); err != nil &&
+				keepFinalizer(ctx, r.Client, dashboard, fmt.Sprintf("dashboard %s in organization %s", dashboard.Status.DashboardID, dashboard.Status.Organization), err) {
 				// Check if the dashboard is in use (conflict error)
-				if openobserve.IsConflictError(err) {
-					// Dashboard is in use, update status and don't retry
+				if inUse(err) {
 					log.Info("Dashboard cannot be deleted - it is in use",
 						"dashboard", dashboard.Name,
 						"error", err.Error())
 
-					// Update status to indicate the dashboard is in use
-					r.setCondition(dashboard, "Ready", metav1.ConditionFalse, "DashboardInUse",
-						"Dashboard cannot be deleted from OpenObserve: "+err.Error())
+					// The same refusal again is not written, so the retry does not rewrite the resource.
+					if inUseFailure(&dashboard.Status.Conditions, dashboard.Generation, "DashboardInUse", "Dashboard cannot be deleted from OpenObserve: "+err.Error()) {
+						if updateErr := r.Status().Update(ctx, dashboard); updateErr != nil {
+							log.Error(updateErr, "Failed to update status")
+						}
+					}
+
+					return ctrl.Result{RequeueAfter: inUseRetry}, nil
+				}
+
+				if _, changed := deleteFailure(&dashboard.Status.Conditions, dashboard.Generation, err); changed {
+					dashboard.Status.DeletionRetryCount++
 					if updateErr := r.Status().Update(ctx, dashboard); updateErr != nil {
 						log.Error(updateErr, "Failed to update status")
 					}
-
-					// Don't return error to prevent continuous retries
-					return ctrl.Result{}, nil
 				}
-
-				// For other errors, check retry count
-				dashboard.Status.DeletionRetryCount++
-				if dashboard.Status.DeletionRetryCount >= 3 {
-					// Max retries exceeded, stop retrying
-					log.Error(err, "Failed to delete external dashboard after max retries",
-						"dashboard", dashboard.Name,
-						"retryCount", dashboard.Status.DeletionRetryCount)
-
-					// Update status to indicate deletion failed
-					r.setCondition(dashboard, "Ready", metav1.ConditionFalse, "DeletionFailed",
-						fmt.Sprintf("Failed to delete from OpenObserve after %d attempts: %v", dashboard.Status.DeletionRetryCount, err))
-					if updateErr := r.Status().Update(ctx, dashboard); updateErr != nil {
-						log.Error(updateErr, "Failed to update status")
-					}
-
-					// Don't return error to stop retries
-					return ctrl.Result{}, nil
-				}
-
-				// Update retry count in status
-				if updateErr := r.Status().Update(ctx, dashboard); updateErr != nil {
-					log.Error(updateErr, "Failed to update retry count")
-				}
-
-				// Other errors should be retried (up to max)
-				log.Error(err, "Failed to delete external dashboard, will retry",
-					"dashboard", dashboard.Name,
-					"retryCount", dashboard.Status.DeletionRetryCount)
-				return ctrl.Result{}, err
+				log.Info("Failed to delete external dashboard, will retry", "dashboard", dashboard.Name, "error", err.Error())
+				return deleteRetry(err)
 			}
 
 			// Deletion successful, remove finalizer
@@ -450,7 +430,7 @@ func (r *DashboardReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	}
 
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&o2operator.OpenObserveDashboard{}).
+		For(&o2operator.OpenObserveDashboard{}, builder.WithPredicates(deletingUpdates)).
 		WithOptions(controller.Options{
 			MaxConcurrentReconciles: concurrency,
 		}).

@@ -205,3 +205,51 @@ func TestConfigCRDRefusesCredentialsInTheEndpoint(t *testing.T) {
 		}
 	}
 }
+
+func TestReferenceNamesAndKeysArePatterned(t *testing.T) {
+	schemas := loadCRDSchemas(t)
+	spec := func(file string) crdSchema { return schemas[file].Properties["spec"] }
+	pages, domains, dests := spec("01-o2statuspages.crd.yaml"), spec("01-o2statuspagedomains.crd.yaml"), spec("01-o2destinations.crd.yaml")
+	names := map[string]crdSchema{
+		"statuspage configRef.name": pages.Properties["configRef"].Properties["name"], "statuspage passwordSecretRef.name": pages.Properties["passwordSecretRef"].Properties["name"],
+		"domain configRef.name": domains.Properties["configRef"].Properties["name"], "destination configRef.name": dests.Properties["configRef"].Properties["name"],
+	}
+	keys := map[string]crdSchema{"statuspage passwordSecretRef.key": pages.Properties["passwordSecretRef"].Properties["key"]}
+	for field, s := range names {
+		for _, v := range []string{"BAD_NAME", "a/b", "Upper", "-a", "a.", strings.Repeat("a", 254)} {
+			if s.admits(t, v) {
+				t.Errorf("%s admits %q", field, v)
+			}
+		}
+		for _, v := range []string{"openobserve-account", "a.b-c", "x", strings.Repeat("a", 253)} {
+			if !s.admits(t, v) {
+				t.Errorf("%s refuses %q", field, v)
+			}
+		}
+	}
+	for field, s := range keys {
+		for _, v := range []string{"foo/bar", ".", "..", "a b", strings.Repeat("k", 254)} {
+			if s.admits(t, v) {
+				t.Errorf("%s admits %q", field, v)
+			}
+		}
+		for _, v := range []string{"password", "api-key", "ca.crt", "_x", ".hidden", "Authorization_1"} {
+			if !s.admits(t, v) {
+				t.Errorf("%s refuses %q", field, v)
+			}
+		}
+	}
+}
+
+func TestStatusPagePasswordKeyMayBeEmpty(t *testing.T) {
+	// CHART-F2: an explicit empty key has meant the default "password" since 2.1, so the pattern must admit it.
+	key := loadCRDSchemas(t)["01-o2statuspages.crd.yaml"].Properties["spec"].Properties["passwordSecretRef"].Properties["key"]
+	if !key.admits(t, "") || !key.admits(t, "password") {
+		t.Fatal("passwordSecretRef.key admits an empty key and a normal one")
+	}
+	for _, v := range []string{"foo/bar", ".", ".."} {
+		if key.admits(t, v) {
+			t.Errorf("passwordSecretRef.key admits %q", v)
+		}
+	}
+}

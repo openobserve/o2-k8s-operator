@@ -233,7 +233,7 @@ func (r *ServiceAccountReconciler) finalize(ctx context.Context, sa *o2operator.
 	}
 	if sa.Status.Organization != "" {
 		email := strings.ToLower(strings.TrimSpace(sa.Spec.Email))
-		reason, err := remoteRevoke(ctx, r.Client, sa.Spec.ConfigRef, sa.Namespace, sa.Spec.Org, "service account", func(o2 *openobserve.Client, _ string) error {
+		reason, err := remoteRevoke(ctx, r.Client, sa.Spec.ConfigRef, sa, sa.Spec.Org, "service account", func(o2 *openobserve.Client, _ string) error {
 			// The Config may have been switched to this account since it was synced; deleting it would cut the operator off.
 			if strings.EqualFold(strings.TrimSpace(o2.Username), email) {
 				return &blocked{"SelfReference", fmt.Sprintf("%s is now the account of the Config; it is not deleted while the operator signs in with it. "+
@@ -245,7 +245,7 @@ func (r *ServiceAccountReconciler) finalize(ctx context.Context, sa *o2operator.
 			return identityBlocked(ctx, r.Client, sa, b)
 		}
 		if err != nil {
-			return ctrl.Result{RequeueAfter: enterpriseRetry}, identityFail(ctx, r.Client, sa, reason, err)
+			return keptResult(reason, err, enterpriseRetry), identityFail(ctx, r.Client, sa, reason, err)
 		}
 	}
 	controllerutil.RemoveFinalizer(sa, serviceAccountFinalizer)

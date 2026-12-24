@@ -34,13 +34,15 @@ const testUser = "operator@example.com"
 type fakeO2 struct {
 	mu sync.Mutex
 	// legacy simulates a server that silently drops tags and pending_period_sec.
-	legacy        bool
-	failFolders   bool
-	folderCreates int
-	streams       []string
-	alerts        map[string]map[string]interface{}
-	nextID        int
-	calls         []string
+	legacy      bool
+	failFolders bool
+	// refuseAlertList answers the alert list with 403.
+	refuseAlertList bool
+	folderCreates   int
+	streams         []string
+	alerts          map[string]map[string]interface{}
+	nextID          int
+	calls           []string
 }
 
 func newFakeO2() *fakeO2 {
@@ -60,6 +62,8 @@ func (f *fakeO2) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			list = append(list, map[string]string{"name": s, "stream_type": "metrics"})
 		}
 		writeJSON(w, map[string]interface{}{"list": list})
+	case path == "/api/v2/default/alerts" && r.Method == http.MethodGet && f.refuseAlertList:
+		http.Error(w, `{"message":"denied"}`, http.StatusForbidden)
 	case path == "/api/v2/default/alerts" && r.Method == http.MethodGet:
 		f.list(w, r)
 	case path == "/api/v2/default/alerts" && r.Method == http.MethodPost:
@@ -416,8 +420,8 @@ func TestBindingDeletionWaitsForUnreadyConfig(t *testing.T) {
 	b := &o2operator.PrometheusRuleBinding{}
 	_ = h.k8s.Get(context.Background(), h.binding, b)
 	_ = h.k8s.Delete(context.Background(), b)
-	if _, err := h.r.Reconcile(context.Background(), ctrl.Request{NamespacedName: h.binding}); err == nil {
-		t.Errorf("deletion must retry while the Config is not ready")
+	if res, _ := h.r.Reconcile(context.Background(), ctrl.Request{NamespacedName: h.binding}); res.RequeueAfter != deleteTemporaryRetry {
+		t.Errorf("deletion must retry while the Config is not ready: %+v", res)
 	}
 	if len(h.alerts()) != 1 {
 		t.Errorf("alerts must stay until they can be cleaned up")

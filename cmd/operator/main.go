@@ -133,13 +133,14 @@ func main() {
 		WebhookServer: webhook.NewServer(webhook.Options{
 			Port: webhookPort,
 		}),
-		// Secrets are read directly by name so the operator needs only "get", never a cluster-wide Secret watch.
-		Client: client.Options{Cache: &client.CacheOptions{DisableFor: []client.Object{&corev1.Secret{}}}},
+		// Secrets are read directly by name so the operator needs only "get"; namespaces are listed by name, never watched.
+		Client: client.Options{Cache: &client.CacheOptions{DisableFor: []client.Object{&corev1.Secret{}, &corev1.Namespace{}}}},
 	})
 	if err != nil {
 		setupLog.Error(err, "unable to start manager")
 		os.Exit(1)
 	}
+	o2controller.SetFinalizerEvents(mgr.GetEventRecorderFor("o2-operator-finalizer")) //nolint:staticcheck // controllers use the record.EventRecorder interface
 
 	// Get concurrency settings from environment
 	alertConcurrency := getEnvAsInt("ALERT_CONTROLLER_CONCURRENCY", 1)

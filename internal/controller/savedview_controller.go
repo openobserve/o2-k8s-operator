@@ -110,19 +110,18 @@ func (r *SavedViewReconciler) finalize(ctx context.Context, view *o2operator.Ope
 		return ctrl.Result{}, nil
 	}
 	if view.Status.ViewID != "" {
-		c, org, reason, err := r.connect(ctx, view)
+		c, org, _, err := r.connect(ctx, view)
 		switch {
-		case err != nil && keepForDelete(err, reason):
-			// Without the grant or the organization the view cannot be deleted, so the resource is kept rather than orphaning it.
-			return ctrl.Result{RequeueAfter: savedViewRetry}, r.fail(ctx, view, reason, err)
+		case err != nil && keepFinalizer(ctx, r.Client, view, fmt.Sprintf("saved view %s in organization %s", view.Status.ViewID, view.Status.Organization), err):
+			return keptResult(deleteReason(err), err, savedViewRetry), r.fail(ctx, view, deleteReason(err), err)
 		case err != nil:
-			log.FromContext(ctx).Info("Config unavailable; removing the finalizer without deleting the saved view", "error", err.Error())
+			// keepFinalizer announced what is left in OpenObserve.
 		default:
 			if view.Status.Organization != "" {
 				org = view.Status.Organization
 			}
-			if err := c.DeleteSavedView(ctx, org, view.Status.ViewID); err != nil {
-				return ctrl.Result{RequeueAfter: savedViewRetry}, r.fail(ctx, view, "DeleteFailed", err)
+			if err := c.DeleteSavedView(ctx, org, view.Status.ViewID); err != nil && keepFinalizer(ctx, r.Client, view, "saved view "+view.Status.ViewID, err) {
+				return keptResult(deleteReason(err), err, savedViewRetry), r.fail(ctx, view, deleteReason(err), err)
 			}
 		}
 	}
@@ -153,9 +152,17 @@ func (r *SavedViewReconciler) connect(ctx context.Context, view *o2operator.Open
 
 // fail records a Ready=False condition and returns err for a retry.
 func (r *SavedViewReconciler) fail(ctx context.Context, view *o2operator.OpenObserveSavedView, reason string, err error) error {
-	r.setCondition(view, metav1.ConditionFalse, reason, strings.TrimSpace(err.Error()))
-	if updateErr := r.Status().Update(ctx, view); updateErr != nil && !errors.IsConflict(updateErr) {
-		log.FromContext(ctx).Error(updateErr, "Failed to update status")
+	msg := strings.TrimSpace(err.Error())
+	// A deleting object's same failure is not written again, so a kept finalizer does not rewrite it on each retry.
+	same := !view.DeletionTimestamp.IsZero() && sameFailure(view.Status.Conditions, view.Generation, reason, msg)
+	r.setCondition(view, metav1.ConditionFalse, reason, msg)
+	if !same {
+		if updateErr := r.Status().Update(ctx, view); updateErr != nil && !errors.IsConflict(updateErr) {
+			log.FromContext(ctx).Error(updateErr, "Failed to update status")
+		}
+	}
+	if deleteKept(reason) {
+		return nil
 	}
 	return err
 }

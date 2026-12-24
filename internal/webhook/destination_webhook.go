@@ -511,7 +511,7 @@ func (v *DestinationValidator) validateDeletion(ctx context.Context, destination
 				alert.Name, alert.Namespace, orgDoubt(err)))
 		}
 	}
-	if resp, used := v.pipelineUse(ctx, o2Client, destination.Spec.Name, orgIdentifier, config.Spec.Endpoint); used {
+	if resp, used := v.pipelineUse(ctx, destination.Spec.Name, orgIdentifier, config.Spec.Endpoint); used {
 		return resp
 	}
 
@@ -519,30 +519,27 @@ func (v *DestinationValidator) validateDeletion(ctx context.Context, destination
 	return admission.Allowed("")
 }
 
-// pipelineUse denies the delete when a same-server, same-org Pipeline sends to the destination from a remote_stream node.
-func (v *DestinationValidator) pipelineUse(ctx context.Context, o2Client *openobserve.Client, name, orgIdentifier, endpoint string) (admission.Response, bool) {
+// pipelineUse denies the delete while Pipelines last written to the destination's server and organization send to it from
+// a remote_stream node; it names only how many, since they may be in namespaces the requester cannot see.
+func (v *DestinationValidator) pipelineUse(ctx context.Context, name, orgIdentifier, endpoint string) (admission.Response, bool) {
 	pipelines := &o2operator.OpenObservePipelineList{}
 	if err := v.Client.List(ctx, pipelines); err != nil {
 		log.FromContext(ctx).Error(err, "Failed to list pipelines while checking destination usage")
 		return admission.Denied("Failed to verify if destination is in use: unable to list pipelines"), true
 	}
+	count := 0
 	for i := range pipelines.Items {
 		p := &pipelines.Items[i]
-		if p.DeletionTimestamp != nil || !pipelineUsesDestination(p, name) {
-			continue
-		}
-		if recordedUse(p.Status.OpenObservePipelineID, p.Status.Endpoint, p.Status.Organization, endpoint, orgIdentifier) {
-			return admission.Denied(fmt.Sprintf("Destination is in use by pipeline '%s' in namespace '%s' where it was last written", p.Name, p.Namespace)), true
-		}
-		pipelineEndpoint, pipelineOrg := v.serverOf(ctx, p.Spec.ConfigRef, p.Namespace, p.Spec.Org)
-		if pipelineEndpoint != "" && !sameServer(pipelineEndpoint, endpoint) {
-			continue
-		}
-		if same, err := sameOrg(ctx, o2Client, orgIdentifier, pipelineOrg); err != nil || same {
-			return admission.Denied(fmt.Sprintf("Destination is in use by pipeline '%s' in namespace '%s'%s", p.Name, p.Namespace, orgDoubt(err))), true
+		if p.DeletionTimestamp == nil && pipelineUsesDestination(p, name) &&
+			recordedUse(p.Status.OpenObservePipelineID, p.Status.Endpoint, p.Status.Organization, endpoint, orgIdentifier) {
+			count++
 		}
 	}
-	return admission.Response{}, false
+	if count == 0 {
+		return admission.Response{}, false
+	}
+	return admission.Denied(fmt.Sprintf("Destination is in use by %d pipeline(s) last written to its server and organization; "+
+		"remove it from their remote_stream nodes first", count)), true
 }
 
 // alertServer returns the endpoint and organization an alert syncs to; the endpoint is empty when its Config cannot be read.

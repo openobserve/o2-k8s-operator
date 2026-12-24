@@ -109,7 +109,7 @@ condition (`kubectl describe`).
 | `SecretWriteForbidden` (IncidentIntegration) | Secret writes are off by default; set Helm `rbac.secretsWrite=true` or apply `manifests/06-secrets-write.yaml` (`deploy.sh --enable-secret-write`); nothing was created meanwhile |
 | `TokenUnavailable` | The Config's account may not rotate the integration's token, so the server withholds it |
 | `StatusPageExists` | A page with the name exists; adopt it with `spec.adopt: true` (exactly one match), or pick another name. It may be this resource's own page, created but not recorded because the operator stopped in between (the message says it could not record it); `spec.adopt: true` takes it back |
-| `SyntheticsDisabled` (StatusPage) | The server has no status page API: synthetics are off (`ZO_SYNTHETICS_ENABLED`) or it is older than v1.1.0 |
+| `SyntheticsDisabled` (StatusPage) | The server has no status page API, or no synthetics route for a referenced check: synthetics are off (`ZO_SYNTHETICS_ENABLED`) or it is older than v1.1.0; rechecked every 5 minutes |
 | `EnterpriseRequired` (StatusPage) ... `did not store spec.branding.logoImage` | Open source servers drop logos and favicons; remove them or use Enterprise. The rest of the page is synced |
 | `SecretError` (StatusPage) | `passwordSecretRef` names a missing Secret or key, or a Secret without the label `openobserve.ai/status-page-password=true`; a published page goes to `draft` meanwhile; retried every 30s |
 | `ServerChanged` (StatusPage, StatusPageDomain) | The `Config` now points at another server or organization than the recorded page or claim; point it back, or delete the resource while it points there |
@@ -128,8 +128,12 @@ condition (`kubectl describe`).
 | Email destinations need SMTP | Configure SMTP on the OpenObserve server |
 | `Pipeline destinations cannot have a template` | Remove `template` when `destinationTypeName` is set |
 | `Splunk destination outputFormat must be 'nestedevent'` (and Datadog, Dynatrace, New Relic, OpenObserve `json`) | Use the format in destinations-and-templates.md |
-| `Template is in use by destination ...` / `Destination is in use by alert ...` / `Destination is in use by pipeline ...` on delete | Delete the dependants first |
-| `Not supported in the open source version` (pipeline destination) | Pipeline destinations need OpenObserve Enterprise or Cloud |
+| `Template is in use by destination ...` / `Destination is in use by alert ...` / `Destination is in use by N pipeline(s) ...` on delete | Delete the dependants first |
+| `... as a custom status page domain, not its API (status 404)` (Config) | The Enterprise server is in status page proxy mode and keeps its API only for the host of `ZO_WEB_URL`, `ZO_STATUS_PAGE_DOMAIN_APP_HOSTS`, `ZO_STATUS_PAGE_DOMAIN_OPERATIONAL_HOSTS`, IP literals and `localhost`; point the Config at one of those, or add the host name the message names to `ZO_STATUS_PAGE_DOMAIN_APP_HOSTS` (or `ZO_STATUS_PAGE_DOMAIN_OPERATIONAL_HOSTS`) on the server. Never set `ZO_WEB_URL` to the operator's endpoint: the public host would lose the UI and API |
+| `LeftInOpenObserve` (Warning event) | The finalizer went without the delete because the `Config` or its credentials Secret was deleted, or the namespace is being deleted (after 2 minutes for a temporary or in-use failure); delete the named object in OpenObserve if it is not wanted |
+| `OldCopyLeftInOpenObserve` (Warning event, Destination) | An organization move wrote the new organization, but the old organization's copy could not be deleted; delete it there by hand |
+| `TemplateInUse` / `FunctionInUse` / `DashboardInUse` / `PipelineInUse` / `DestinationInUse` on delete | OpenObserve answered 409, or (`FunctionInUse`) the operator found pipelines using the function; remove what uses it (retried every minute) |
+| `EnterpriseRequired` ... `Not supported in the open source version` (pipeline destination) | Pipeline destinations need OpenObserve Enterprise or Cloud; rechecked every 5 minutes |
 
 ## Functions and pipelines
 
@@ -142,7 +146,7 @@ condition (`kubectl describe`).
 | `Stream '...' of type '...' is already in use by pipeline '...'` / `a realtime pipeline '...' ... already uses source stream` | One real-time pipeline per source stream |
 | `For scheduled pipelines, frequency (..) and period (..) must be the same` | Set them equal |
 | `pipeline contains cycles` / `edge N: source node '...' does not exist` | Fix `edges`; never add the source as a node |
-| `cannot delete function: it is currently used by N dependencies` | Delete or edit the pipelines first |
+| `cannot delete function: it is currently used by N dependencies` (webhook) / `it is currently in use by N dependencies` (finalizer) | Delete or edit the pipelines first |
 | `AmbiguousName` (Pipeline) | Several pipelines share `spec.name` and none is this resource's; delete or rename all but one in OpenObserve |
 
 ## Dashboards

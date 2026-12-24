@@ -44,6 +44,8 @@ spec:
                 properties:
                   name:
                     type: string
+                    maxLength: 253
+                    pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$'
                     description: Name of the OpenObserveConfig resource
                   namespace:
                     type: string

@@ -196,7 +196,7 @@ func (r *FleetReconciler) finalize(ctx context.Context, fl *o2operator.OpenObser
 		return ctrl.Result{}, nil
 	}
 	if fl.Status.FleetID != "" {
-		reason, err := remoteDelete(ctx, r.Client, fl.Spec.ConfigRef, fl.Namespace, fl.Spec.Org, "fleet", func(o2 *openobserve.Client) error {
+		reason, err := remoteDelete(ctx, r.Client, fl.Spec.ConfigRef, fl, fl.Spec.Org, "fleet", func(o2 *openobserve.Client) error {
 			return o2.DeleteFleet(ctx, fl.Status.Organization, fl.Status.FleetID)
 		})
 		if openobserve.IsFleetConflict(err) {

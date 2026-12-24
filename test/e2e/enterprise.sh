@@ -339,11 +339,22 @@ expect "integration: the foreign Secret is untouched" "\"$(kubectl -n "$ns" get 
 kubectl -n "$ns" delete incidentintegration.openobserve.ai/foreign-secret secret/not-ours --wait=true --timeout=60s >/dev/null
 
 echo "-- status pages: public, password and logo; a custom domain claimed in proxy TLS mode"
-# unlocks SLUG PASSWORD: whether the public page accepts the password.
-unlocks() {
-  [[ "$(curl -sS -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -X POST \
-    "$(url "/api/status_pages_public/$1/auth")" -d "{\"password\":\"$2\"}")" == 2* ]]
+# auth_status SLUG PASSWORD: the status of the public page's password check; throttling, a 5xx or a transport error is
+# retried, since only a 2xx or the documented 401 for a wrong password says anything about the password.
+auth_status() {
+  local code=000
+  for _ in $(seq 1 10); do
+    code=$(curl -sS -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -X POST \
+      "$(url "/api/status_pages_public/$1/auth")" -d "{\"password\":\"$2\"}") || code=000
+    case "$code" in 2??|401) break ;; esac
+    sleep 3
+  done
+  echo "$code"
 }
+# unlocks SLUG PASSWORD: whether the public page accepts the password.
+unlocks() { [[ "$(auth_status "$1" "$2")" == 2* ]]; }
+# refuses SLUG PASSWORD: whether the public page answers the password with 401, not an outage that proves nothing.
+refuses() { [[ "$(auth_status "$1" "$2")" == 401 ]]; }
 out=$(kubectl -n "$ns" apply -f "${root}/examples/statuspagedomains/custom-domain.yaml" 2>&1) || bad "apply statuspagedomains/custom-domain.yaml: ${out}"
 pres=statuspage.openobserve.ai/enterprise-status
 dres=statuspagedomain.openobserve.ai/status-example-com
@@ -367,7 +378,7 @@ for _ in $(seq 1 60); do
   [[ "$(field "$pres" '{.status.passwordSecret.resourceVersion}')" == "$rv" ]] && break
   sleep 3
 done
-if unlocks "$slug" e2e-second && ! unlocks "$slug" e2e-first; then ok "page: a rotated Secret reached the server"; else bad "page: the rotated password was not sent"; fi
+if unlocks "$slug" e2e-second && refuses "$slug" e2e-first; then ok "page: a rotated Secret reached the server"; else bad "page: the rotated password was not sent"; fi
 kubectl -n "$ns" patch "$pres" --type=merge -p '{"spec":{"visibility":"draft","passwordSecretRef":null}}' >/dev/null
 wait_synced "$pres" || rc=1
 expect "page: back to draft, password cleared" "$(api "$(url "/api/default/status_pages/${pid}")")" '[.visibility, .password_set]' '[0,false]'

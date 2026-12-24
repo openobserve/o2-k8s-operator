@@ -7,6 +7,105 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-24
+
+### Added
+
+- **Name and key patterns on references** (#333): `configRef.name` on `StatusPage`, `StatusPageDomain` and
+  `Destination`, and `passwordSecretRef.name` and `.key` on `StatusPage`, must be a DNS subdomain name and a Secret
+  key, at most 253 characters; an empty `passwordSecretRef.key` still means `password`.
+- `api/v1`: `SecretKeyRef {name, key}`; `SyntheticSecretKeyRef` stays as an alias.
+- `pkg/openobserve`: `ReplyReadError`, `APIError` (the client's error replies now carry their HTTP status as
+  `Code`), `HTTPStatus` and `IsTemporary`.
+
+### Changed
+
+- **Finalizers are kept on temporary delete errors, for every kind** (#33). One rule decides: a timeout, a network
+  failure, a reply cut short, a 429 or 5xx, a `Config` that is not ready, and a `Config` or credentials Secret that
+  exists but cannot be read are temporary (`Ready` reason `DeleteFailed`, retried every 30 seconds, every minute for
+  `Folder`, `SavedView` and `Stream`, so a `Config` that recovers is seen; such a retry is not a reconcile error, so
+  `controller_runtime_reconcile_errors_total` does not count it); a 403 or another refusal keeps the finalizer too
+  (`DeleteRefused`, retried every 5 minutes). The finalizer is released when the delete succeeds, the object is
+  already gone (a 404 status, never reply text), or the object was never synced. It is released without the delete, with a `Warning` event `LeftInOpenObserve` naming the
+  object left on the server, when the `Config` or its credentials Secret was deleted (also once the `Config` went not
+  ready because of it), or when the resource's namespace is being deleted and the delete was refused, or failed
+  temporarily or as in use for more than 2 minutes. The event never carries a reply body or a redirect target.
+  `PrometheusRuleBinding` cleanup follows the same rule and reports it on `Ready`. A reply is classified by its HTTP
+  status when it has one: a 503 whose text quotes a 404 or a 409 is temporary, never absence or a conflict, for
+  deletes, destination lookups and the synthetics check. A `Function` is not deleted while its dependency list could
+  not be read in full.
+- **In-use deletes are retried every minute.** A delete refused because something uses the object (a 409, a regex
+  pattern a stream field uses, or a function the operator finds pipelines using: `AlertInUse`, `TemplateInUse`,
+  `FunctionInUse`, `DashboardInUse`, `PipelineInUse`, `DestinationInUse`, `PatternInUse`, `FolderNotEmpty`) is tried
+  again within a minute on every kind, so a dependent deleted with the same namespace releases it first. A deleting
+  object's same failure is written to the status once on every kind. Before, an unready `Config`, a client or organization lookup that failed,
+  or three failed attempts (`Alert`, `AlertTemplate`, `Function`, `Dashboard`, `Pipeline`, `Destination`) released
+  the finalizer or stopped retrying, leaving the object behind in OpenObserve. A delete whose organization cannot be
+  resolved is retried instead of being sent to the organization's name. Those six kinds no longer reconcile on their
+  own status writes while being deleted; their `status.deletionRetryCount` counts the distinct failures recorded,
+  in-use refusals aside.
+- A `Folder` is deleted from the organization it was written to. One that still holds objects, or whose delete
+  OpenObserve refuses with a 400 or 409, reports `FolderNotEmpty`; a failed delete reports `DeleteFailed` while the
+  failure may pass, and a 403 `DeleteRefused`.
+- **A `Destination` organization move writes the new organization first** and deletes the old copy afterwards, so a
+  move whose write fails keeps the old one; an old copy that cannot be deleted gives a `Warning` event
+  `OldCopyLeftInOpenObserve`: delete it in OpenObserve by hand. A failed destination lookup or write no longer sets
+  `status.lastSyncTime`, so it cannot postpone the next drift resync.
+- **The destination delete check counts only recorded pipelines** (#41). The webhook refuses a delete while a
+  `Pipeline` last written to the destination's server and organization sends to it, and names only how many, not the
+  pipelines or their namespaces. A `Pipeline` whose `Config` cannot be read no longer blocks the delete.
+- **`StatusPage` quiet retries are bounded by time** (#39): a transient failure on a synced page is retried quietly for
+  90 seconds after the first failure in a row, not three reconciles, so a burst of watch events cannot use it up, and
+  a report whose status write fails does not start a new window. Transient errors are recognized by type and HTTP
+  status, never by text: a 429 or 5xx, a reply cut short, and every transport failure (DNS, dial, unreachable host or
+  network, reset, timeout) except a certificate error, a TLS alert from the server or a refused redirect; a request
+  the client refuses to send, such as a header value with a newline, is not transient. A failed draft write is
+  retried every 10 seconds, including the draft write before an edit and the one after a failed publication. The
+  Secret-block path returns either a result or an error.
+- **`StatusPage` reference checks** (#38): a synthetics route the server does not serve reports `SyntheticsDisabled`,
+  rechecked every 5 minutes, instead of `InvalidReference`.
+- **`StatusPageDomain` claim state** (#37): a claim read back through an older server's verify route records its
+  verification time only once the hostname and live state are confirmed; a page replaced by one that has not synced
+  yet clears the verified and serving state while it keeps the claim; and clearing it now clears every observed field
+  (verification, failure reason, serving, holder, checked, verified, expiry and verify times), keeping the claim ID
+  and DNS record.
+
+### Fixed
+
+- **A reply that is cut short is an error** (#44). Every reply is read in full before the client returns; a failure
+  names the method and path, never the body. A 2xx write reply cut short says the write may have been applied instead
+  of counting as success, a read that decoded a complete value from a reply cut short fails, a 404 cut short is not
+  proof of absence, and a reply cut short exactly at `O2_MAX_RESPONSE_BYTES` is not mistaken for a complete one. A
+  missing destination is a typed 404 (`HTTPStatus`).
+- **Secret values that are not UTF-8 are refused** (#34) for `Synthetic` (`variables[].valueFrom`,
+  `cookies[].valueFrom`, `auth.secretRef`), on-call team people (`emailFrom`) and the `StatusPage` password, with
+  `SecretError` naming the Secret and key, never the value, and nothing is sent. JSON encoding would otherwise replace
+  the bytes and OpenObserve would store another value.
+- **Alerts in the default folder** (#10): a plain `Alert` sends `folder=default` on update and delete, and one created
+  by v1.4.0, whose status has no folder, looks its folder up before the delete, also when its spec names none, since
+  it may have been moved in the UI. A lookup that may pass is retried; one refused for good sends the delete to the
+  default folder and logs why.
+- The `Config` controller's debug log no longer carries the raw error when `/config` cannot be read, so a redirect
+  target never reaches it (#41).
+- A `Config` whose endpoint an Enterprise server in status page proxy mode answers as a custom status page domain
+  (404 "This domain isn't connected to a status page yet.") now says so and how to fix it: point the `Config` at the
+  server's own URL, or add the endpoint's host name to `ZO_STATUS_PAGE_DOMAIN_APP_HOSTS` (or
+  `ZO_STATUS_PAGE_DOMAIN_OPERATIONAL_HOSTS`) on the server. The e2e Enterprise server, which has no other URL, sets
+  `ZO_WEB_URL` to its Service.
+- A `Destination` the server's edition refuses (current open source releases answer pipeline destinations with 403
+  "Not supported in the open source version") reports `Ready` reason `EnterpriseRequired` and is rechecked every 5
+  minutes, instead of `CreateFailed` or `UpdateFailed` with error backoff. The e2e suite accepts that reason for the
+  pipeline destination examples on such a server and skips the pipeline example that sends to one.
+- e2e: the password rotation checks require the documented 401 for the old password and retry outages and throttling;
+  the missing-`passwordSecretRef` admission check requires the validation message (#40).
+
+### Upgrading
+
+- Apply this release's CRDs before the new operator starts: the reference name and key patterns are new.
+- A resource that is deleted while its `Config` is unready or a Secret exists but cannot be read now waits in
+  `Terminating` until the delete can run, instead of leaving the object in OpenObserve. Remove the finalizer by hand
+  only to leave the object there.
+
 ## [2.1.0] - 2026-12-22
 
 ### Added

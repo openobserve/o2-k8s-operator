@@ -146,7 +146,7 @@ spec:
 | `status.conditions[].reason` | string |  |  |  | Reason for the condition change. |
 | `status.conditions[].status` | string | yes |  |  | Status of the condition (True, False, Unknown). |
 | `status.conditions[].type` | string | yes |  |  | Type of condition. |
-| `status.deletionRetryCount` | integer |  |  |  | Tracks the number of deletion attempts. |
+| `status.deletionRetryCount` | integer |  |  |  | Counts the delete failures recorded on Ready, in-use refusals aside; the same failure again is not counted. |
 | `status.dependencies` | []object |  |  |  | List of dependencies for this function. |
 | `status.dependencies[].id` | string |  |  |  | Dependency ID. |
 | `status.dependencies[].name` | string |  |  |  | Dependency name. |

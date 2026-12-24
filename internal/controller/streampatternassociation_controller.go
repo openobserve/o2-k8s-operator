@@ -173,11 +173,11 @@ func (r *StreamPatternAssociationReconciler) finalize(ctx context.Context, a *o2
 		return ctrl.Result{}, nil
 	}
 	if s := a.Status; s.PatternID != "" {
-		reason, err := remoteDelete(ctx, r.Client, a.Spec.ConfigRef, a.Namespace, a.Spec.Org, "stream pattern association", func(o2 *openobserve.Client) error {
+		reason, err := remoteDelete(ctx, r.Client, a.Spec.ConfigRef, a, a.Spec.Org, "stream pattern association", func(o2 *openobserve.Client) error {
 			return removeAssociation(ctx, o2, s.Organization, s.StreamType, s.StreamName, s.Field, s.PatternID)
 		})
 		if err != nil {
-			return ctrl.Result{RequeueAfter: enterpriseRetry}, r.fail(ctx, a, reason, err)
+			return keptResult(reason, err, enterpriseRetry), r.fail(ctx, a, reason, err)
 		}
 	}
 	controllerutil.RemoveFinalizer(a, patternAssociationFinalizer)
@@ -212,11 +212,13 @@ func streamTypeOf(a *o2operator.OpenObserveStreamPatternAssociation) string {
 
 // fail records Ready=False and returns err for a retry, or nil when the reconcile retries on its own schedule.
 func (r *StreamPatternAssociationReconciler) fail(ctx context.Context, a *o2operator.OpenObserveStreamPatternAssociation, reason string, err error) error {
-	readyCondition(&a.Status.Conditions, a.Generation, metav1.ConditionFalse, reason, err.Error())
-	if updateErr := r.Status().Update(ctx, a); updateErr != nil && !errors.IsConflict(updateErr) {
-		log.FromContext(ctx).Error(updateErr, "Failed to update status")
+	// A deleting object's same failure is not written again, so a kept finalizer does not rewrite it on each retry.
+	if readyCondition(&a.Status.Conditions, a.Generation, metav1.ConditionFalse, reason, err.Error()) || a.DeletionTimestamp.IsZero() {
+		if updateErr := r.Status().Update(ctx, a); updateErr != nil && !errors.IsConflict(updateErr) {
+			log.FromContext(ctx).Error(updateErr, "Failed to update status")
+		}
 	}
-	if isRefNotReady(err) || reason == "DeleteFailed" {
+	if isRefNotReady(err) || deleteKept(reason) {
 		return nil
 	}
 	return err

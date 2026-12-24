@@ -247,16 +247,16 @@ func (r *CompositeAlertReconciler) finalize(ctx context.Context, ca *o2operator.
 		return ctrl.Result{}, nil
 	}
 	if ca.Status.AlertID != "" {
-		o2, _, reason, err := connectOrg(ctx, r.Client, ca.Spec.ConfigRef, ca.Namespace, ca.Spec.Org)
+		o2, _, _, err := connectOrg(ctx, r.Client, ca.Spec.ConfigRef, ca.Namespace, ca.Spec.Org)
 		switch {
-		case err != nil && keepForDelete(err, reason):
-			// Without the grant or the organization the composite cannot be deleted, so the resource is kept rather than orphaning it.
-			return ctrl.Result{RequeueAfter: compositeRetry}, r.fail(ctx, ca, reason, err)
+		case err != nil && keepFinalizer(ctx, r.Client, ca, fmt.Sprintf("composite alert %s in organization %s", ca.Status.AlertID, ca.Status.Organization), err):
+			return keptResult(deleteReason(err), err, compositeRetry), r.fail(ctx, ca, deleteReason(err), err)
 		case err != nil:
-			log.FromContext(ctx).Info("Config unavailable; removing the finalizer without deleting the composite alert", "error", err.Error())
+			// keepFinalizer announced what is left in OpenObserve.
 		default:
-			if err := o2.DeleteAlertWithFolder(ctx, ca.Status.Organization, ca.Status.AlertID, ca.Status.FolderID); err != nil {
-				return ctrl.Result{RequeueAfter: compositeRetry}, r.fail(ctx, ca, "DeleteFailed", withCompositeHint(err))
+			if err := o2.DeleteAlertWithFolder(ctx, ca.Status.Organization, ca.Status.AlertID, ca.Status.FolderID); err != nil &&
+				keepFinalizer(ctx, r.Client, ca, "composite alert "+ca.Status.AlertID, err) {
+				return keptResult(deleteReason(err), err, compositeRetry), r.fail(ctx, ca, deleteReason(err), withCompositeHint(err))
 			}
 		}
 	}
@@ -266,11 +266,13 @@ func (r *CompositeAlertReconciler) finalize(ctx context.Context, ca *o2operator.
 
 // fail records Ready=False and returns err for a retry, or nil when the reconcile waits for a reference.
 func (r *CompositeAlertReconciler) fail(ctx context.Context, ca *o2operator.OpenObserveCompositeAlert, reason string, err error) error {
-	readyCondition(&ca.Status.Conditions, ca.Generation, metav1.ConditionFalse, reason, err.Error())
-	if updateErr := r.Status().Update(ctx, ca); updateErr != nil && !errors.IsConflict(updateErr) {
-		log.FromContext(ctx).Error(updateErr, "Failed to update status")
+	// A deleting object's same failure is not written again, so a kept finalizer does not rewrite it on each retry.
+	if readyCondition(&ca.Status.Conditions, ca.Generation, metav1.ConditionFalse, reason, err.Error()) || ca.DeletionTimestamp.IsZero() {
+		if updateErr := r.Status().Update(ctx, ca); updateErr != nil && !errors.IsConflict(updateErr) {
+			log.FromContext(ctx).Error(updateErr, "Failed to update status")
+		}
 	}
-	if isRefNotReady(err) || reason == "ValidationFailed" || reason == "DeleteFailed" {
+	if isRefNotReady(err) || reason == "ValidationFailed" || deleteKept(reason) {
 		return nil
 	}
 	return err

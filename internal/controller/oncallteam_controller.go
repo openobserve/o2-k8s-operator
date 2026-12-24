@@ -396,11 +396,11 @@ func (r *OncallTeamReconciler) finalize(ctx context.Context, t *o2operator.OpenO
 		return ctrl.Result{}, nil
 	}
 	if t.Status.TeamID != "" {
-		reason, err := remoteDelete(ctx, r.Client, t.Spec.ConfigRef, t.Namespace, t.Spec.Org, "on-call team", func(o2 *openobserve.Client) error {
+		reason, err := remoteDelete(ctx, r.Client, t.Spec.ConfigRef, t, t.Spec.Org, "on-call team", func(o2 *openobserve.Client) error {
 			return o2.DeleteOncallTeam(ctx, t.Status.Organization, t.Status.TeamID)
 		})
 		if err != nil {
-			return ctrl.Result{RequeueAfter: enterpriseRetry}, r.fail(ctx, t, reason, err)
+			return keptResult(reason, err, enterpriseRetry), r.fail(ctx, t, reason, err)
 		}
 	}
 	controllerutil.RemoveFinalizer(t, oncallTeamFinalizer)
@@ -409,11 +409,13 @@ func (r *OncallTeamReconciler) finalize(ctx context.Context, t *o2operator.OpenO
 
 // fail records Ready=False and returns err for a retry, or nil when the reconcile retries on its own schedule.
 func (r *OncallTeamReconciler) fail(ctx context.Context, t *o2operator.OpenObserveOncallTeam, reason string, err error) error {
-	readyCondition(&t.Status.Conditions, t.Generation, metav1.ConditionFalse, reason, err.Error())
-	if updateErr := r.Status().Update(ctx, t); updateErr != nil && !errors.IsConflict(updateErr) {
-		log.FromContext(ctx).Error(updateErr, "Failed to update status")
+	// A deleting object's same failure is not written again, so a kept finalizer does not rewrite it on each retry.
+	if readyCondition(&t.Status.Conditions, t.Generation, metav1.ConditionFalse, reason, err.Error()) || t.DeletionTimestamp.IsZero() {
+		if updateErr := r.Status().Update(ctx, t); updateErr != nil && !errors.IsConflict(updateErr) {
+			log.FromContext(ctx).Error(updateErr, "Failed to update status")
+		}
 	}
-	if isRefNotReady(err) || reason == "DeleteFailed" {
+	if isRefNotReady(err) || deleteKept(reason) {
 		return nil
 	}
 	return err

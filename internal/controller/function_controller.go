@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	stderrors "errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -59,59 +61,35 @@ func (r *FunctionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	if !function.DeletionTimestamp.IsZero() {
 		if controllerutil.ContainsFinalizer(function, functionFinalizer) {
 			// Check for dependencies before deletion
-			if err := r.checkAndDeleteFunction(ctx, function); err != nil {
+			// Every failure keeps the finalizer and is retried, unless its Config or Secret is gone or the namespace is being deleted.
+			if err := r.checkAndDeleteFunction(ctx, function); err != nil &&
+				keepFinalizer(ctx, r.Client, function, fmt.Sprintf("function %s in organization %s", function.Status.OpenObserveFunctionID, function.Status.Organization), err) {
 				// Check if the function is in use (conflict error)
-				if openobserve.IsConflictError(err) {
-					// Function is in use, update status and don't retry
+				if inUse(err) {
 					log.Info("Function cannot be deleted - it is in use",
 						"function", function.Name,
 						"error", err.Error())
 
-					// Update status to indicate the function is in use
-					function.Status.LastError = err.Error()
-					r.setCondition(function, "Ready", metav1.ConditionFalse, "FunctionInUse",
-						"Function cannot be deleted from OpenObserve: "+err.Error())
+					// The same refusal again is not written, so the retry does not rewrite the resource.
+					if inUseFailure(&function.Status.Conditions, function.Generation, "FunctionInUse", "Function cannot be deleted from OpenObserve: "+err.Error()) {
+						function.Status.LastError = err.Error()
+						if updateErr := r.updateStatusSafely(ctx, function); updateErr != nil {
+							log.Error(updateErr, "Failed to update status")
+						}
+					}
+
+					return ctrl.Result{RequeueAfter: inUseRetry}, nil
+				}
+
+				if msg, changed := deleteFailure(&function.Status.Conditions, function.Generation, err); changed {
+					function.Status.DeletionRetryCount++
+					function.Status.LastError = msg
 					if updateErr := r.updateStatusSafely(ctx, function); updateErr != nil {
 						log.Error(updateErr, "Failed to update status")
 					}
-
-					// Don't return error to prevent continuous retries
-					// The resource will remain in Kubernetes with the finalizer
-					// User must remove references to this function first
-					return ctrl.Result{}, nil
 				}
-
-				// For other errors, check retry count
-				function.Status.DeletionRetryCount++
-				if function.Status.DeletionRetryCount >= 3 {
-					// Max retries exceeded, stop retrying
-					log.Error(err, "Failed to delete external function after max retries",
-						"function", function.Name,
-						"retryCount", function.Status.DeletionRetryCount)
-
-					// Update status to indicate deletion failed
-					function.Status.LastError = fmt.Sprintf("Failed to delete from OpenObserve after %d attempts: %v", function.Status.DeletionRetryCount, err)
-					r.setCondition(function, "Ready", metav1.ConditionFalse, "DeletionFailed", function.Status.LastError)
-					if updateErr := r.updateStatusSafely(ctx, function); updateErr != nil {
-						log.Error(updateErr, "Failed to update status")
-					}
-
-					// Don't return error to stop retries
-					return ctrl.Result{}, nil
-				}
-
-				// Update retry count in status
-				function.Status.LastError = err.Error()
-				r.setCondition(function, "Ready", metav1.ConditionFalse, "DeletionFailed", err.Error())
-				if updateErr := r.updateStatusSafely(ctx, function); updateErr != nil {
-					log.Error(updateErr, "Failed to update retry count")
-				}
-
-				// Other errors should be retried (up to max)
-				log.Error(err, "Failed to delete external function, will retry",
-					"function", function.Name,
-					"retryCount", function.Status.DeletionRetryCount)
-				return ctrl.Result{}, err
+				log.Info("Failed to delete external function, will retry", "function", function.Name, "error", err.Error())
+				return deleteRetry(err)
 			}
 
 			// Deletion successful, remove finalizer
@@ -387,14 +365,8 @@ func (r *FunctionReconciler) checkAndDeleteFunction(ctx context.Context, functio
 		return nil
 	}
 
-	// Resolve config and create client
 	config, err := r.resolveConfig(ctx, function)
 	if err != nil {
-		// If config is not found during deletion, consider it a success
-		if errors.IsNotFound(err) {
-			log.Info("OpenObserveConfig not found during deletion, skipping external deletion")
-			return nil
-		}
 		return fmt.Errorf("failed to resolve config: %w", err)
 	}
 
@@ -424,15 +396,19 @@ func (r *FunctionReconciler) checkAndDeleteFunction(ctx context.Context, functio
 
 	// Check for dependencies before deletion
 	deps, err := o2Client.GetFunctionDependencies(ctx, org, name)
-	if err != nil {
+	switch {
+	case err != nil && temporary(err):
+		// A dependency list that never arrived may name a live pipeline, so the delete waits for a complete one.
+		return fmt.Errorf("could not check the function's dependencies before deleting it: %w", err)
+	case err != nil:
 		log.Error(err, "Failed to check dependencies, proceeding with deletion")
-	} else if len(deps) > 0 {
+	case len(deps) > 0:
 		// Format dependency names for error message
 		depNames := make([]string, len(deps))
 		for i, dep := range deps {
 			depNames[i] = dep.Name
 		}
-		return fmt.Errorf("cannot delete function: currently used by %d dependencies: %v", len(deps), depNames)
+		return &inUseError{fmt.Sprintf("cannot delete function: it is currently in use by %d dependencies: %v", len(deps), depNames)}
 	}
 
 	// Delete the function
@@ -441,8 +417,8 @@ func (r *FunctionReconciler) checkAndDeleteFunction(ctx context.Context, functio
 		"organization", org)
 
 	if err := o2Client.DeleteFunction(ctx, org, name); err != nil {
-		// If function doesn't exist, that's fine - consider it deleted
-		if strings.Contains(err.Error(), "not found") || strings.Contains(err.Error(), "404") {
+		// Only the status says the function is gone; a 503 whose text says "not found" does not.
+		if openobserve.HTTPStatus(err) == http.StatusNotFound {
 			log.Info("Function not found in OpenObserve, considering it already deleted",
 				"functionName", name)
 			return nil
@@ -550,7 +526,7 @@ func (r *FunctionReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	}
 
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&o2operator.OpenObserveFunction{}).
+		For(&o2operator.OpenObserveFunction{}, builder.WithPredicates(deletingUpdates)).
 		WithOptions(controller.Options{
 			MaxConcurrentReconciles: concurrency,
 		}).

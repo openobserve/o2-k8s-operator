@@ -185,16 +185,8 @@ type SyntheticAuthSecretRef struct {
 	TokenKey string `json:"tokenKey,omitempty"`
 }
 
-// SyntheticSecretKeyRef selects one key of a Secret in the check's namespace
-type SyntheticSecretKeyRef struct {
-	// Name is the Secret's name
-	// +kubebuilder:validation:MinLength=1
-	Name string `json:"name"`
-
-	// Key is the key in the Secret
-	// +kubebuilder:validation:MinLength=1
-	Key string `json:"key"`
-}
+// SyntheticSecretKeyRef is the name SecretKeyRef had before Destination shared it; kept so existing code compiles.
+type SyntheticSecretKeyRef = SecretKeyRef
 
 // SyntheticCookie is one cookie injected into a browser check
 type SyntheticCookie struct {

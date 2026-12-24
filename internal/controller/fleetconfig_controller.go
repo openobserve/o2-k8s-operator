@@ -150,7 +150,7 @@ func (r *FleetConfigReconciler) finalize(ctx context.Context, fc *o2operator.Ope
 		return ctrl.Result{}, nil
 	}
 	if fc.Status.ConfigID != "" {
-		reason, err := remoteDelete(ctx, r.Client, fc.Spec.ConfigRef, fc.Namespace, fc.Spec.Org, "fleet configuration", func(o2 *openobserve.Client) error {
+		reason, err := remoteDelete(ctx, r.Client, fc.Spec.ConfigRef, fc, fc.Spec.Org, "fleet configuration", func(o2 *openobserve.Client) error {
 			return o2.DeleteFleetConfig(ctx, fc.Status.Organization, fc.Status.ConfigID)
 		})
 		if openobserve.IsFleetInUse(err) {

@@ -164,11 +164,11 @@ func (r *OncallOwnershipRuleReconciler) finalize(ctx context.Context, rule *o2op
 		return ctrl.Result{}, nil
 	}
 	if rule.Status.RuleID != "" {
-		reason, err := remoteDelete(ctx, r.Client, rule.Spec.ConfigRef, rule.Namespace, rule.Spec.Org, "ownership rule", func(o2 *openobserve.Client) error {
+		reason, err := remoteDelete(ctx, r.Client, rule.Spec.ConfigRef, rule, rule.Spec.Org, "ownership rule", func(o2 *openobserve.Client) error {
 			return o2.DeleteOncallOwnershipRule(ctx, rule.Status.Organization, rule.Status.RuleID)
 		})
 		if err != nil {
-			return ctrl.Result{RequeueAfter: enterpriseRetry}, r.fail(ctx, rule, reason, err)
+			return keptResult(reason, err, enterpriseRetry), r.fail(ctx, rule, reason, err)
 		}
 	}
 	controllerutil.RemoveFinalizer(rule, ownershipRuleFinalizer)
@@ -177,11 +177,13 @@ func (r *OncallOwnershipRuleReconciler) finalize(ctx context.Context, rule *o2op
 
 // fail records Ready=False and returns err for a retry, or nil when the reconcile retries on its own schedule.
 func (r *OncallOwnershipRuleReconciler) fail(ctx context.Context, rule *o2operator.OpenObserveOncallOwnershipRule, reason string, err error) error {
-	readyCondition(&rule.Status.Conditions, rule.Generation, metav1.ConditionFalse, reason, err.Error())
-	if updateErr := r.Status().Update(ctx, rule); updateErr != nil && !errors.IsConflict(updateErr) {
-		log.FromContext(ctx).Error(updateErr, "Failed to update status")
+	// A deleting object's same failure is not written again, so a kept finalizer does not rewrite it on each retry.
+	if readyCondition(&rule.Status.Conditions, rule.Generation, metav1.ConditionFalse, reason, err.Error()) || rule.DeletionTimestamp.IsZero() {
+		if updateErr := r.Status().Update(ctx, rule); updateErr != nil && !errors.IsConflict(updateErr) {
+			log.FromContext(ctx).Error(updateErr, "Failed to update status")
+		}
 	}
-	if isRefNotReady(err) || reason == "DeleteFailed" {
+	if isRefNotReady(err) || deleteKept(reason) {
 		return nil
 	}
 	return err

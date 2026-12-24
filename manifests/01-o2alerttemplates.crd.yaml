@@ -112,7 +112,7 @@ spec:
                 format: int64
               deletionRetryCount:
                 type: integer
-                description: Tracks the number of deletion attempts
+                description: Counts the delete failures recorded on Ready, in-use refusals aside; the same failure again is not counted.
     additionalPrinterColumns:
     - name: Type
       type: string

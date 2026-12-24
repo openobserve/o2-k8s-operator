@@ -135,13 +135,12 @@ func (r *StreamReconciler) finalize(ctx context.Context, stream *o2operator.Open
 		return ctrl.Result{}, nil
 	}
 	if stream.Spec.DeletionPolicy == "Delete" && stream.Status.EffectiveName != "" {
-		c, org, server, reason, err := r.connect(ctx, stream)
+		c, org, server, _, err := r.connect(ctx, stream)
 		switch {
-		case err != nil && keepForDelete(err, reason):
-			// Without the grant or the organization the stream cannot be deleted, so the resource is kept rather than orphaning it.
-			return ctrl.Result{RequeueAfter: streamRetry}, r.fail(ctx, stream, reason, err)
+		case err != nil && keepFinalizer(ctx, r.Client, stream, fmt.Sprintf("stream %s in organization %s", stream.Status.EffectiveName, stream.Status.Organization), err):
+			return keptResult(deleteReason(err), err, streamRetry), r.fail(ctx, stream, deleteReason(err), err)
 		case err != nil:
-			log.FromContext(ctx).Info("Config unavailable; removing the finalizer without deleting the stream", "error", err.Error())
+			// keepFinalizer announced what is left in OpenObserve.
 		case !sameServer(stream.Status.Endpoint, server):
 			log.FromContext(ctx).Info("The stream was written to another server than the Config's; removing the finalizer without deleting it",
 				"endpoint", openobserve.CanonicalEndpoint(stream.Status.Endpoint))
@@ -149,10 +148,13 @@ func (r *StreamReconciler) finalize(ctx context.Context, stream *o2operator.Open
 			if stream.Status.Organization != "" {
 				org = stream.Status.Organization
 			}
-			if err := c.DeleteStreamAndData(ctx, org, stream.Spec.StreamType, stream.Status.EffectiveName); err != nil {
-				return ctrl.Result{RequeueAfter: streamRetry}, r.fail(ctx, stream, "DeleteFailed", err)
+			err := c.DeleteStreamAndData(ctx, org, stream.Spec.StreamType, stream.Status.EffectiveName)
+			if err != nil && keepFinalizer(ctx, r.Client, stream, "stream "+stream.Status.EffectiveName, err) {
+				return keptResult(deleteReason(err), err, streamRetry), r.fail(ctx, stream, deleteReason(err), err)
 			}
-			log.FromContext(ctx).Info("Stream deleted", "type", stream.Spec.StreamType, "name", stream.Status.EffectiveName)
+			if err == nil {
+				log.FromContext(ctx).Info("Stream deleted", "type", stream.Spec.StreamType, "name", stream.Status.EffectiveName)
+			}
 		}
 	}
 	controllerutil.RemoveFinalizer(stream, streamFinalizer)
@@ -182,9 +184,17 @@ func (r *StreamReconciler) connect(ctx context.Context, stream *o2operator.OpenO
 
 // fail records a Ready=False condition and returns err for a retry.
 func (r *StreamReconciler) fail(ctx context.Context, stream *o2operator.OpenObserveStream, reason string, err error) error {
-	r.setCondition(stream, metav1.ConditionFalse, reason, strings.TrimSpace(err.Error()))
-	if updateErr := r.Status().Update(ctx, stream); updateErr != nil && !errors.IsConflict(updateErr) {
-		log.FromContext(ctx).Error(updateErr, "Failed to update status")
+	msg := strings.TrimSpace(err.Error())
+	// A deleting object's same failure is not written again, so a kept finalizer does not rewrite it on each retry.
+	same := !stream.DeletionTimestamp.IsZero() && sameFailure(stream.Status.Conditions, stream.Generation, reason, msg)
+	r.setCondition(stream, metav1.ConditionFalse, reason, msg)
+	if !same {
+		if updateErr := r.Status().Update(ctx, stream); updateErr != nil && !errors.IsConflict(updateErr) {
+			log.FromContext(ctx).Error(updateErr, "Failed to update status")
+		}
+	}
+	if deleteKept(reason) {
+		return nil
 	}
 	return err
 }

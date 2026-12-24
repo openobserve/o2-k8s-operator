@@ -158,16 +158,15 @@ func (r *SLOReconciler) finalize(ctx context.Context, slo *o2operator.OpenObserv
 		return ctrl.Result{}, nil
 	}
 	if slo.Status.SloID != "" {
-		o2, _, reason, err := connectOrg(ctx, r.Client, slo.Spec.ConfigRef, slo.Namespace, slo.Spec.Org)
+		o2, _, _, err := connectOrg(ctx, r.Client, slo.Spec.ConfigRef, slo.Namespace, slo.Spec.Org)
 		switch {
-		case err != nil && keepForDelete(err, reason):
-			// Without the grant or the organization the SLO cannot be deleted, so the resource is kept rather than orphaning it.
-			return ctrl.Result{RequeueAfter: sloRetry}, r.fail(ctx, slo, reason, err)
+		case err != nil && keepFinalizer(ctx, r.Client, slo, fmt.Sprintf("SLO %s in organization %s", slo.Status.SloID, slo.Status.Organization), err):
+			return keptResult(deleteReason(err), err, sloRetry), r.fail(ctx, slo, deleteReason(err), err)
 		case err != nil:
-			log.FromContext(ctx).Info("Config unavailable; removing the finalizer without deleting the SLO", "error", err.Error())
+			// keepFinalizer announced what is left in OpenObserve.
 		default:
-			if err := r.deleteSLO(ctx, o2, slo); err != nil {
-				return ctrl.Result{RequeueAfter: sloRetry}, r.fail(ctx, slo, "DeleteFailed", err)
+			if err := r.deleteSLO(ctx, o2, slo); err != nil && keepFinalizer(ctx, r.Client, slo, "SLO "+slo.Status.SloID, err) {
+				return keptResult(deleteReason(err), err, sloRetry), r.fail(ctx, slo, deleteReason(err), err)
 			}
 		}
 	}
@@ -187,11 +186,13 @@ func (r *SLOReconciler) deleteSLO(ctx context.Context, o2 *openobserve.Client, s
 
 // fail records Ready=False and returns err for a retry, or nil when the reconcile waits for a reference.
 func (r *SLOReconciler) fail(ctx context.Context, slo *o2operator.OpenObserveSLO, reason string, err error) error {
-	readyCondition(&slo.Status.Conditions, slo.Generation, metav1.ConditionFalse, reason, err.Error())
-	if updateErr := r.Status().Update(ctx, slo); updateErr != nil && !errors.IsConflict(updateErr) {
-		log.FromContext(ctx).Error(updateErr, "Failed to update status")
+	// A deleting object's same failure is not written again, so a kept finalizer does not rewrite it on each retry.
+	if readyCondition(&slo.Status.Conditions, slo.Generation, metav1.ConditionFalse, reason, err.Error()) || slo.DeletionTimestamp.IsZero() {
+		if updateErr := r.Status().Update(ctx, slo); updateErr != nil && !errors.IsConflict(updateErr) {
+			log.FromContext(ctx).Error(updateErr, "Failed to update status")
+		}
 	}
-	if isRefNotReady(err) || reason == "DeleteFailed" {
+	if isRefNotReady(err) || deleteKept(reason) {
 		return nil
 	}
 	return err

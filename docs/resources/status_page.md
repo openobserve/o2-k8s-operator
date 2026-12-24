@@ -130,12 +130,20 @@ checks.
 - On a page whose last sync succeeded and whose spec and Secret are not known
   to have changed, a check that cannot read the Secret, a referenced
   Synthetic, the `Config` or the organization for a transient reason (a
-  timeout, a reset connection, a 429 or 5xx) is retried after 30 seconds, at
-  most 3 times in a row, each with a `Warning` event `CheckRetrying`, and
-  leaves the page as it is. The fourth failure in a row, and every other
-  error (a deleted, unready or refused `Config`, rejected credentials, a
-  Secret without the key), is reported on `Ready`; for a password page whose
-  Secret stays unreadable, the page is set to `draft` then.
+  timeout, a reset connection, a reply cut short, a 429 or 5xx, recognized
+  by type or HTTP status, never by text) is retried after 30 seconds, for up
+  to 90 seconds after the first failure in a row, each with a `Warning` event
+  `CheckRetrying`, and leaves the page as it is. A failure after that, and
+  every other error (a deleted, unready or refused `Config`, rejected
+  credentials, a Secret without the key), is reported on `Ready`; for a
+  password page whose Secret stays unreadable, the page is set to `draft`
+  then.
+- When a draft write itself fails, the page may still be visible to an
+  audience the spec takes away, so it is retried every 10 seconds until it
+  succeeds, whatever the cause's own schedule.
+- A referenced check on a server whose synthetics route is switched off
+  reports `SyntheticsDisabled` and is rechecked every 5 minutes; it is not
+  an `InvalidReference`.
 - Each spec change, Secret change seen at such a check, and every
   `RESYNC_INTERVAL_SECONDS` compares the page with the spec and edits it as
   above when it differs, undoing changes made in the UI. A page that answers
@@ -145,9 +153,16 @@ checks.
   domains. The finalizer stays until the page is deleted or the page list
   confirms it gone: a 404 alone, a server that now refuses the feature, a
   `Config` that cannot be used, or a `Config` that now points at another
-  server all keep it, and the deletion is retried. Only a deleted `Config`
-  releases the finalizer without deleting the page; to leave a page behind
-  deliberately, remove the finalizer.
+  server all keep it, and the deletion is retried. Only a deleted `Config` or
+  credentials Secret, or the resource's namespace being deleted, releases the
+  finalizer without deleting the page, with a `Warning` event
+  `LeftInOpenObserve` naming it; to leave a page behind deliberately, remove
+  the finalizer.
+- While the server has status pages switched off (`SyntheticsDisabled`), a
+  deleted resource stays in `Terminating`: the page may still exist and comes
+  back when the feature is switched on, so the finalizer waits for that.
+  Switch the feature on again so the page is deleted, or remove the
+  finalizer to leave it.
 - `spec.org` cannot be changed. When the `Config` points at another server or
   organization than the one recorded, the resource reports `Ready=False`
   `ServerChanged` and writes nothing: point the `Config` back, or delete the
@@ -233,7 +248,7 @@ spec:
 | `spec.components[].syntheticIds` | []string |  |  |  | IDs of synthetic checks the operator does not manage, as OpenObserve shows them (printable ASCII, no spaces, not . or ..). Constraints: max items 100. |
 | `spec.components[].syntheticRefs` | []string |  |  |  | Synthetic resources in this namespace whose checks the row shows. Each must be synced, and its Config must name the page's server and organization. Constraints: max items 100. |
 | `spec.configRef` | object | yes |  |  | ConfigRef references the OpenObserveConfig containing connection details. |
-| `spec.configRef.name` | string | yes |  |  | Name of the OpenObserveConfig resource. |
+| `spec.configRef.name` | string | yes |  |  | Name of the OpenObserveConfig resource. Constraints: pattern `^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`; max length 253. |
 | `spec.configRef.namespace` | string |  |  |  | Namespace of the OpenObserveConfig resource (defaults to the page's namespace; the Config must grant it). |
 | `spec.confirmAfterSecs` | integer (int64) |  |  |  | How long a failure must last before it counts. OpenObserve cannot unset it once set, so removing it keeps the server's value. Constraints: minimum 0. |
 | `spec.confirmFailures` | integer (int32) |  | `2` |  | Consecutive failed runs that mark a component down. Constraints: minimum 1; maximum 10. |
@@ -247,8 +262,8 @@ spec:
 | `spec.name` | string | yes |  |  | The page's title. Changing it renames the page and keeps its ID and public address. Constraints: min length 1; max length 256. |
 | `spec.org` | string |  |  |  | Organization to create the page in. If not specified, uses the organization from ConfigRef. Constraints: spec.org cannot be changed; create a new StatusPage instead. |
 | `spec.passwordSecretRef` | object |  |  |  | The Secret key holding the page password; set exactly when visibility is password. While the page is synced or blocked on the Secret, the operator rereads the Secret every 2 minutes, whatever RESYNC_INTERVAL_SECONDS is (a failed sync retries with backoff, other blocks every 5 minutes), and sends the password when the Secret's uid, resourceVersion or key changes, and records only those. A password changed in the OpenObserve UI is not detected, because OpenObserve never returns it. |
-| `spec.passwordSecretRef.key` | string |  | `password` |  | Key holding the password. |
-| `spec.passwordSecretRef.name` | string | yes |  |  | Name of a Secret in the page's namespace. Constraints: min length 1. |
+| `spec.passwordSecretRef.key` | string |  | `password` |  | Key holding the password. Constraints: pattern `^(?:\|(?:[-_a-zA-Z0-9]\|\.[-_a-zA-Z0-9])[-._a-zA-Z0-9]*)$`; max length 253. |
+| `spec.passwordSecretRef.name` | string | yes |  |  | Name of a Secret in the page's namespace. Constraints: pattern `^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`; min length 1; max length 253. |
 | `spec.visibility` | string |  | `draft` | `draft`, `public`, `password` | draft keeps the page unpublished; public publishes it; password publishes it behind the password in passwordSecretRef. |
 
 ## Status

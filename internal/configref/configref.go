@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -36,7 +37,23 @@ var (
 	ErrUnresolvedCredentials = errors.New("still holds " + openobserve.SecretPlaceholder + " from o2 export")
 	// ErrEmptyCredentials marks a credentials Secret whose username, password or token is present but empty.
 	ErrEmptyCredentials = errors.New("empty")
+	// ErrConfigNotFound marks a configRef whose Config does not exist.
+	ErrConfigNotFound = errors.New("config not found")
+	// ErrUnreadable marks a Config or credentials Secret that exists, or may, but could not be read.
+	ErrUnreadable = errors.New("config or secret could not be read")
+	// ErrSecretNotFound marks a Config whose credentials or CA bundle Secret does not exist.
+	ErrSecretNotFound = errors.New("secret not found")
 )
+
+// markedError keeps an error's text and chain and also matches mark with errors.Is.
+type markedError struct {
+	error
+	mark error
+}
+
+func (e *markedError) Unwrap() error { return e.error }
+
+func (e *markedError) Is(target error) bool { return target == e.mark }
 
 // Policy is the operator-wide endpoint policy, set by the operator's administrator.
 type Policy struct {
@@ -144,13 +161,32 @@ func Get(ctx context.Context, c client.Reader, ref v1.ConfigReference, ns string
 	}
 	config := &v1.OpenObserveConfig{}
 	if err := c.Get(ctx, types.NamespacedName{Name: ref.Name, Namespace: configNamespace}, config); err != nil {
-		return nil, fmt.Errorf("failed to get OpenObserveConfig '%s' in namespace '%s': %w", ref.Name, configNamespace, err)
+		err = fmt.Errorf("failed to get OpenObserveConfig '%s' in namespace '%s': %w", ref.Name, configNamespace, err)
+		if apierrors.IsNotFound(err) {
+			return nil, &markedError{err, ErrConfigNotFound}
+		}
+		return nil, &markedError{err, ErrUnreadable}
 	}
 	if !Permits(config, ns) {
 		return nil, fmt.Errorf("%w: OpenObserveConfig '%s/%s' does not list namespace '%s' in spec.allowedNamespaces",
 			ErrNotPermitted, configNamespace, ref.Name, ns)
 	}
 	return config, nil
+}
+
+// IsConfigNotFound reports whether err says the Config a configRef names does not exist.
+func IsConfigNotFound(err error) bool {
+	return errors.Is(err, ErrConfigNotFound)
+}
+
+// IsSecretNotFound reports whether err says a Config's credentials or CA bundle Secret does not exist.
+func IsSecretNotFound(err error) bool {
+	return errors.Is(err, ErrSecretNotFound)
+}
+
+// IsUnreadable reports whether err comes from a Config or credentials Secret read that failed.
+func IsUnreadable(err error) bool {
+	return errors.Is(err, ErrUnreadable)
 }
 
 // IsNotPermitted reports whether err comes from a configRef the Config does not grant
@@ -174,7 +210,7 @@ func ReadCredentials(ctx context.Context, c client.Reader, config *v1.OpenObserv
 	secret := &corev1.Secret{}
 	name := config.Spec.CredentialsSecretRef.Name
 	if err := c.Get(ctx, types.NamespacedName{Name: name, Namespace: config.Namespace}, secret); err != nil {
-		return nil, fmt.Errorf("failed to get credentials secret %s: %w", name, err)
+		return nil, secretReadError(fmt.Errorf("failed to get credentials secret %s: %w", name, err))
 	}
 	creds := &Credentials{}
 	username, hasUsername := secret.Data["username"]
@@ -211,7 +247,7 @@ func ReadCredentials(ctx context.Context, c client.Reader, config *v1.OpenObserv
 		}
 		caSecret := &corev1.Secret{}
 		if err := c.Get(ctx, types.NamespacedName{Name: ref.Name, Namespace: config.Namespace}, caSecret); err != nil {
-			return nil, fmt.Errorf("failed to get CA bundle secret %s: %w", ref.Name, err)
+			return nil, secretReadError(fmt.Errorf("failed to get CA bundle secret %s: %w", ref.Name, err))
 		}
 		ca, ok := caSecret.Data[key]
 		if !ok || len(ca) == 0 {
@@ -290,4 +326,12 @@ func NewClient(ctx context.Context, c client.Reader, config *v1.OpenObserveConfi
 		return nil, fmt.Errorf("failed to build the OpenObserve client: %w", err)
 	}
 	return o2.WithContext(ctx), nil
+}
+
+// secretReadError marks a failed read of a Config's Secret: missing, or present but unreadable.
+func secretReadError(err error) error {
+	if apierrors.IsNotFound(err) {
+		return &markedError{err, ErrSecretNotFound}
+	}
+	return &markedError{err, ErrUnreadable}
 }

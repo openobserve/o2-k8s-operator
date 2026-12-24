@@ -35,6 +35,11 @@ weaker: `skipTlsVerify` turned on, or a URL `tls`, `ssl` or `sslmode`
 parameter lowered. Put the real credentials in the file to apply such a
 change.
 
+An organization move writes the new organization first and deletes the old
+copy only afterwards, so a move whose write fails keeps the old one. When the
+old copy cannot be deleted, a `Warning` event `OldCopyLeftInOpenObserve` names
+it, and it must be deleted in OpenObserve by hand.
+
 Deletion removes only what the last successful write created or adopted, in
 the organization and on the server (`status.organization`, `status.endpoint`)
 it was written to: a rejected adoption or organization move grants nothing,
@@ -51,7 +56,8 @@ it. There is no separate kind.
 
 - **Enterprise or Cloud only.** An open source server answers 403 "Not
   supported in the open source version", and the resource reports
-  `Ready=False` with that message.
+  `Ready=False` reason `EnterpriseRequired` with that message; it is rechecked
+  every 5 minutes.
 - **Output format.** Each service takes one format: `json` for `openobserve`,
   `datadog`, `dynatrace` and `newrelic`, `nestedevent` for `splunk`,
   `{esbulk: {index: ...}}` for `elasticsearch`, and `json` or `nestedevent`
@@ -61,18 +67,20 @@ it. There is no separate kind.
   refused by OpenObserve when the destination is written. An update keeps the
   server's `output_format`, `metadata` and type name when the spec leaves
   them out.
-- **In use.** The webhook refuses to delete a pipeline destination while a
-  `Pipeline` resource on the same server and organization names it in a
-  `remote_stream` node (a node without `destination_name` names
-  `openobserve`). Alerts and pipelines are both checked whatever the spec's
-  type, since an edit that changes it may not be written yet, and a failed
-  lookup of the destination on the server still checks them. A user whose
-  `Config` now names another organization or server is also checked where
-  it was last written, while it still has an object there. A pipeline the
+- **In use.** The webhook refuses to delete a destination while a
+  `Pipeline` resource last written to the same server and organization names
+  it in a `remote_stream` node (a node without `destination_name` names
+  `openobserve`). The refusal gives only how many pipelines, since they may
+  be in namespaces the requester cannot read; a `Pipeline` that has not been
+  written there yet is not counted. Alerts and pipelines are both checked
+  whatever the spec's type, since an edit that changes it may not be written
+  yet. An alert whose `Config` now names another organization or server is
+  also checked where it was last written, while it still has an object
+  there. A pipeline the
   operator does not manage is caught by the
   server instead: it answers 409, and the resource reports `Ready=False` with
-  reason `DestinationInUse` and keeps its finalizer until the pipeline stops
-  using it.
+  reason `DestinationInUse` and keeps its finalizer, trying again every
+  minute, until the pipeline stops using it.
 
 Short names: `o2dest`, `o2destination`. Scope: Namespaced.
 
@@ -171,7 +179,7 @@ spec:
 | `spec.actionId` | string |  |  |  | Action ID for SNS destinations. |
 | `spec.awsRegion` | string |  |  |  | AWS region for SNS destinations. |
 | `spec.configRef` | object | yes |  |  |  |
-| `spec.configRef.name` | string | yes |  |  | Name of the OpenObserveConfig resource. |
+| `spec.configRef.name` | string | yes |  |  | Name of the OpenObserveConfig resource. Constraints: pattern `^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`; max length 253. |
 | `spec.configRef.namespace` | string |  |  |  | Namespace of the OpenObserveConfig resource (defaults to same namespace). |
 | `spec.destinationTypeName` | string |  |  | ``, `custom`, `openobserve`, `splunk`, `newrelic`, `elasticsearch`, `dynatrace`, `datadog` | Destination type name for pipeline destinations (only for http type). |
 | `spec.emails` | []string |  |  |  | Email addresses for email destinations. |
@@ -198,7 +206,7 @@ spec:
 | `status.conditions[].reason` | string |  |  |  |  |
 | `status.conditions[].status` | string |  |  |  |  |
 | `status.conditions[].type` | string |  |  |  |  |
-| `status.deletionRetryCount` | integer |  |  |  | Tracks the number of deletion attempts. |
+| `status.deletionRetryCount` | integer |  |  |  | Counts the delete failures recorded on Ready, in-use refusals aside; the same failure again is not counted. |
 | `status.destinationCategory` | string |  |  | `alert`, `pipeline` | Automatically determined category based on type and destinationTypeName. |
 | `status.endpoint` | string |  |  |  | Normalized Config endpoint of the server the destination was written to; deletion never reaches another server. |
 | `status.lastSyncTime` | string |  |  |  |  |

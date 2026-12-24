@@ -76,9 +76,15 @@ the page on it once a DNS record proves you own the hostname.
   cannot move a claim to another page, so release it there or point the
   resource at that page.
 - While the `StatusPage` reference does not resolve (the page is missing,
-  not synced, blocked or wrong), `Verified` is `Unknown` with the same reason
-  and `status.verificationState`, `servingState` and `isHolder` are cleared,
-  since deleting a page releases its claims; the next read records them again.
+  not synced, blocked or wrong), or now records a replacement page that has
+  not synced yet, `Verified` is `Unknown` with the same reason and every
+  observed field (`verificationState`, `failureReason`, `servingState`,
+  `isHolder`, `lastCheckedAt`, `verifiedAt`, `expiresAt`, `lastVerifyTime`)
+  is cleared, since deleting or replacing a page releases its claims; the
+  claim ID and DNS record are kept, and the next read records the rest again.
+- On a server too old for the check route, a claim read through verify
+  records its verification time only after its ID, hostname and live state
+  are confirmed.
 - Deleting the resource releases the claim and frees the hostname, but only
   after the page's claim list shows the recorded claim ID for the spec's
   hostname; a claim the list leaves out or shows released, or a page the page
@@ -87,8 +93,12 @@ the page on it once a DNS record proves you own the hostname.
   the page's claim list then leaves the claim out or shows it released; while
   the list still shows it live, the finalizer stays. As for a `StatusPage`, the finalizer stays and
   the delete is retried while the `Config` cannot be used for any reason
-  other than being deleted, while it points at another server, and while
-  OpenObserve refuses the delete for any reason.
+  other than it or its credentials Secret being deleted or the namespace
+  being deleted (which release it with a `LeftInOpenObserve` Warning), while it points at another server, and while
+  OpenObserve refuses the delete for any reason. That includes a server with
+  custom domains switched off: the claim may still hold
+  the hostname when the feature returns, so the resource stays in
+  `Terminating` until it is on again or the finalizer is removed by hand.
 
 Short names: `o2statuspagedomain`. Scope: Namespaced.
 
@@ -127,7 +137,7 @@ spec:
 |-------|------|----------|---------|------|-------------|
 | `spec.adopt` | boolean |  | `false` |  | Take over this organization's existing claim on the hostname for the page instead of reporting DomainExists. |
 | `spec.configRef` | object | yes |  |  | ConfigRef references the OpenObserveConfig containing connection details. |
-| `spec.configRef.name` | string | yes |  |  | Name of the OpenObserveConfig resource. |
+| `spec.configRef.name` | string | yes |  |  | Name of the OpenObserveConfig resource. Constraints: pattern `^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`; max length 253. |
 | `spec.configRef.namespace` | string |  |  |  | Namespace of the OpenObserveConfig resource (defaults to the domain's namespace; the Config must grant it). |
 | `spec.domain` | string | yes |  |  | The hostname to serve the page on, such as status.example.com. Lowercase, with at least one dot and no trailing dot; each label is letters, digits and inner hyphens. Constraints: pattern `^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\.)+[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`; min length 3; max length 253; spec.domain cannot be changed; create a new StatusPageDomain instead. |
 | `spec.org` | string |  |  |  | Organization the page lives in. If not specified, uses the organization from ConfigRef. Constraints: spec.org cannot be changed; create a new StatusPageDomain instead. |

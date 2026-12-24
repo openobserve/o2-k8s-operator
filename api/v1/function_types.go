@@ -97,7 +97,7 @@ type OpenObserveFunctionStatus struct {
 	// LastError is the last error encountered during reconciliation
 	LastError string `json:"lastError,omitempty"`
 
-	// DeletionRetryCount tracks the number of deletion attempts
+	// DeletionRetryCount counts the delete failures recorded on Ready, in-use refusals aside; the same failure again is not counted
 	// +optional
 	DeletionRetryCount int `json:"deletionRetryCount,omitempty"`
 }

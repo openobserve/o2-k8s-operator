@@ -196,6 +196,7 @@ func TestAlertUsedByACompositeIsRetriedNotAbandoned(t *testing.T) {
 	now := metav1.Now()
 	alert.DeletionTimestamp = &now
 	k8s, o2 := driftFixture(t, map[string]http.HandlerFunc{
+		"GET /api/v2/default/alerts": answer(`{"list":[{"alert_id":"A1","name":"a1","folder_id":"default"}]}`),
 		"DELETE /api/v2/default/alerts/A1": func(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, `{"code":"child_referenced","message":"referenced by composite alerts"}`, http.StatusConflict)
 		},
