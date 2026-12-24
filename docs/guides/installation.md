@@ -155,7 +155,7 @@ includes the cert-manager `Issuer` and `Certificate`, so
 [cert-manager](https://cert-manager.io) must be installed first.
 
 ```bash
-kubectl apply -f https://github.com/openobserve/o2-k8s-operator/releases/download/v2.2.0/install.yaml
+kubectl apply -f https://github.com/openobserve/o2-k8s-operator/releases/download/v2.3.0/install.yaml
 kubectl -n o2operator patch configmap openobserve-operator-config --type merge \
   -p '{"data":{"O2_ALLOWED_ENDPOINTS":"https://openobserve.example.com"}}'
 kubectl -n o2operator rollout restart deployment/openobserve-operator

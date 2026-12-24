@@ -117,7 +117,7 @@ func RedactValues(text string, values []string) string {
 		return text
 	}
 	sort.SliceStable(forms, func(i, j int) bool { return len(forms[i]) > len(forms[j]) })
-	args := make([]string, 0, 2*len(forms))
+	var args []string
 	for _, f := range forms {
 		args = append(args, f, RedactedValue)
 	}
