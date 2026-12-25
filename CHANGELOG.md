@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-25
+
 ### Added
 
 - **`managementPolicy: DryRun` for every kind** (#31): `spec.managementPolicy` is `Enforce` (the default when unset,
