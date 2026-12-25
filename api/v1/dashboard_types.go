@@ -35,6 +35,11 @@ type OpenObserveDashboardSpec struct {
 	// +kubebuilder:validation:Required
 	// +kubebuilder:pruning:PreserveUnknownFields
 	Dashboard runtime.RawExtension `json:"dashboard"`
+
+	// ManagementPolicy is Enforce, the default, which writes to OpenObserve, or DryRun, which writes nothing and records status.plannedChanges
+	// +kubebuilder:validation:Enum=Enforce;DryRun
+	// +optional
+	ManagementPolicy string `json:"managementPolicy,omitempty"`
 }
 
 // OpenObserveDashboardStatus defines the observed state of OpenObserveDashboard
@@ -70,6 +75,10 @@ type OpenObserveDashboardStatus struct {
 	// DeletionRetryCount counts the delete failures recorded on Ready, in-use refusals aside; the same failure again is not counted
 	// +optional
 	DeletionRetryCount int `json:"deletionRetryCount,omitempty"`
+
+	// PlannedChanges is what Enforce would write, set only while managementPolicy is DryRun
+	// +optional
+	PlannedChanges *PlannedChanges `json:"plannedChanges,omitempty"`
 }
 
 // +kubebuilder:object:root=true
@@ -118,6 +127,7 @@ func (in *OpenObserveDashboardSpec) DeepCopy() *OpenObserveDashboardSpec {
 
 func (in *OpenObserveDashboardStatus) DeepCopyInto(out *OpenObserveDashboardStatus) {
 	*out = *in
+	out.PlannedChanges = in.PlannedChanges.DeepCopy()
 	if in.Conditions != nil {
 		in, out := &in.Conditions, &out.Conditions
 		*out = make([]metav1.Condition, len(*in))

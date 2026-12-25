@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Copies examples/ files into skills/openobserve-k8s-operator/examples/, in apply order, so the skill ships the
-# same manifests the e2e suite applies against a live OpenObserve (all but configs/ and prometheusrules/).
+# same manifests the e2e suite applies against a live OpenObserve (all but configs/ and prometheusrules/), and the
+# generated condition reasons table into its references/.
 # Usage: scripts/sync-skill-examples.sh
 set -euo pipefail
 
@@ -51,9 +52,12 @@ files=(
   "prometheusrules/prometheusrule-binding.yaml   prometheus-rules/binding.yaml"
 )
 
-rm -rf "${dst:?}/complete-stack" "${dst}/rejected" "${dst}/prometheus-rules" "${dst}/enterprise"
+rm -rf "${dst:?}/complete-stack" "${dst}/rejected" "${dst}/prometheus-rules" "${dst}/enterprise" "${dst}/org-kinds" "${dst}/identity"
 for entry in "${files[@]}"; do
   read -r src out <<<"$entry"
   mkdir -p "$(dirname "${dst}/${out}")"
   cp "${root}/examples/${src}" "${dst}/${out}"
 done
+
+# The reasons table is generated from api/v1 by crddocs; the skill ships the same page.
+cp "${root}/docs/guides/condition-reasons.md" "${root}/skills/openobserve-k8s-operator/references/condition-reasons.md"

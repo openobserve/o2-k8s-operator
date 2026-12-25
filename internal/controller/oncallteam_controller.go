@@ -44,6 +44,9 @@ func (r *OncallTeamReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	if err := r.Get(ctx, req.NamespacedName, t); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
+	if handled, result, err := dryRunGate(ctx, r.Client, t, oncallTeamFinalizer, r.dryRunKind(t)); handled {
+		return result, err
+	}
 	if !t.DeletionTimestamp.IsZero() {
 		return r.finalize(ctx, t)
 	}
@@ -67,7 +70,7 @@ func (r *OncallTeamReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		err = people.check(t)
 	}
 	if err != nil {
-		return ctrl.Result{RequeueAfter: enterpriseRetry}, r.fail(ctx, t, "SecretError", err)
+		return ctrl.Result{RequeueAfter: enterpriseRetry}, r.fail(ctx, t, o2operator.ReasonSecretError, err)
 	}
 	// Every person is resolved by now, so a Secret holding an export placeholder stops the sync before the first write.
 	if b := unresolvedOutbound(members, people.sources); b != nil {
@@ -88,7 +91,7 @@ func (r *OncallTeamReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{RequeueAfter: 5 * time.Minute}, r.Status().Update(ctx, t)
 	}
 	if err != nil {
-		return ctrl.Result{}, r.fail(ctx, t, "SyncFailed", err)
+		return ctrl.Result{}, r.fail(ctx, t, o2operator.ReasonSyncFailed, err)
 	}
 	t.Status.TeamID, t.Status.Organization, t.Status.Members = id, org, len(members)
 	if n, err := o2.GetOncallScheduleRotations(ctx, org, id); err == nil {
@@ -111,7 +114,7 @@ func (r *OncallTeamReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 func (r *OncallTeamReconciler) write(ctx context.Context, t *o2operator.OpenObserveOncallTeam, o2 *openobserve.Client, org string, members []string, people *personResolver) (string, string, error) {
 	s := t.Spec
 	tz := orDefault(s.Timezone, "UTC")
-	id, action := t.Status.TeamID, "Updated"
+	id, action := t.Status.TeamID, o2operator.ReasonUpdated
 	var current *openobserve.OncallTeam
 	var err error
 	if id == "" {
@@ -119,10 +122,10 @@ func (r *OncallTeamReconciler) write(ctx context.Context, t *o2operator.OpenObse
 			return "", "", err
 		}
 		if current != nil && !s.Adopt {
-			return "", "", &blocked{"OncallTeamExists", fmt.Sprintf("an on-call team named %q already exists; set spec.adopt: true to manage it", s.Name)}
+			return "", "", &blocked{o2operator.ReasonOncallTeamExists, fmt.Sprintf("an on-call team named %q already exists; set spec.adopt: true to manage it", s.Name)}
 		}
 		if current != nil {
-			action = "Adopted"
+			action = o2operator.ReasonAdopted
 		}
 	} else if current, err = o2.GetOncallTeam(ctx, org, id); err != nil {
 		return "", "", err
@@ -132,7 +135,7 @@ func (r *OncallTeamReconciler) write(ctx context.Context, t *o2operator.OpenObse
 		if err != nil {
 			return "", "", oncallRefusal(err)
 		}
-		id, action = created.ID, "Created"
+		id, action = created.ID, o2operator.ReasonCreated
 	} else {
 		id = current.ID
 		if current.Name != s.Name || current.Timezone != tz || derefString(current.Description) != s.Description {
@@ -147,7 +150,7 @@ func (r *OncallTeamReconciler) write(ctx context.Context, t *o2operator.OpenObse
 	if s.Schedule != nil {
 		sched, err := oncallSchedule(s.Schedule, people)
 		if err != nil {
-			return id, "", &blocked{"InvalidSpec", err.Error()}
+			return id, "", &blocked{o2operator.ReasonInvalidSpec, err.Error()}
 		}
 		if err := o2.SetOncallSchedule(ctx, org, id, sched); err != nil {
 			return id, "", oncallRefusal(err)
@@ -207,7 +210,7 @@ func syncOncallMembers(ctx context.Context, o2 *openobserve.Client, org, teamID 
 // oncallRefusal reports a 400 or 409 as the server's message, so a condition does not carry a whole response body.
 func oncallRefusal(err error) error {
 	if code, _ := openobserve.APIStatus(err); code == 400 || code == 409 {
-		return &blocked{"Refused", "OpenObserve refused it: " + openobserve.OncallMessage(err)}
+		return &blocked{o2operator.ReasonRefused, "OpenObserve refused it: " + openobserve.OncallMessage(err)}
 	}
 	return err
 }

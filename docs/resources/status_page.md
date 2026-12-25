@@ -259,6 +259,7 @@ spec:
 | `spec.display.showResponseTime` | boolean |  |  |  | Show each component's response time (default false). |
 | `spec.display.showTimelineBars` | boolean |  |  |  | Show each component's daily history bars (default true). |
 | `spec.display.showUptimePercent` | boolean |  |  |  | Show each component's uptime percentage (default true). |
+| `spec.managementPolicy` | string |  |  | `Enforce`, `DryRun` | Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges. |
 | `spec.name` | string | yes |  |  | The page's title. Changing it renames the page and keeps its ID and public address. Constraints: min length 1; max length 256. |
 | `spec.org` | string |  |  |  | Organization to create the page in. If not specified, uses the organization from ConfigRef. Constraints: spec.org cannot be changed; create a new StatusPage instead. |
 | `spec.passwordSecretRef` | object |  |  |  | The Secret key holding the page password; set exactly when visibility is password. While the page is synced or blocked on the Secret, the operator rereads the Secret every 2 minutes, whatever RESYNC_INTERVAL_SECONDS is (a failed sync retries with backoff, other blocks every 5 minutes), and sends the password when the Secret's uid, resourceVersion or key changes, and records only those. A password changed in the OpenObserve UI is not detected, because OpenObserve never returns it. |
@@ -290,6 +291,17 @@ spec:
 | `status.passwordSecret.key` | string |  |  |  |  |
 | `status.passwordSecret.resourceVersion` | string |  |  |  |  |
 | `status.passwordSecret.uid` | string |  |  |  |  |
+| `status.plannedChanges` | object |  |  |  | What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun. |
+| `status.plannedChanges.action` | string | yes |  | `Create`, `Update`, `NoChange`, `Unknown` | Create, Update, NoChange, or Unknown when the plan could not be computed in full. |
+| `status.plannedChanges.changes` | []object |  |  |  | The fields that would change, at most 100. |
+| `status.plannedChanges.changes[].desired` | string |  |  |  | The value the spec sets, as compact JSON cut to 256 characters; empty for a secret. |
+| `status.plannedChanges.changes[].path` | string | yes |  |  | Dotted field path. |
+| `status.plannedChanges.changes[].secret` | boolean |  |  |  | True when the values are credentials and are not shown. |
+| `status.plannedChanges.changes[].server` | string |  |  |  | The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret. |
+| `status.plannedChanges.computedAt` | string |  |  |  | When the plan was computed; a recheck that finds the same plan keeps this time. |
+| `status.plannedChanges.message` | string |  |  |  | Why the plan is incomplete, when it is. |
+| `status.plannedChanges.observedGeneration` | integer (int64) |  |  |  | Generation the plan was computed for. |
+| `status.plannedChanges.truncated` | boolean |  |  |  | True when changes or values were cut to fit. |
 | `status.publicURL` | string |  |  |  | Where the page is published once its visibility is public or password. |
 | `status.slug` | string |  |  |  | Random part of the page's public address. |
 | `status.statusPageId` | string |  |  |  | ID OpenObserve assigned to the page. |

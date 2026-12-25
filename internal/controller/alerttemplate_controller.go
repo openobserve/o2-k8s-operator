@@ -52,6 +52,9 @@ func (r *AlertTemplateReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 		log.Error(err, "Failed to get AlertTemplate")
 		return ctrl.Result{}, err
 	}
+	if handled, result, err := dryRunGate(ctx, r.Client, alertTemplate, alertTemplateFinalizer, r.dryRunKind(alertTemplate)); handled {
+		return result, err
+	}
 
 	// Handle deletion
 	if !alertTemplate.DeletionTimestamp.IsZero() {
@@ -67,7 +70,7 @@ func (r *AlertTemplateReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 						"error", err.Error())
 
 					// The same refusal again is not written, so the retry does not rewrite the resource.
-					if inUseFailure(&alertTemplate.Status.Conditions, alertTemplate.Generation, "TemplateInUse", "Template cannot be deleted from OpenObserve: "+err.Error()) {
+					if inUseFailure(&alertTemplate.Status.Conditions, alertTemplate.Generation, o2operator.ReasonTemplateInUse, "Template cannot be deleted from OpenObserve: "+err.Error()) {
 						if updateErr := r.Status().Update(ctx, alertTemplate); updateErr != nil {
 							log.Error(updateErr, "Failed to update status")
 						}
@@ -107,7 +110,7 @@ func (r *AlertTemplateReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	config, err := r.resolveConfig(ctx, alertTemplate)
 	if err != nil {
 		log.Error(err, "Failed to resolve OpenObserveConfig")
-		r.setCondition(alertTemplate, "ConfigResolved", metav1.ConditionFalse, "ConfigNotFound", err.Error())
+		r.setCondition(alertTemplate, "ConfigResolved", metav1.ConditionFalse, o2operator.ReasonConfigNotFound, err.Error())
 		r.setCondition(alertTemplate, "Ready", metav1.ConditionFalse, configErrorReason(err), "Failed to resolve OpenObserveConfig: "+err.Error())
 		if updateErr := r.Status().Update(ctx, alertTemplate); updateErr != nil {
 			log.Error(updateErr, "Failed to update status")
@@ -115,13 +118,13 @@ func (r *AlertTemplateReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 		return ctrl.Result{}, err
 	}
 
-	r.setCondition(alertTemplate, "ConfigResolved", metav1.ConditionTrue, "ConfigFound", fmt.Sprintf("OpenObserveConfig '%s' resolved", config.Name))
+	r.setCondition(alertTemplate, "ConfigResolved", metav1.ConditionTrue, o2operator.ReasonConfigFound, fmt.Sprintf("OpenObserveConfig '%s' resolved", config.Name))
 
 	// Get credentials from the config's secret
 	o2Client, err := r.createClientFromConfig(ctx, config)
 	if err != nil {
 		log.Error(err, "Failed to create OpenObserve client")
-		r.setCondition(alertTemplate, "Ready", metav1.ConditionFalse, credentialsReason(err, "ClientError"), err.Error())
+		r.setCondition(alertTemplate, "Ready", metav1.ConditionFalse, credentialsReason(err, o2operator.ReasonClientError), err.Error())
 		if updateErr := r.Status().Update(ctx, alertTemplate); updateErr != nil {
 			log.Error(updateErr, "Failed to update status")
 		}
@@ -142,7 +145,7 @@ func (r *AlertTemplateReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	org, err := o2Client.ResolveOrgIdentifier(ctx, orgName)
 	if err != nil {
 		log.Error(err, "Failed to resolve organization", "orgName", orgName)
-		r.setCondition(alertTemplate, "Ready", metav1.ConditionFalse, "OrgResolveFailed", err.Error())
+		r.setCondition(alertTemplate, "Ready", metav1.ConditionFalse, o2operator.ReasonOrgResolveFailed, err.Error())
 		if updateErr := r.Status().Update(ctx, alertTemplate); updateErr != nil {
 			log.Error(updateErr, "Failed to update status")
 		}
@@ -169,7 +172,7 @@ func (r *AlertTemplateReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 		existing, err := o2Client.GetAlertTemplateByName(ctx, org, alertTemplate.Spec.Name)
 		if err != nil && !openobserve.IsNotFoundError(err) {
 			log.Error(err, "Failed to check for existing alert template")
-			r.setCondition(alertTemplate, "Ready", metav1.ConditionFalse, "CheckFailed", err.Error())
+			r.setCondition(alertTemplate, "Ready", metav1.ConditionFalse, o2operator.ReasonCheckFailed, err.Error())
 			if updateErr := r.Status().Update(ctx, alertTemplate); updateErr != nil {
 				log.Error(updateErr, "Failed to update status")
 			}
@@ -182,7 +185,7 @@ func (r *AlertTemplateReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 			err := o2Client.UpdateAlertTemplate(ctx, org, alertTemplate.Spec.Name, alertTemplate)
 			if err != nil {
 				log.Error(err, "Failed to update alert template in OpenObserve")
-				r.setCondition(alertTemplate, "Ready", metav1.ConditionFalse, "UpdateFailed", err.Error())
+				r.setCondition(alertTemplate, "Ready", metav1.ConditionFalse, o2operator.ReasonUpdateFailed, err.Error())
 				alertTemplate.Status.LastSyncTime = &metav1.Time{Time: metav1.Now().Time}
 
 				// Fetch fresh resource before updating status
@@ -199,8 +202,8 @@ func (r *AlertTemplateReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 			alertTemplate.Status.Organization, alertTemplate.Status.Endpoint = org, server
 			alertTemplate.Status.LastSyncTime = &metav1.Time{Time: metav1.Now().Time}
 			alertTemplate.Status.ObservedGeneration = alertTemplate.Generation
-			r.setCondition(alertTemplate, "Ready", metav1.ConditionTrue, "Synced", "Alert template updated successfully in OpenObserve")
-			r.setCondition(alertTemplate, "Synced", metav1.ConditionTrue, "Updated", "Alert template synchronized with OpenObserve")
+			r.setCondition(alertTemplate, "Ready", metav1.ConditionTrue, o2operator.ReasonSynced, "Alert template updated successfully in OpenObserve")
+			r.setCondition(alertTemplate, "Synced", metav1.ConditionTrue, o2operator.ReasonUpdated, "Alert template synchronized with OpenObserve")
 
 			log.Info("Alert template updated successfully")
 		} else {
@@ -209,7 +212,7 @@ func (r *AlertTemplateReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 			_, err := o2Client.CreateAlertTemplate(ctx, org, alertTemplate)
 			if err != nil {
 				log.Error(err, "Failed to create alert template in OpenObserve")
-				r.setCondition(alertTemplate, "Ready", metav1.ConditionFalse, "CreateFailed", err.Error())
+				r.setCondition(alertTemplate, "Ready", metav1.ConditionFalse, o2operator.ReasonCreateFailed, err.Error())
 				alertTemplate.Status.LastSyncTime = &metav1.Time{Time: metav1.Now().Time}
 
 				// Fetch fresh resource before updating status
@@ -226,8 +229,8 @@ func (r *AlertTemplateReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 			alertTemplate.Status.Organization, alertTemplate.Status.Endpoint = org, server
 			alertTemplate.Status.LastSyncTime = &metav1.Time{Time: metav1.Now().Time}
 			alertTemplate.Status.ObservedGeneration = alertTemplate.Generation
-			r.setCondition(alertTemplate, "Ready", metav1.ConditionTrue, "Synced", "Alert template created successfully in OpenObserve")
-			r.setCondition(alertTemplate, "Synced", metav1.ConditionTrue, "Created", fmt.Sprintf("Alert template created: %s", alertTemplate.Spec.Name))
+			r.setCondition(alertTemplate, "Ready", metav1.ConditionTrue, o2operator.ReasonSynced, "Alert template created successfully in OpenObserve")
+			r.setCondition(alertTemplate, "Synced", metav1.ConditionTrue, o2operator.ReasonCreated, fmt.Sprintf("Alert template created: %s", alertTemplate.Spec.Name))
 
 			log.Info("Alert template created successfully")
 		}

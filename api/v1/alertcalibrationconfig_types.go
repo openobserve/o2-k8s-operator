@@ -16,7 +16,7 @@ type OpenObserveAlertCalibrationConfigSpec struct {
 	Org string `json:"org,omitempty"`
 
 	// ManagementPolicy is Enforce, which writes the config, or Observe, which only reads it and reports drift
-	// +kubebuilder:validation:Enum=Enforce;Observe
+	// +kubebuilder:validation:Enum=Enforce;Observe;DryRun
 	// +kubebuilder:default=Enforce
 	// +optional
 	ManagementPolicy string `json:"managementPolicy,omitempty"`

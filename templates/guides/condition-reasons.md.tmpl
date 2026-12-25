@@ -1,0 +1,34 @@
+---
+page_title: "Condition reasons"
+subcategory: "Guides"
+description: |-
+  Every reason the operator puts on a condition or an event, what it means, whether the operator retries, and how to fix it.
+---
+
+# Condition reasons
+
+Every resource reports a `Ready` condition, and most also `Synced`. The
+condition's `reason` is one of the values below. They are exported as constants
+in `github.com/openobserve/o2-k8s-operator/v2/api/v1` (`ReasonSynced`,
+`ReasonDryRun`, ...) and are part of the API: new reasons are added, existing
+ones are never renamed or removed, so scripts and agents can branch on them.
+
+Read a resource's reason with:
+
+```bash
+kubectl get alerts.openobserve.ai my-alert -o jsonpath='{.status.conditions[?(@.type=="Ready")].reason}'
+```
+
+**Retryable** says what the operator does on its own: `yes` means it
+reconciles the resource again, by backoff or on a fixed recheck, so the reason
+can clear without a change to the spec once its cause goes away; `no` means it
+reports a result or waits for a change. Reasons marked `Event:` appear only on
+Kubernetes events (`kubectl get events`), not on conditions.
+
+A resource with `managementPolicy: DryRun` ends with `Ready=False` and reason
+`DryRun` once its plan is in `status.plannedChanges`, or `PlanFailed` when the
+plan could not be computed; nothing is written to OpenObserve in either case.
+A `Config` is the exception: it writes nothing in any policy, so in DryRun it
+keeps the `Ready` condition its connection check gives, as in Enforce.
+
+{{ reasons }}

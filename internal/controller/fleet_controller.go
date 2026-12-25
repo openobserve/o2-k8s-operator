@@ -39,7 +39,11 @@ func (r *FleetReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	if r.ObserveOnly {
+		clearPlanOutsideDryRun(fl)
 		return orgObserveOnlyStop(ctx, r.Client, fl, "Fleet")
+	}
+	if handled, result, err := dryRunGate(ctx, r.Client, fl, fleetFinalizer, r.dryRunKind(fl)); handled {
+		return result, err
 	}
 	if !fl.DeletionTimestamp.IsZero() {
 		return r.finalize(ctx, fl)
@@ -60,7 +64,7 @@ func (r *FleetReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	}
 	cfg, version, err := r.desired(ctx, fl, o2, org)
 	if err != nil {
-		return orgFail(ctx, r.Client, fl, "ReferenceNotReady", err)
+		return orgFail(ctx, r.Client, fl, o2operator.ReasonReferenceNotReady, err)
 	}
 	if fl.Status.FleetID != "" && fl.Status.ObservedGeneration == fl.Generation && fl.Status.DesiredConfig == cfg && fl.Status.DesiredVersion == version &&
 		!resyncDue(fl.Status.LastSyncTime, r.ResyncInterval) {
@@ -68,7 +72,7 @@ func (r *FleetReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	}
 	action, err := r.write(ctx, fl, o2, org, cfg, version)
 	if err != nil {
-		return orgFail(ctx, r.Client, fl, "SyncFailed", err)
+		return orgFail(ctx, r.Client, fl, o2operator.ReasonSyncFailed, err)
 	}
 	fl.Status.ObservedGeneration = fl.Generation
 	fl.Status.LastSyncTime = &metav1.Time{Time: time.Now()}
@@ -93,7 +97,7 @@ func (r *FleetReconciler) write(ctx context.Context, fl *o2operator.OpenObserveF
 		}
 		current = f
 	}
-	action := "Updated"
+	action := o2operator.ReasonUpdated
 	if current == nil {
 		id, err := o2.CreateFleet(ctx, org, fl.Spec.Name)
 		switch {
@@ -104,20 +108,20 @@ func (r *FleetReconciler) write(ctx context.Context, fl *o2operator.OpenObserveF
 			if current == nil {
 				return "", fmt.Errorf("OpenObserve reports fleet %q exists but does not list it", fl.Spec.Name)
 			}
-			id, action = current.ID, "Adopted"
+			id, action = current.ID, o2operator.ReasonAdopted
 		case openobserve.IsFleetConflict(err):
-			return "", &blocked{"FleetExists", fmt.Sprintf("a fleet named %q already exists; set spec.adopt: true to manage it", fl.Spec.Name)}
+			return "", &blocked{o2operator.ReasonFleetExists, fmt.Sprintf("a fleet named %q already exists; set spec.adopt: true to manage it", fl.Spec.Name)}
 		case err != nil:
 			return "", err
 		default:
-			action = "Created"
+			action = o2operator.ReasonCreated
 		}
 		fl.Status.FleetID, fl.Status.Organization = id, org
 		fl.Status.DesiredConfig, fl.Status.DesiredVersion = "", 0
 	} else if current.Name != fl.Spec.Name {
 		if err := o2.RenameFleet(ctx, org, current.ID, fl.Spec.Name); err != nil {
 			if openobserve.IsFleetConflict(err) {
-				return "", &blocked{"NameTaken", fmt.Sprintf("another fleet is named %q", fl.Spec.Name)}
+				return "", &blocked{o2operator.ReasonNameTaken, fmt.Sprintf("another fleet is named %q", fl.Spec.Name)}
 			}
 			return "", err
 		}
@@ -168,7 +172,7 @@ func (r *FleetReconciler) desired(ctx context.Context, fl *o2operator.OpenObserv
 			return "", 0, &refNotReady{fmt.Sprintf("FleetConfig %s has no published version yet", s.FleetConfigRef)}
 		}
 		if fc.Status.Organization != "" && fc.Status.Organization != org {
-			return "", 0, &blocked{"ReferenceInOtherOrg", fmt.Sprintf("FleetConfig %s is in organization %s, not %s", s.FleetConfigRef, fc.Status.Organization, org)}
+			return "", 0, &blocked{o2operator.ReasonReferenceInOtherOrg, fmt.Sprintf("FleetConfig %s is in organization %s, not %s", s.FleetConfigRef, fc.Status.Organization, org)}
 		}
 		if s.ConfigVersion != nil {
 			return fc.Status.ConfigID, *s.ConfigVersion, nil
@@ -200,7 +204,7 @@ func (r *FleetReconciler) finalize(ctx context.Context, fl *o2operator.OpenObser
 			return o2.DeleteFleet(ctx, fl.Status.Organization, fl.Status.FleetID)
 		})
 		if openobserve.IsFleetConflict(err) {
-			reason, err = "FleetInUse", &blocked{"FleetInUse", fmt.Sprintf("OpenObserve keeps fleet %s while it holds collectors or unrevoked enrollment tokens; "+
+			reason, err = o2operator.ReasonFleetInUse, &blocked{o2operator.ReasonFleetInUse, fmt.Sprintf("OpenObserve keeps fleet %s while it holds collectors or unrevoked enrollment tokens; "+
 				"delete its FleetTokens first, the delete is retried: %s", fl.Status.FleetID, openobserve.OncallMessage(err))}
 		}
 		if err != nil {

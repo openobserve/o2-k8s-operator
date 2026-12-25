@@ -60,15 +60,17 @@ func (r *OpenObserveConfigReconciler) Reconcile(ctx context.Context, req ctrl.Re
 	}
 
 	// Validate the config by attempting to connect
-	if err := r.validateConfig(ctx, config); err != nil {
+	err = r.validateConfig(ctx, config)
+	setConfigPlan(config, err)
+	if err != nil {
 		log.Error(err, "Config validation failed")
-		reason := "ValidationFailed"
+		reason := o2operator.ReasonValidationFailed
 		if stderrors.Is(err, configref.ErrEndpointRefused) {
-			reason = "EndpointRefused"
+			reason = o2operator.ReasonEndpointRefused
 		}
 		reason = credentialsReason(err, reason)
 		r.setCondition(config, "Ready", metav1.ConditionFalse, reason, err.Error())
-		r.setCondition(config, "ConnectionFailed", metav1.ConditionTrue, "ConnectionError", err.Error())
+		r.setCondition(config, "ConnectionFailed", metav1.ConditionTrue, o2operator.ReasonConnectionError, err.Error())
 		if updateErr := r.Status().Update(ctx, config); updateErr != nil {
 			log.Error(updateErr, "Failed to update status")
 			return ctrl.Result{}, updateErr
@@ -81,8 +83,8 @@ func (r *OpenObserveConfigReconciler) Reconcile(ctx context.Context, req ctrl.Re
 	// Check if this is a new validation or just a periodic revalidation
 	isNewValidation := config.Status.ObservedGeneration != config.Generation
 
-	r.setCondition(config, "Ready", metav1.ConditionTrue, "Validated", "Connection to OpenObserve successful")
-	r.setCondition(config, "ConnectionFailed", metav1.ConditionFalse, "Connected", "Successfully connected to OpenObserve")
+	r.setCondition(config, "Ready", metav1.ConditionTrue, o2operator.ReasonValidated, "Connection to OpenObserve successful")
+	r.setCondition(config, "ConnectionFailed", metav1.ConditionFalse, o2operator.ReasonConnected, "Successfully connected to OpenObserve")
 	config.Status.LastValidationTime = &metav1.Time{Time: time.Now()}
 	config.Status.ObservedGeneration = config.Generation
 
@@ -117,6 +119,24 @@ func (r *OpenObserveConfigReconciler) validateConfig(ctx context.Context, config
 	}
 
 	return nil
+}
+
+// setConfigPlan records the plan of a DryRun Config, which writes nothing to OpenObserve in any policy, and clears it otherwise.
+func setConfigPlan(config *o2operator.OpenObserveConfig, validateErr error) {
+	if !o2operator.IsDryRun(config.Spec.ManagementPolicy) {
+		config.Status.PlannedChanges = nil
+		return
+	}
+	next := &o2operator.PlannedChanges{Action: o2operator.PlanActionNoChange, ObservedGeneration: config.Generation,
+		Message: "a Config writes nothing to OpenObserve; it is validated as in Enforce, and resources that use it follow their own managementPolicy"}
+	if validateErr != nil {
+		next.Action, next.Message = o2operator.PlanActionUnknown, "the connection check failed: "+withoutReply(validateErr).Error()
+	}
+	if samePlan(config.Status.PlannedChanges, next) {
+		return
+	}
+	next.ComputedAt = &metav1.Time{Time: time.Now()}
+	config.Status.PlannedChanges = next
 }
 
 func (r *OpenObserveConfigReconciler) setCondition(config *o2operator.OpenObserveConfig, conditionType string, status metav1.ConditionStatus, reason, message string) {

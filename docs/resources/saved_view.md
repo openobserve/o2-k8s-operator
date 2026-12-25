@@ -65,6 +65,7 @@ spec:
 | `spec.configRef.name` | string | yes |  |  | Name of the OpenObserveConfig resource. |
 | `spec.configRef.namespace` | string |  |  |  | Namespace of the OpenObserveConfig resource (defaults to the view's namespace; the Config must grant it). |
 | `spec.data` | object (any) | yes |  |  | The view's content (query, time range, selected fields and layout) as the UI saves it. Its layout is the UI's own and changes between releases, so copy it from a view saved in the UI (GET /api/{org}/savedviews/{id}, field data). The server stores it as sent. |
+| `spec.managementPolicy` | string |  |  | `Enforce`, `DryRun` | Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges. |
 | `spec.name` | string | yes |  |  | The view's name, unique among the organization's views of the same type (compared ignoring case). Changing it renames the view and keeps its ID. Constraints: min length 1. |
 | `spec.org` | string |  |  |  | Organization to create the view in. If not specified, uses the organization from ConfigRef. Constraints: spec.org cannot be changed; create a new SavedView instead. |
 | `spec.viewType` | string |  | `logs` | `logs`, `traces`, `metrics_explorer` | The explorer page the view belongs to. Servers without view types (before v1.2.0) store every view as a logs view. Constraints: spec.viewType cannot be changed; create a new SavedView instead. |
@@ -83,4 +84,15 @@ spec:
 | `status.lastSyncTime` | string |  |  |  |  |
 | `status.observedGeneration` | integer (int64) |  |  |  |  |
 | `status.organization` | string |  |  |  | Organization identifier the view lives in. |
+| `status.plannedChanges` | object |  |  |  | What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun. |
+| `status.plannedChanges.action` | string | yes |  | `Create`, `Update`, `NoChange`, `Unknown` | Create, Update, NoChange, or Unknown when the plan could not be computed in full. |
+| `status.plannedChanges.changes` | []object |  |  |  | The fields that would change, at most 100. |
+| `status.plannedChanges.changes[].desired` | string |  |  |  | The value the spec sets, as compact JSON cut to 256 characters; empty for a secret. |
+| `status.plannedChanges.changes[].path` | string | yes |  |  | Dotted field path. |
+| `status.plannedChanges.changes[].secret` | boolean |  |  |  | True when the values are credentials and are not shown. |
+| `status.plannedChanges.changes[].server` | string |  |  |  | The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret. |
+| `status.plannedChanges.computedAt` | string |  |  |  | When the plan was computed; a recheck that finds the same plan keeps this time. |
+| `status.plannedChanges.message` | string |  |  |  | Why the plan is incomplete, when it is. |
+| `status.plannedChanges.observedGeneration` | integer (int64) |  |  |  | Generation the plan was computed for. |
+| `status.plannedChanges.truncated` | boolean |  |  |  | True when changes or values were cut to fit. |
 | `status.viewId` | string |  |  |  | ID OpenObserve assigned to the view. |

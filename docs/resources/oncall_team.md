@@ -129,6 +129,7 @@ spec:
 | `spec.escalationPolicy.rungs[].steps[].users[].emailFrom.key` | string | yes |  |  | The key in the Secret. Constraints: min length 1. |
 | `spec.escalationPolicy.rungs[].steps[].users[].emailFrom.name` | string | yes |  |  | The Secret's name. Constraints: min length 1. |
 | `spec.escalationPolicy.rungs[].steps[].wholeTeam` | boolean |  |  |  | WholeTeam pages every member of the team. |
+| `spec.managementPolicy` | string |  |  | `Enforce`, `DryRun` | Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges. |
 | `spec.members` | []object |  |  |  | The team's people, users of the organization; members not listed are removed. |
 | `spec.members[].email` | string |  |  |  | The user's email. |
 | `spec.members[].emailFrom` | object |  |  |  | EmailFrom reads the email from a Secret key in the same namespace. |
@@ -174,5 +175,16 @@ spec:
 | `status.members` | integer |  |  |  | The number of members the team had after the last sync. |
 | `status.observedGeneration` | integer (int64) |  |  |  | The generation last synced. |
 | `status.organization` | string |  |  |  | The organization identifier the team lives in. |
+| `status.plannedChanges` | object |  |  |  | What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun. |
+| `status.plannedChanges.action` | string | yes |  | `Create`, `Update`, `NoChange`, `Unknown` | Create, Update, NoChange, or Unknown when the plan could not be computed in full. |
+| `status.plannedChanges.changes` | []object |  |  |  | The fields that would change, at most 100. |
+| `status.plannedChanges.changes[].desired` | string |  |  |  | The value the spec sets, as compact JSON cut to 256 characters; empty for a secret. |
+| `status.plannedChanges.changes[].path` | string | yes |  |  | Dotted field path. |
+| `status.plannedChanges.changes[].secret` | boolean |  |  |  | True when the values are credentials and are not shown. |
+| `status.plannedChanges.changes[].server` | string |  |  |  | The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret. |
+| `status.plannedChanges.computedAt` | string |  |  |  | When the plan was computed; a recheck that finds the same plan keeps this time. |
+| `status.plannedChanges.message` | string |  |  |  | Why the plan is incomplete, when it is. |
+| `status.plannedChanges.observedGeneration` | integer (int64) |  |  |  | Generation the plan was computed for. |
+| `status.plannedChanges.truncated` | boolean |  |  |  | True when changes or values were cut to fit. |
 | `status.rotations` | integer |  |  |  | The number of rotations the team's schedule had after the last sync. |
 | `status.teamId` | string |  |  |  | The ID OpenObserve assigned to the team. |

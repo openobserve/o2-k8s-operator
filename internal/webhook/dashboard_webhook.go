@@ -295,6 +295,10 @@ func dashboardSpecsEqual(old, new *o2operator.OpenObserveDashboard) bool {
 	if old.Spec.FolderName != new.Spec.FolderName {
 		return false
 	}
+	// A flip to Enforce is validated again, as the server may have changed while the dashboard was a DryRun plan.
+	if old.Spec.ManagementPolicy != new.Spec.ManagementPolicy {
+		return false
+	}
 
 	// Compare configRef
 	if old.Spec.ConfigRef.Name != new.Spec.ConfigRef.Name {

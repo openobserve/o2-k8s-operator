@@ -90,10 +90,10 @@ func (r *IdentityDormantReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	}
 	msg := IdentityKindDisabledMessage(r.Kind) + ". Nothing is sent to OpenObserve while it is off; to delete the object, enable the kind again so " +
 		"the operator cleans up, or remove its finalizer by hand and the OpenObserve object stays"
-	if c := meta.FindStatusCondition(*conds, "Ready"); c != nil && c.Reason == "KindDisabled" && c.ObservedGeneration == obj.GetGeneration() {
+	if c := meta.FindStatusCondition(*conds, "Ready"); c != nil && c.Reason == o2operator.ReasonKindDisabled && c.ObservedGeneration == obj.GetGeneration() {
 		return ctrl.Result{}, nil
 	}
-	readyCondition(conds, obj.GetGeneration(), metav1.ConditionFalse, "KindDisabled", msg)
+	readyCondition(conds, obj.GetGeneration(), metav1.ConditionFalse, o2operator.ReasonKindDisabled, msg)
 	if err := r.Status().Update(ctx, obj); err != nil && !errors.IsConflict(err) {
 		return ctrl.Result{}, err
 	}
@@ -141,7 +141,7 @@ func identityConsent(ctx context.Context, c client.Client, ref o2operator.Config
 		return nil, configErrorReason(err), err
 	}
 	if !identityConsentGiven(config) {
-		return nil, "OrgWideNotAllowed", &blocked{"OrgWideNotAllowed", fmt.Sprintf("Config %s/%s does not allow org-wide identity kinds: "+
+		return nil, o2operator.ReasonOrgWideNotAllowed, &blocked{o2operator.ReasonOrgWideNotAllowed, fmt.Sprintf("Config %s/%s does not allow org-wide identity kinds: "+
 			"its owner adds %q to the annotation %s to allow them", config.Namespace, config.Name, identityConsentToken, identityConsentAnnotation)}
 	}
 	return config, "", nil
@@ -159,7 +159,7 @@ func identityCheckSecret(ctx context.Context, c client.Client, owner client.Obje
 		return err
 	}
 	if !metav1.IsControlledBy(sec, owner) {
-		return &blocked{"SecretNotOwned", fmt.Sprintf("Secret %s exists and was not created for this %s; the operator writes tokens only to Secrets it owns", name, kind)}
+		return &blocked{o2operator.ReasonSecretNotOwned, fmt.Sprintf("Secret %s exists and was not created for this %s; the operator writes tokens only to Secrets it owns", name, kind)}
 	}
 	if err := secretImmutableError(sec); err != nil {
 		return err
@@ -186,7 +186,7 @@ func writeOwnedSecret(ctx context.Context, c client.Client, scheme *runtime.Sche
 	}
 	// The Secret may have been replaced since the earlier check; the update below carries this read's resourceVersion.
 	if !create && !metav1.IsControlledBy(sec, owner) {
-		return &blocked{"SecretNotOwned", fmt.Sprintf("Secret %s is not owned by this resource; the operator writes tokens only to Secrets it owns", name)}
+		return &blocked{o2operator.ReasonSecretNotOwned, fmt.Sprintf("Secret %s is not owned by this resource; the operator writes tokens only to Secrets it owns", name)}
 	}
 	if create {
 		sec = &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: owner.GetNamespace(),
@@ -232,7 +232,7 @@ func identityFail(ctx context.Context, c client.Client, obj client.Object, reaso
 func identityBlocked(ctx context.Context, c client.Client, obj client.Object, b *blocked) (ctrl.Result, error) {
 	readyCondition(identityConditions(obj), obj.GetGeneration(), metav1.ConditionFalse, b.reason, b.msg)
 	after := 5 * time.Minute
-	if b.reason == "OrgWideNotAllowed" || b.reason == "SecretWriteForbidden" {
+	if b.reason == o2operator.ReasonOrgWideNotAllowed || b.reason == o2operator.ReasonSecretWriteForbidden {
 		after = identityConsentRetry
 	}
 	if err := c.Status().Update(ctx, obj); err != nil && !errors.IsConflict(err) {

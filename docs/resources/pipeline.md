@@ -181,6 +181,7 @@ spec:
 | `spec.edges[].source` | string | yes |  |  |  |
 | `spec.edges[].target` | string | yes |  |  |  |
 | `spec.enabled` | boolean |  | `true` |  |  |
+| `spec.managementPolicy` | string |  |  | `Enforce`, `DryRun` | Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges. |
 | `spec.name` | string | yes |  |  | Constraints: spec.name is the object's name in OpenObserve and cannot be changed; create a new resource instead. |
 | `spec.nodes` | []object | yes |  |  | Constraints: min items 1. |
 | `spec.nodes[].config` | object (any) |  |  |  |  |
@@ -242,4 +243,15 @@ spec:
 | `status.openobservePipelineId` | string |  |  |  |  |
 | `status.organization` | string |  |  |  | Organization where the pipeline was created. |
 | `status.pausedAt` | integer (int64) |  |  |  |  |
+| `status.plannedChanges` | object |  |  |  | What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun. |
+| `status.plannedChanges.action` | string | yes |  | `Create`, `Update`, `NoChange`, `Unknown` | Create, Update, NoChange, or Unknown when the plan could not be computed in full. |
+| `status.plannedChanges.changes` | []object |  |  |  | The fields that would change, at most 100. |
+| `status.plannedChanges.changes[].desired` | string |  |  |  | The value the spec sets, as compact JSON cut to 256 characters; empty for a secret. |
+| `status.plannedChanges.changes[].path` | string | yes |  |  | Dotted field path. |
+| `status.plannedChanges.changes[].secret` | boolean |  |  |  | True when the values are credentials and are not shown. |
+| `status.plannedChanges.changes[].server` | string |  |  |  | The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret. |
+| `status.plannedChanges.computedAt` | string |  |  |  | When the plan was computed; a recheck that finds the same plan keeps this time. |
+| `status.plannedChanges.message` | string |  |  |  | Why the plan is incomplete, when it is. |
+| `status.plannedChanges.observedGeneration` | integer (int64) |  |  |  | Generation the plan was computed for. |
+| `status.plannedChanges.truncated` | boolean |  |  |  | True when changes or values were cut to fit. |
 | `status.version` | integer (int32) |  |  |  |  |

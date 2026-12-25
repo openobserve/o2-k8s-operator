@@ -74,6 +74,11 @@ type OpenObserveStatusPageSpec struct {
 	// +kubebuilder:validation:XValidation:rule="self.all(c, self.exists_one(d, d.name == c.name))",message="component names must be unique; a component keeps its server ID and history by name"
 	// +optional
 	Components []StatusPageComponent `json:"components,omitempty"`
+
+	// ManagementPolicy is Enforce, the default, which writes to OpenObserve, or DryRun, which writes nothing and records status.plannedChanges
+	// +kubebuilder:validation:Enum=Enforce;DryRun
+	// +optional
+	ManagementPolicy string `json:"managementPolicy,omitempty"`
 }
 
 // StatusPageSecretKeyRef selects one key of a Secret in the page's namespace
@@ -202,6 +207,10 @@ type OpenObserveStatusPageStatus struct {
 	// ObservedGeneration is the generation last synced
 	// +optional
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+
+	// PlannedChanges is what Enforce would write, set only while managementPolicy is DryRun
+	// +optional
+	PlannedChanges *PlannedChanges `json:"plannedChanges,omitempty"`
 }
 
 // StatusPageComponentStatus is one component as OpenObserve stores it
@@ -286,6 +295,7 @@ func (in *OpenObserveStatusPageSpec) DeepCopy() *OpenObserveStatusPageSpec {
 
 func (in *OpenObserveStatusPageStatus) DeepCopyInto(out *OpenObserveStatusPageStatus) {
 	*out = *in
+	out.PlannedChanges = in.PlannedChanges.DeepCopy()
 	out.Conditions = copyConditions(in.Conditions)
 	if in.Components != nil {
 		out.Components = make([]StatusPageComponentStatus, len(in.Components))

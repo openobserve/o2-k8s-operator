@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`managementPolicy: DryRun` for every kind** (#31): `spec.managementPolicy` is `Enforce` (the default when unset,
+  unchanged behaviour) or `DryRun` on every kind, and `Enforce`, `Observe` or `DryRun` on the four org singletons.
+  DryRun is validated by the webhook as Enforce is, runs Enforce's read-only pre-write checks (checks that need a POST
+  run in Enforce only), reads the server through `o2.ReadOnly()` (only GET and HEAD leave the process),
+  writes nothing to OpenObserve, and records what Enforce would change in the new `status.plannedChanges` (`action`
+  `Create`, `Update`, `NoChange` or `Unknown`; at most 100 `changes` of `path`, `server`, `desired`, `secret`, each
+  value cut to 256 characters; `observedGeneration`, `computedAt`, `truncated`, `message`). `Ready` is `False` with
+  reason `DryRun`, or `PlanFailed` when the plan cannot be computed. Secret-derived values are never shown. A folder
+  Enforce would create is a planned change, a reference not on the server yet is named in `message`, and deleting a
+  DryRun resource deletes nothing (a `LeftInOpenObserve` Warning when its status records an object an earlier Enforce
+  wrote; org singletons are released silently, as in Observe). A `Config` keeps the `Ready` its connection check gives,
+  since dependents need it, and plans `NoChange`. The plan is cleared when the policy leaves DryRun. DryRun guarantees
+  that nothing is written; `plannedChanges` is best-effort, and its known limits are listed in the AI agents guide
+  (lagging server lists, values read only through writes, duplicate generated alerts, `0` and unset compared alike).
+  A DryRun delete removes only the resource's own operator finalizer.
+- `pkg/plan`: the comparison and redaction `o2 diff` uses, with every kind's comparison rules, shared by the operator
+  and the CLI so both produce the same diff.
+- **Condition reasons are API** (#31): every condition and event reason is an exported constant in `api/v1`
+  (`ReasonSynced`, `ReasonDryRun`, `ReasonLeftInOpenObserve`, ...), documented with its meaning, whether the operator
+  retries, and its fix in the generated [Condition reasons](docs/guides/condition-reasons.md) guide. Reasons are
+  added, never renamed or removed.
+- **Agent skill** (#31): the skill's description names every kind, its inventory lists all of them with Enterprise-only
+  kinds marked, and it covers DryRun and condition reasons. Each release attaches
+  `openobserve-k8s-operator-skill.zip`; the new [Using the operator with AI agents](docs/guides/ai-agents.md) guide
+  covers installing it, the DryRun review flow and least-privilege RBAC.
+
+### Fixed
+
+- `scripts/sync-skill-examples.sh` cleans the skill's `org-kinds/` and `identity/` examples before copying, so a
+  removed example no longer lingers.
+
 ## [2.3.0] - 2026-12-24
 
 ### Added

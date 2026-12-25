@@ -45,6 +45,9 @@ func (r *IncidentIntegrationReconciler) Reconcile(ctx context.Context, req ctrl.
 	if err := r.Get(ctx, req.NamespacedName, ii); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
+	if handled, result, err := dryRunGate(ctx, r.Client, ii, incidentIntegrationFinalizer, r.dryRunKind(ii)); handled {
+		return result, err
+	}
 	if !ii.DeletionTimestamp.IsZero() {
 		return r.finalize(ctx, ii)
 	}
@@ -72,7 +75,7 @@ func (r *IncidentIntegrationReconciler) Reconcile(ctx context.Context, req ctrl.
 		return ctrl.Result{RequeueAfter: 5 * time.Minute}, r.Status().Update(ctx, ii)
 	}
 	if err != nil {
-		return ctrl.Result{}, r.fail(ctx, ii, "SyncFailed", err)
+		return ctrl.Result{}, r.fail(ctx, ii, o2operator.ReasonSyncFailed, err)
 	}
 	ii.Status.ObservedGeneration = ii.Generation
 	ii.Status.LastSyncTime = &metav1.Time{Time: time.Now()}
@@ -92,12 +95,12 @@ func (r *IncidentIntegrationReconciler) write(ctx context.Context, ii *o2operato
 	s := ii.Spec
 	enabled := s.Enabled == nil || *s.Enabled
 	if ref := s.TokenSecretRef; ref != nil && orDefault(ref.TokenKey, "token") == orDefault(ref.URLKey, "url") {
-		return "", "", &blocked{"InvalidSpec", "spec.tokenSecretRef: tokenKey and urlKey must differ, or the events path overwrites the token"}
+		return "", "", &blocked{o2operator.ReasonInvalidSpec, "spec.tokenSecretRef: tokenKey and urlKey must differ, or the events path overwrites the token"}
 	}
 	if err := r.checkSecret(ctx, ii); err != nil {
 		return "", "", err
 	}
-	id, action := ii.Status.IntegrationID, "Updated"
+	id, action := ii.Status.IntegrationID, o2operator.ReasonUpdated
 	if id != "" {
 		// The senders route reads the integration without the list's side effect of creating the org's default integration.
 		exists, err := o2.IncidentIntegrationExists(ctx, org, id)
@@ -116,7 +119,7 @@ func (r *IncidentIntegrationReconciler) write(ctx context.Context, ii *o2operato
 		}
 		for _, in := range list {
 			if in.Name == s.Name {
-				id, action, token = in.ID, "Adopted", in.Token
+				id, action, token = in.ID, o2operator.ReasonAdopted, in.Token
 			}
 		}
 	}
@@ -127,13 +130,13 @@ func (r *IncidentIntegrationReconciler) write(ctx context.Context, ii *o2operato
 		}
 		created, err := o2.CreateIncidentIntegration(ctx, org, s.Name, orDefault(s.SourceType, "auto"), config, s.Destinations)
 		if openobserve.IsNameTaken(err) {
-			return "", "", &blocked{"IncidentIntegrationExists",
+			return "", "", &blocked{o2operator.ReasonIncidentIntegrationExists,
 				fmt.Sprintf("an incident integration named %q already exists; set spec.adopt: true to manage it", s.Name)}
 		}
 		if err != nil {
 			return "", "", err
 		}
-		id, action, token = created.ID, "Created", created.Token
+		id, action, token = created.ID, o2operator.ReasonCreated, created.Token
 		ii.Status.TokenRotation = s.RotateToken
 		if !enabled {
 			if err := o2.SetIncidentIntegrationEnabled(ctx, org, id, false); err != nil {
@@ -143,7 +146,7 @@ func (r *IncidentIntegrationReconciler) write(ctx context.Context, ii *o2operato
 	} else {
 		if err := o2.UpdateIncidentIntegration(ctx, org, id, s.Name, s.Destinations); err != nil {
 			if openobserve.IsNameTaken(err) {
-				return id, "", &blocked{"NameTaken", fmt.Sprintf("another incident integration is named %q", s.Name)}
+				return id, "", &blocked{o2operator.ReasonNameTaken, fmt.Sprintf("another incident integration is named %q", s.Name)}
 			}
 			return id, "", err
 		}
@@ -155,7 +158,7 @@ func (r *IncidentIntegrationReconciler) write(ctx context.Context, ii *o2operato
 			if err != nil {
 				return id, "", err
 			}
-			token, action = rotated, "TokenRotated"
+			token, action = rotated, o2operator.ReasonTokenRotated
 		}
 	}
 	if token == "" && s.TokenSecretRef != nil {
@@ -177,7 +180,7 @@ func (r *IncidentIntegrationReconciler) write(ctx context.Context, ii *o2operato
 			}
 		}
 		if token == "" {
-			return id, "", &blocked{"TokenUnavailable", "OpenObserve withholds the token from the Config's account; it needs permission to rotate the integration's token"}
+			return id, "", &blocked{o2operator.ReasonTokenUnavailable, "OpenObserve withholds the token from the Config's account; it needs permission to rotate the integration's token"}
 		}
 	}
 	if token != "" {
@@ -186,7 +189,7 @@ func (r *IncidentIntegrationReconciler) write(ctx context.Context, ii *o2operato
 		}
 	}
 	// Recorded only once the Secret holds the new token and URL, so a failed write rotates again instead of keeping the revoked ones.
-	if action == "TokenRotated" {
+	if action == o2operator.ReasonTokenRotated {
 		ii.Status.TokenRotation = s.RotateToken
 	}
 	return id, action, nil
@@ -209,7 +212,7 @@ func (r *IncidentIntegrationReconciler) checkSecret(ctx context.Context, ii *o2o
 		return err
 	}
 	if !metav1.IsControlledBy(sec, ii) {
-		return &blocked{"SecretNotOwned", fmt.Sprintf("Secret %s exists and was not created for this IncidentIntegration; the operator writes tokens only to Secrets it owns", ref.Name)}
+		return &blocked{o2operator.ReasonSecretNotOwned, fmt.Sprintf("Secret %s exists and was not created for this IncidentIntegration; the operator writes tokens only to Secrets it owns", ref.Name)}
 	}
 	if err := secretImmutableError(sec); err != nil {
 		return err
@@ -223,7 +226,7 @@ func (r *IncidentIntegrationReconciler) checkSecret(ctx context.Context, ii *o2o
 // secretImmutableError refuses an immutable token Secret, before a token is issued or rotated that could not be stored.
 func secretImmutableError(sec *corev1.Secret) error {
 	if sec.Immutable != nil && *sec.Immutable {
-		return &blocked{"SecretImmutable", fmt.Sprintf("Secret %s is immutable, so no token is issued or rotated until it can be stored; delete the Secret to let the operator recreate it", sec.Name)}
+		return &blocked{o2operator.ReasonSecretImmutable, fmt.Sprintf("Secret %s is immutable, so no token is issued or rotated until it can be stored; delete the Secret to let the operator recreate it", sec.Name)}
 	}
 	return nil
 }
@@ -231,7 +234,7 @@ func secretImmutableError(sec *corev1.Secret) error {
 // secretWriteError reports a Secret write the operator's RBAC forbids, which is off unless the cluster opts in.
 func secretWriteError(name string, err error) error {
 	if errors.IsForbidden(err) {
-		return &blocked{"SecretWriteForbidden", fmt.Sprintf("the operator may not write Secret %s, so no token is issued or rotated until it can be stored: "+
+		return &blocked{o2operator.ReasonSecretWriteForbidden, fmt.Sprintf("the operator may not write Secret %s, so no token is issued or rotated until it can be stored: "+
 			"set rbac.secretsWrite=true in the Helm chart, or apply manifests/06-secrets-write.yaml (deploy.sh --enable-secret-write)", name)}
 	}
 	return err
@@ -285,13 +288,13 @@ func (r *IncidentIntegrationReconciler) finalize(ctx context.Context, ii *o2oper
 		if err != nil {
 			return keptResult(reason, err, enterpriseRetry), r.fail(ctx, ii, reason, err)
 		}
-		if !reached || reason == leftInOpenObserve {
+		if !reached || reason == o2operator.ReasonLeftInOpenObserve {
 			msg := fmt.Sprintf("incident integration %s was not deleted and its token still works: its Config or credentials Secret is gone, or its namespace is being deleted; delete it in OpenObserve",
 				ii.Status.IntegrationID)
 			if r.Recorder != nil {
-				r.Recorder.Event(ii, "Warning", "IntegrationNotDeleted", msg)
+				r.Recorder.Event(ii, "Warning", o2operator.ReasonIntegrationNotDeleted, msg)
 			}
-			readyCondition(&ii.Status.Conditions, ii.Generation, metav1.ConditionFalse, "NotDeleted", msg)
+			readyCondition(&ii.Status.Conditions, ii.Generation, metav1.ConditionFalse, o2operator.ReasonNotDeleted, msg)
 			if err := r.Status().Update(ctx, ii); err != nil && !errors.IsConflict(err) && !errors.IsNotFound(err) {
 				return ctrl.Result{}, err
 			}

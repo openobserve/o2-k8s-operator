@@ -64,6 +64,11 @@ type OpenObserveSLOSpec struct {
 	// +kubebuilder:default=false
 	// +optional
 	Adopt bool `json:"adopt,omitempty"`
+
+	// ManagementPolicy is Enforce, the default, which writes to OpenObserve, or DryRun, which writes nothing and records status.plannedChanges
+	// +kubebuilder:validation:Enum=Enforce;DryRun
+	// +optional
+	ManagementPolicy string `json:"managementPolicy,omitempty"`
 }
 
 // SLOIndicator is what the objective measures; exactly one field is set
@@ -232,6 +237,10 @@ type OpenObserveSLOStatus struct {
 	// ObservedGeneration is the generation last synced
 	// +optional
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+
+	// PlannedChanges is what Enforce would write, set only while managementPolicy is DryRun
+	// +optional
+	PlannedChanges *PlannedChanges `json:"plannedChanges,omitempty"`
 }
 
 // +kubebuilder:object:root=true
@@ -296,6 +305,7 @@ func (in *SLOIndicator) DeepCopy() *SLOIndicator {
 
 func (in *OpenObserveSLOStatus) DeepCopyInto(out *OpenObserveSLOStatus) {
 	*out = *in
+	out.PlannedChanges = in.PlannedChanges.DeepCopy()
 	if in.Conditions != nil {
 		out.Conditions = make([]metav1.Condition, len(in.Conditions))
 		for i := range in.Conditions {

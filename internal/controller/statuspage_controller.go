@@ -124,6 +124,9 @@ func (r *StatusPageReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		}
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
+	if handled, result, err := dryRunGate(ctx, r.Client, page, statusPageFinalizer, r.dryRunKind(page)); handled {
+		return result, err
+	}
 	if !page.DeletionTimestamp.IsZero() {
 		r.forgetRetries(req.NamespacedName)
 		return r.finalize(ctx, page)
@@ -167,18 +170,18 @@ func (r *StatusPageReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	action, dropped, err := r.sync(ctx, page, o2, org, server, comps, password)
 	if err != nil {
 		if draftWriteFailed(err) {
-			return r.draftRetry(ctx, page, statusPageReason(err, "SyncFailed"), err)
+			return r.draftRetry(ctx, page, statusPageReason(err, o2operator.ReasonSyncFailed), err)
 		}
 		if b, ok := statusPageBlocked(err).(*blocked); ok {
 			return r.block(ctx, page, b)
 		}
-		return ctrl.Result{}, r.fail(ctx, page, "SyncFailed", err)
+		return ctrl.Result{}, r.fail(ctx, page, o2operator.ReasonSyncFailed, err)
 	}
 	page.Status.ObservedGeneration = page.Generation
 	page.Status.LastSyncTime = &metav1.Time{Time: time.Now()}
 	status, reason, msg := metav1.ConditionTrue, action, fmt.Sprintf("status page %q synced as %s", page.Spec.Name, page.Status.StatusPageID)
 	if len(dropped) > 0 {
-		status, reason = metav1.ConditionFalse, "EnterpriseRequired"
+		status, reason = metav1.ConditionFalse, o2operator.ReasonEnterpriseRequired
 		msg = fmt.Sprintf("status page %q synced as %s, but OpenObserve did not store %s: logos and favicons need OpenObserve Enterprise",
 			page.Spec.Name, page.Status.StatusPageID, strings.Join(dropped, " and "))
 	}
@@ -250,7 +253,7 @@ func (r *StatusPageReconciler) quietRetry(ctx context.Context, page *o2operator.
 		statusPageQuietWindow, enterpriseRetry, withoutReply(err).Error())
 	log.FromContext(ctx).Info(msg)
 	if r.Recorder != nil {
-		r.Recorder.Event(page, "Warning", "CheckRetrying", msg)
+		r.Recorder.Event(page, "Warning", o2operator.ReasonCheckRetrying, msg)
 	}
 	return true
 }
@@ -298,7 +301,7 @@ func (r *StatusPageReconciler) sync(ctx context.Context, page *o2operator.OpenOb
 		// A known change to a page that cannot be read may narrow its audience, so it is drafted; a reply naming another page writes nothing.
 		if recorded != "" && page.Status.StatusPageID == recorded && r.knownChange(page, password, nil) && !openobserve.IsNotFoundError(err) &&
 			!openobserve.IsAnotherStatusPage(err) {
-			return "", nil, r.restrict(ctx, page, o2, org, err, "SyncFailed")
+			return "", nil, r.restrict(ctx, page, o2, org, err, o2operator.ReasonSyncFailed)
 		}
 		return "", nil, err
 	}
@@ -393,7 +396,7 @@ func (r *StatusPageReconciler) find(ctx context.Context, page *o2operator.OpenOb
 	if id != "" {
 		current, err := o2.GetStatusPage(ctx, org, id)
 		if err == nil {
-			return current, "Updated", false, nil
+			return current, o2operator.ReasonUpdated, false, nil
 		}
 		if !openobserve.IsNotFoundError(err) {
 			return nil, "", false, err
@@ -415,7 +418,7 @@ func (r *StatusPageReconciler) find(ctx context.Context, page *o2operator.OpenOb
 	case len(matches) == 0:
 		return r.create(ctx, page, o2, org, server, pages)
 	case !page.Spec.Adopt:
-		return nil, "", false, &blocked{"StatusPageExists", fmt.Sprintf("a status page named %q already exists (it may be one this resource "+
+		return nil, "", false, &blocked{o2operator.ReasonStatusPageExists, fmt.Sprintf("a status page named %q already exists (it may be one this resource "+
 			"created but could not confirm); set spec.adopt: true to manage it", page.Spec.Name)}
 	case len(matches) > 1:
 		return nil, "", false, fmt.Errorf("%d status pages are named %q; adopt needs exactly one, so rename the others or give this page a unique name",
@@ -429,7 +432,7 @@ func (r *StatusPageReconciler) find(ctx context.Context, page *o2operator.OpenOb
 		return nil, "", false, fmt.Errorf("status page %s was listed as %q but reads back under another name; it is not adopted, and the lookup is retried",
 			current.ID, page.Spec.Name)
 	}
-	return current, "Adopted", false, nil
+	return current, o2operator.ReasonAdopted, false, nil
 }
 
 // create makes the page and records it once OpenObserve's reply names a new draft page of the spec's name; an ID the
@@ -447,7 +450,7 @@ func (r *StatusPageReconciler) create(ctx context.Context, page *o2operator.Open
 	}
 	// The page exists from this moment, so it is recorded before anything else can fail and create a second one.
 	page.Status.StatusPageID, page.Status.Organization, page.Status.Endpoint, page.Status.PasswordSecret = p.ID, org, server, nil
-	readyCondition(&page.Status.Conditions, page.Generation, metav1.ConditionFalse, "Creating",
+	readyCondition(&page.Status.Conditions, page.Generation, metav1.ConditionFalse, o2operator.ReasonCreating,
 		fmt.Sprintf("status page %s was created as a draft; its settings and components are being written", p.ID))
 	if err := writeStatusRetrying(ctx, r.Client, page, func(fresh client.Object) {
 		fresh.(*o2operator.OpenObserveStatusPage).Status = page.Status
@@ -461,7 +464,7 @@ func (r *StatusPageReconciler) create(ctx context.Context, page *o2operator.Open
 	if read.Name != page.Spec.Name || read.Visibility != "draft" {
 		return nil, "", false, fmt.Errorf("status page %s reads back under another name or not as draft right after it was created; nothing is written", p.ID)
 	}
-	return read, "Created", true, nil
+	return read, o2operator.ReasonCreated, true, nil
 }
 
 // record copies what a read of the page shows, and the password version confirmed with it, into the status.
@@ -573,7 +576,7 @@ func (r *StatusPageReconciler) password(ctx context.Context, page *o2operator.Op
 		return nil, fmt.Errorf("spec.passwordSecretRef: Secret %s: %w", ref.Name, err)
 	}
 	if sec.Labels[o2operator.StatusPagePasswordLabel] != "true" {
-		return nil, &blocked{"SecretError", fmt.Sprintf("spec.passwordSecretRef: Secret %s is not labelled %s=true; only a Secret labelled for "+
+		return nil, &blocked{o2operator.ReasonSecretError, fmt.Sprintf("spec.passwordSecretRef: Secret %s is not labelled %s=true; only a Secret labelled for "+
 			"status page passwords is sent as one", ref.Name, o2operator.StatusPagePasswordLabel)}
 	}
 	v := sec.Data[key]
@@ -630,9 +633,9 @@ func (r *StatusPageReconciler) unready(ctx context.Context, page *o2operator.Ope
 			}
 			return passwordCheckSooner(res), nil
 		}
-		return ctrl.Result{RequeueAfter: enterpriseRetry}, r.fail(ctx, page, "SecretError", cause)
+		return ctrl.Result{RequeueAfter: enterpriseRetry}, r.fail(ctx, page, o2operator.ReasonSecretError, cause)
 	case transientRead(cause):
-		return ctrl.Result{RequeueAfter: enterpriseRetry}, r.fail(ctx, page, "SyncFailed", cause)
+		return ctrl.Result{RequeueAfter: enterpriseRetry}, r.fail(ctx, page, o2operator.ReasonSyncFailed, cause)
 	}
 	return r.refFailed(ctx, page, cause)
 }
@@ -671,10 +674,10 @@ func (r *StatusPageReconciler) markUnsynced(ctx context.Context, page *o2operato
 		return nil
 	}
 	const msg = "the status page is set to draft until the change can be applied"
-	readyCondition(&page.Status.Conditions, page.Generation, metav1.ConditionFalse, "Restricting", msg)
+	readyCondition(&page.Status.Conditions, page.Generation, metav1.ConditionFalse, o2operator.ReasonRestricting, msg)
 	var latest client.Object
 	if err := writeStatusRetrying(ctx, r.Client, page, func(fresh client.Object) {
-		readyCondition(&fresh.(*o2operator.OpenObserveStatusPage).Status.Conditions, page.Generation, metav1.ConditionFalse, "Restricting", msg)
+		readyCondition(&fresh.(*o2operator.OpenObserveStatusPage).Status.Conditions, page.Generation, metav1.ConditionFalse, o2operator.ReasonRestricting, msg)
 		latest = fresh
 	}); err != nil {
 		return fmt.Errorf("could not record that status page %s is not synced: %w", page.Status.StatusPageID, err)
@@ -703,7 +706,7 @@ func (r *StatusPageReconciler) restrict(ctx context.Context, page *o2operator.Op
 	}
 	page.Status.PublicURL = ""
 	if r.Recorder != nil && !restrictedFor(page, reason) {
-		r.Recorder.Event(page, "Warning", "Restricted", "status page set to draft until the change can be applied: "+withoutReply(cause).Error())
+		r.Recorder.Event(page, "Warning", o2operator.ReasonRestricted, "status page set to draft until the change can be applied: "+withoutReply(cause).Error())
 	}
 	return withNote(cause, restrictedPrefix, "")
 }
@@ -740,13 +743,13 @@ func unreadyReason(cause, pwErr error) string {
 	}
 	switch {
 	case pwErr != nil:
-		return "SecretError"
+		return o2operator.ReasonSecretError
 	case transientRead(cause):
-		return "SyncFailed"
+		return o2operator.ReasonSyncFailed
 	case isRefNotReady(cause):
-		return "ChildNotReady"
+		return o2operator.ReasonChildNotReady
 	}
-	return "InvalidReference"
+	return o2operator.ReasonInvalidReference
 }
 
 // refFailed reports a component reference that cannot be used yet, is blocked, or is wrong.
@@ -755,9 +758,9 @@ func (r *StatusPageReconciler) refFailed(ctx context.Context, page *o2operator.O
 		return r.block(ctx, page, b)
 	}
 	if isRefNotReady(err) {
-		return ctrl.Result{RequeueAfter: enterpriseRetry}, r.fail(ctx, page, "ChildNotReady", err)
+		return ctrl.Result{RequeueAfter: enterpriseRetry}, r.fail(ctx, page, o2operator.ReasonChildNotReady, err)
 	}
-	return ctrl.Result{}, r.fail(ctx, page, "InvalidReference", err)
+	return ctrl.Result{}, r.fail(ctx, page, o2operator.ReasonInvalidReference, err)
 }
 
 // draftRetry reports cause, whose draft write failed, and retries on statusPageDraftRetry rather than cause's own schedule.
@@ -814,7 +817,7 @@ func (r *StatusPageReconciler) fail(ctx context.Context, page *o2operator.OpenOb
 			log.FromContext(ctx).Error(updateErr, "Failed to update status")
 		}
 	}
-	if reason == "SecretError" || deleteKept(reason) || reason == "ChildNotReady" || reason == "SyntheticsDisabled" {
+	if reason == o2operator.ReasonSecretError || deleteKept(reason) || reason == o2operator.ReasonChildNotReady || reason == o2operator.ReasonSyntheticsDisabled {
 		return nil
 	}
 	return err
@@ -873,7 +876,7 @@ func movedPage(page *o2operator.OpenObserveStatusPage, server, org string) *bloc
 	if s.StatusPageID == "" || (sameServer(s.Endpoint, server) && s.Organization == org) {
 		return nil
 	}
-	return &blocked{"ServerChanged", fmt.Sprintf("status page %s is recorded on %s in organization %s, but the Config now points at %s in "+
+	return &blocked{o2operator.ReasonServerChanged, fmt.Sprintf("status page %s is recorded on %s in organization %s, but the Config now points at %s in "+
 		"organization %s; point the Config back, or delete this resource while it points there, so the page is not left behind",
 		s.StatusPageID, openobserve.CanonicalEndpoint(s.Endpoint), s.Organization, server, org)}
 }
@@ -964,7 +967,7 @@ func sameSettings(p *openobserve.StatusPage, s openobserve.StatusPageSettings, s
 // imagesDroppedBefore reports whether the last sync of this generation found the server dropping the spec's images.
 func imagesDroppedBefore(page *o2operator.OpenObserveStatusPage) bool {
 	c := meta.FindStatusCondition(page.Status.Conditions, "Ready")
-	return c != nil && c.Reason == "EnterpriseRequired" && c.ObservedGeneration == page.Generation
+	return c != nil && c.Reason == o2operator.ReasonEnterpriseRequired && c.ObservedGeneration == page.Generation
 }
 
 // specHasImages reports whether the branding sets a logo or favicon.
@@ -1001,7 +1004,7 @@ func checksOnServer(ctx context.Context, o2 *openobserve.Client, org string, ref
 		t := refs[id]
 		check, err := o2.GetSynthetic(ctx, org, id)
 		if openobserve.IsSyntheticsDisabled(err) {
-			return &blocked{"SyntheticsDisabled", fmt.Sprintf("synthetic %s: the page's server does not serve synthetics, so check %s cannot be "+
+			return &blocked{o2operator.ReasonSyntheticsDisabled, fmt.Sprintf("synthetic %s: the page's server does not serve synthetics, so check %s cannot be "+
 				"confirmed; nothing is written until synthetics are switched on", t.resource, id)}
 		}
 		if err != nil {
@@ -1100,7 +1103,7 @@ func sameSecretVersion(a, b *o2operator.StatusPageSecretVersion) bool {
 // statusPageBlocked turns a server without status pages into SyntheticsDisabled, and other missing features into their reasons.
 func statusPageBlocked(err error) error {
 	if openobserve.IsFeatureDisabled(err) {
-		return &blocked{"SyntheticsDisabled", err.Error()}
+		return &blocked{o2operator.ReasonSyntheticsDisabled, err.Error()}
 	}
 	return enterpriseBlocked(err)
 }
@@ -1108,7 +1111,7 @@ func statusPageBlocked(err error) error {
 // statusPageReason is SyntheticsDisabled when the server does not serve status pages, else fallback.
 func statusPageReason(err error, fallback string) string {
 	if openobserve.IsFeatureDisabled(err) {
-		return "SyntheticsDisabled"
+		return o2operator.ReasonSyntheticsDisabled
 	}
 	return fallback
 }

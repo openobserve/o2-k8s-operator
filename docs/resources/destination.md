@@ -290,6 +290,7 @@ spec:
 | `spec.headersFrom[].valueFrom` | object | yes |  |  | Secret key holding the header's value; the value must be UTF-8 text of 8 bytes to 8 KiB with no control characters. |
 | `spec.headersFrom[].valueFrom.key` | string | yes |  |  | Key in the Secret. Constraints: pattern `^(?:[-_a-zA-Z0-9]\|\.[-_a-zA-Z0-9])[-._a-zA-Z0-9]*$`; min length 1; max length 253. |
 | `spec.headersFrom[].valueFrom.name` | string | yes |  |  | Name of a Secret in the destination's namespace. Constraints: pattern `^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`; min length 1; max length 253. |
+| `spec.managementPolicy` | string |  |  | `Enforce`, `DryRun` | Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges. |
 | `spec.metadata` | map[string]string |  |  |  | Additional metadata for the destination. |
 | `spec.method` | string |  | `post` | `post`, `put`, `get` | HTTP method for HTTP destinations. |
 | `spec.name` | string | yes |  |  | Unique identifier for the destination. Constraints: pattern `^[a-zA-Z0-9_-]+$`; spec.name is the object's name in OpenObserve and cannot be changed; create a new resource instead. |
@@ -318,3 +319,14 @@ spec:
 | `status.lastSyncTime` | string |  |  |  |  |
 | `status.observedGeneration` | integer (int64) |  |  |  |  |
 | `status.organization` | string |  |  |  | Organization the destination was last written to successfully. |
+| `status.plannedChanges` | object |  |  |  | What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun. |
+| `status.plannedChanges.action` | string | yes |  | `Create`, `Update`, `NoChange`, `Unknown` | Create, Update, NoChange, or Unknown when the plan could not be computed in full. |
+| `status.plannedChanges.changes` | []object |  |  |  | The fields that would change, at most 100. |
+| `status.plannedChanges.changes[].desired` | string |  |  |  | The value the spec sets, as compact JSON cut to 256 characters; empty for a secret. |
+| `status.plannedChanges.changes[].path` | string | yes |  |  | Dotted field path. |
+| `status.plannedChanges.changes[].secret` | boolean |  |  |  | True when the values are credentials and are not shown. |
+| `status.plannedChanges.changes[].server` | string |  |  |  | The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret. |
+| `status.plannedChanges.computedAt` | string |  |  |  | When the plan was computed; a recheck that finds the same plan keeps this time. |
+| `status.plannedChanges.message` | string |  |  |  | Why the plan is incomplete, when it is. |
+| `status.plannedChanges.observedGeneration` | integer (int64) |  |  |  | Generation the plan was computed for. |
+| `status.plannedChanges.truncated` | boolean |  |  |  | True when changes or values were cut to fit. |

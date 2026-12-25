@@ -85,6 +85,7 @@ spec:
 | `spec.configRef.namespace` | string |  |  |  | Namespace of the OpenObserveConfig resource (defaults to the integration's namespace; the Config must grant it). |
 | `spec.destinations` | []string |  |  |  | Alert destinations notified when this source's alerts open or join an incident. |
 | `spec.enabled` | boolean |  | `true` |  | Enabled accepts alerts. |
+| `spec.managementPolicy` | string |  |  | `Enforce`, `DryRun` | Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges. |
 | `spec.name` | string | yes |  |  | Unique in the organization and cannot be default, the built-in integration's name. Constraints: min length 1; max length 100. |
 | `spec.org` | string |  |  |  | The organization to create the integration in; defaults to the Config's organization. Constraints: spec.org cannot be changed; create a new IncidentIntegration instead. |
 | `spec.rotateToken` | integer (int64) |  |  |  | RotateToken issues a new token whenever it is raised; the old token stops working at once. Constraints: minimum 0. |
@@ -109,5 +110,16 @@ spec:
 | `status.lastSyncTime` | string |  |  |  | When the integration was last written to OpenObserve. |
 | `status.observedGeneration` | integer (int64) |  |  |  | The generation last synced. |
 | `status.organization` | string |  |  |  | The organization identifier the integration lives in. |
+| `status.plannedChanges` | object |  |  |  | What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun. |
+| `status.plannedChanges.action` | string | yes |  | `Create`, `Update`, `NoChange`, `Unknown` | Create, Update, NoChange, or Unknown when the plan could not be computed in full. |
+| `status.plannedChanges.changes` | []object |  |  |  | The fields that would change, at most 100. |
+| `status.plannedChanges.changes[].desired` | string |  |  |  | The value the spec sets, as compact JSON cut to 256 characters; empty for a secret. |
+| `status.plannedChanges.changes[].path` | string | yes |  |  | Dotted field path. |
+| `status.plannedChanges.changes[].secret` | boolean |  |  |  | True when the values are credentials and are not shown. |
+| `status.plannedChanges.changes[].server` | string |  |  |  | The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret. |
+| `status.plannedChanges.computedAt` | string |  |  |  | When the plan was computed; a recheck that finds the same plan keeps this time. |
+| `status.plannedChanges.message` | string |  |  |  | Why the plan is incomplete, when it is. |
+| `status.plannedChanges.observedGeneration` | integer (int64) |  |  |  | Generation the plan was computed for. |
+| `status.plannedChanges.truncated` | boolean |  |  |  | True when changes or values were cut to fit. |
 | `status.tokenRotation` | integer (int64) |  |  |  | The rotateToken value last applied. |
 | `status.tokenSecret` | string |  |  |  | The Secret the current token was written to. |

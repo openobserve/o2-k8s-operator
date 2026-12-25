@@ -40,6 +40,9 @@ func (r *RegexPatternReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	if err := r.Get(ctx, req.NamespacedName, p); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
+	if handled, result, err := dryRunGate(ctx, r.Client, p, regexPatternFinalizer, r.dryRunKind(p)); handled {
+		return result, err
+	}
 	if !p.DeletionTimestamp.IsZero() {
 		return r.finalize(ctx, p)
 	}
@@ -64,7 +67,7 @@ func (r *RegexPatternReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		return ctrl.Result{RequeueAfter: 5 * time.Minute}, r.Status().Update(ctx, p)
 	}
 	if err != nil {
-		return ctrl.Result{}, r.fail(ctx, p, "SyncFailed", err)
+		return ctrl.Result{}, r.fail(ctx, p, o2operator.ReasonSyncFailed, err)
 	}
 	p.Status.PatternID, p.Status.Organization = id, org
 	p.Status.ObservedGeneration = p.Generation
@@ -82,7 +85,7 @@ func (r *RegexPatternReconciler) Reconcile(ctx context.Context, req ctrl.Request
 
 // write creates, adopts or updates the pattern and returns its ID and the action taken.
 func (r *RegexPatternReconciler) write(ctx context.Context, p *o2operator.OpenObserveRegexPattern, o2 *openobserve.Client, org string) (string, string, error) {
-	id, action := p.Status.PatternID, "Updated"
+	id, action := p.Status.PatternID, o2operator.ReasonUpdated
 	var current *openobserve.RegexPattern
 	var err error
 	if id == "" {
@@ -90,11 +93,11 @@ func (r *RegexPatternReconciler) write(ctx context.Context, p *o2operator.OpenOb
 			return "", "", err
 		}
 		if current != nil && !p.Spec.Adopt {
-			return "", "", &blocked{"RegexPatternExists",
+			return "", "", &blocked{o2operator.ReasonRegexPatternExists,
 				fmt.Sprintf("a regex pattern named %q already exists; set spec.adopt: true to manage it", p.Spec.Name)}
 		}
 		if current != nil {
-			action = "Adopted"
+			action = o2operator.ReasonAdopted
 		}
 	} else if current, err = o2.GetRegexPattern(ctx, org, id); err != nil {
 		return "", "", err
@@ -104,7 +107,7 @@ func (r *RegexPatternReconciler) write(ctx context.Context, p *o2operator.OpenOb
 		if err != nil {
 			return "", "", err
 		}
-		return created.ID, "Created", nil
+		return created.ID, o2operator.ReasonCreated, nil
 	}
 	if current.Pattern != p.Spec.Pattern {
 		want := *current
@@ -127,7 +130,7 @@ func (r *RegexPatternReconciler) finalize(ctx context.Context, p *o2operator.Ope
 		})
 		if err != nil {
 			if openobserve.IsRegexPatternInUse(err) {
-				reason = "PatternInUse"
+				reason = o2operator.ReasonPatternInUse
 			}
 			return keptResult(reason, err, enterpriseRetry), r.fail(ctx, p, reason, err)
 		}
@@ -144,7 +147,7 @@ func (r *RegexPatternReconciler) fail(ctx context.Context, p *o2operator.OpenObs
 			log.FromContext(ctx).Error(updateErr, "Failed to update status")
 		}
 	}
-	if deleteKept(reason) || reason == "PatternInUse" {
+	if deleteKept(reason) || reason == o2operator.ReasonPatternInUse {
 		return nil
 	}
 	return err

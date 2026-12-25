@@ -71,7 +71,7 @@ func TestAnInUseRefusalIsReleasedOnceTheNamespaceGraceHasPassed(t *testing.T) {
 			if finalizerKept(t, base, obj) {
 				t.Fatalf("an in-use refusal past the grace releases the finalizer: %v", err)
 			}
-			if e := <-events.Events; !strings.Contains(e, leftInOpenObserve) {
+			if e := <-events.Events; !strings.Contains(e, o2operator.ReasonLeftInOpenObserve) {
 				t.Fatalf("a Warning names what is left: %s", e)
 			}
 		})
@@ -152,7 +152,7 @@ func TestANonEmptyFolderFollowsTheNamespaceGrace(t *testing.T) {
 	if finalizerKept(t, base, deletingFolder()) || o2.count("DELETE", "/api/v2/default/folders/dashboards/F1") != 0 {
 		t.Fatal("past the grace the finalizer goes and the non-empty folder is left, not deleted")
 	}
-	if e := <-events.Events; !strings.Contains(e, leftInOpenObserve) {
+	if e := <-events.Events; !strings.Contains(e, o2operator.ReasonLeftInOpenObserve) {
 		t.Fatalf("a Warning names the folder left: %s", e)
 	}
 }

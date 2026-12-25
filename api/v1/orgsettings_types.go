@@ -16,7 +16,7 @@ type OpenObserveOrgSettingsSpec struct {
 	Org string `json:"org,omitempty"`
 
 	// ManagementPolicy is Enforce, which writes the set fields, or Observe, which only reads them and reports drift
-	// +kubebuilder:validation:Enum=Enforce;Observe
+	// +kubebuilder:validation:Enum=Enforce;Observe;DryRun
 	// +kubebuilder:default=Enforce
 	// +optional
 	ManagementPolicy string `json:"managementPolicy,omitempty"`
@@ -126,6 +126,10 @@ type OrgSingletonStatus struct {
 	// ObservedGeneration is the generation last synced
 	// +optional
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+
+	// PlannedChanges is what Enforce would write, set only while managementPolicy is DryRun
+	// +optional
+	PlannedChanges *PlannedChanges `json:"plannedChanges,omitempty"`
 }
 
 // +kubebuilder:object:root=true
@@ -192,6 +196,7 @@ func (in *OpenObserveOrgSettingsSpec) DeepCopyInto(out *OpenObserveOrgSettingsSp
 
 func (in *OrgSingletonStatus) DeepCopyInto(out *OrgSingletonStatus) {
 	*out = *in
+	out.PlannedChanges = in.PlannedChanges.DeepCopy()
 	out.Conditions = copyConditions(in.Conditions)
 	if in.Observed != nil {
 		out.Observed = in.Observed.DeepCopy()

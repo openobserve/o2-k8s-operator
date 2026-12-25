@@ -52,6 +52,11 @@ type OpenObserveStreamPatternAssociationSpec struct {
 	// +kubebuilder:default=false
 	// +optional
 	Adopt bool `json:"adopt,omitempty"`
+
+	// ManagementPolicy is Enforce, the default, which writes to OpenObserve, or DryRun, which writes nothing and records status.plannedChanges
+	// +kubebuilder:validation:Enum=Enforce;DryRun
+	// +optional
+	ManagementPolicy string `json:"managementPolicy,omitempty"`
 }
 
 // OpenObserveStreamPatternAssociationStatus defines the observed state of a stream pattern association
@@ -91,6 +96,10 @@ type OpenObserveStreamPatternAssociationStatus struct {
 	// ObservedGeneration is the generation last synced
 	// +optional
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+
+	// PlannedChanges is what Enforce would write, set only while managementPolicy is DryRun
+	// +optional
+	PlannedChanges *PlannedChanges `json:"plannedChanges,omitempty"`
 }
 
 // +kubebuilder:object:root=true
@@ -131,6 +140,7 @@ func (in *OpenObserveStreamPatternAssociationSpec) DeepCopy() *OpenObserveStream
 
 func (in *OpenObserveStreamPatternAssociationStatus) DeepCopyInto(out *OpenObserveStreamPatternAssociationStatus) {
 	*out = *in
+	out.PlannedChanges = in.PlannedChanges.DeepCopy()
 	out.Conditions = copyConditions(in.Conditions)
 	if in.LastSyncTime != nil {
 		out.LastSyncTime = in.LastSyncTime.DeepCopy()

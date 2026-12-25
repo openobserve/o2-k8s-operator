@@ -38,6 +38,9 @@ func (r *RoleReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 	if err := r.Get(ctx, req.NamespacedName, role); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
+	if handled, result, err := dryRunGate(ctx, r.Client, role, roleFinalizer, r.dryRunKind(role)); handled {
+		return result, err
+	}
 	if !role.DeletionTimestamp.IsZero() {
 		return r.finalize(ctx, role)
 	}
@@ -63,7 +66,7 @@ func (r *RoleReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 		return identityBlocked(ctx, r.Client, role, b)
 	}
 	if err != nil {
-		return ctrl.Result{}, identityFail(ctx, r.Client, role, "SyncFailed", err)
+		return ctrl.Result{}, identityFail(ctx, r.Client, role, o2operator.ReasonSyncFailed, err)
 	}
 	role.Status.ObservedGeneration = role.Generation
 	role.Status.LastSyncTime = &metav1.Time{Time: time.Now()}
@@ -85,17 +88,17 @@ func (r *RoleReconciler) write(ctx context.Context, role *o2operator.OpenObserve
 	if err != nil {
 		return "", err
 	}
-	action := "Updated"
+	action := o2operator.ReasonUpdated
 	switch {
 	case exists && role.Status.Organization == "" && !s.Adopt:
-		return "", &blocked{"RoleExists", fmt.Sprintf("a role named %q already exists; set spec.adopt: true to manage it", s.Name)}
+		return "", &blocked{o2operator.ReasonRoleExists, fmt.Sprintf("a role named %q already exists; set spec.adopt: true to manage it", s.Name)}
 	case exists && role.Status.Organization == "":
-		action = "Adopted"
+		action = o2operator.ReasonAdopted
 	case !exists:
 		if err := o2.CreateFGARole(ctx, org, s.Name); err != nil {
 			return "", err
 		}
-		action = "Created"
+		action = o2operator.ReasonCreated
 	}
 	role.Status.Organization = org
 	desired := make([]openobserve.FGAPermission, 0, len(s.Permissions))

@@ -50,6 +50,9 @@ func (r *DowntimeReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	if err := r.Get(ctx, req.NamespacedName, d); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
+	if handled, result, err := dryRunGate(ctx, r.Client, d, downtimeFinalizer, r.dryRunKind(d)); handled {
+		return result, err
+	}
 	if !d.DeletionTimestamp.IsZero() {
 		return r.finalize(ctx, d)
 	}
@@ -75,20 +78,20 @@ func (r *DowntimeReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 				readyCondition(&d.Status.Conditions, d.Generation, metav1.ConditionFalse, b.reason, b.msg)
 				return ctrl.Result{RequeueAfter: 5 * time.Minute}, r.Status().Update(ctx, d)
 			}
-			return ctrl.Result{}, r.fail(ctx, d, "SyncFailed", err)
+			return ctrl.Result{}, r.fail(ctx, d, o2operator.ReasonSyncFailed, err)
 		}
 	}
 	targets, err := r.targets(ctx, d, o2, org)
 	if err != nil {
-		return ctrl.Result{RequeueAfter: enterpriseRetry}, r.fail(ctx, d, "TargetNotReady", err)
+		return ctrl.Result{RequeueAfter: enterpriseRetry}, r.fail(ctx, d, o2operator.ReasonTargetNotReady, err)
 	}
 	folderID, err := resolveFolderID(o2, org, "downtimes", d.Spec.FolderName, d.Spec.FolderID)
 	if err != nil {
-		return ctrl.Result{}, r.fail(ctx, d, "FolderError", err)
+		return ctrl.Result{}, r.fail(ctx, d, o2operator.ReasonFolderError, err)
 	}
 	body, err := openobserve.DowntimeFromSpec(&d.Spec, folderID, targets)
 	if err != nil {
-		return ctrl.Result{}, r.fail(ctx, d, "InvalidSpec", err)
+		return ctrl.Result{}, r.fail(ctx, d, o2operator.ReasonInvalidSpec, err)
 	}
 
 	id, action, state, err := r.write(ctx, d, o2, org, body)
@@ -97,7 +100,7 @@ func (r *DowntimeReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		return ctrl.Result{RequeueAfter: 5 * time.Minute}, r.Status().Update(ctx, d)
 	}
 	if err != nil {
-		return ctrl.Result{}, r.fail(ctx, d, "SyncFailed", err)
+		return ctrl.Result{}, r.fail(ctx, d, o2operator.ReasonSyncFailed, err)
 	}
 	d.Status.DowntimeID, d.Status.Organization, d.Status.FolderID, d.Status.State = id, org, folderID, state
 	d.Status.ObservedGeneration = d.Generation
@@ -178,7 +181,7 @@ func (r *DowntimeReconciler) alertRefsCurrent(ctx context.Context, d *o2operator
 
 // write creates, adopts, moves or updates the downtime and returns its ID, the action taken and the server's status.
 func (r *DowntimeReconciler) write(ctx context.Context, d *o2operator.OpenObserveDowntime, o2 *openobserve.Client, org string, body *openobserve.Downtime) (string, string, string, error) {
-	id, action := d.Status.DowntimeID, "Updated"
+	id, action := d.Status.DowntimeID, o2operator.ReasonUpdated
 	if id == "" {
 		existing, err := o2.FindDowntimes(ctx, org, body.FolderID, body.Name)
 		if err != nil {
@@ -186,12 +189,12 @@ func (r *DowntimeReconciler) write(ctx context.Context, d *o2operator.OpenObserv
 		}
 		switch {
 		case len(existing) > 0 && !d.Spec.Adopt:
-			return "", "", "", &blocked{"DowntimeExists",
+			return "", "", "", &blocked{o2operator.ReasonDowntimeExists,
 				fmt.Sprintf("a downtime named %q already exists in the folder; set spec.adopt: true to manage it", body.Name)}
 		case len(existing) > 1:
 			return "", "", "", fmt.Errorf("%d downtimes are named %q in the folder; adopt needs exactly one", len(existing), body.Name)
 		case len(existing) == 1:
-			id, action = existing[0].ID, "Adopted"
+			id, action = existing[0].ID, o2operator.ReasonAdopted
 		}
 	}
 	var current *openobserve.Downtime
@@ -202,7 +205,7 @@ func (r *DowntimeReconciler) write(ctx context.Context, d *o2operator.OpenObserv
 		}
 		// The server deletes ended downtimes after its retention; creating one again would bring a finished window back.
 		if current == nil && openobserve.DowntimeFinished(d.Status.State) {
-			return id, "Finished", d.Status.State, nil
+			return id, o2operator.ReasonFinished, d.Status.State, nil
 		}
 	}
 	if current == nil {
@@ -214,15 +217,15 @@ func (r *DowntimeReconciler) write(ctx context.Context, d *o2operator.OpenObserv
 		if got, err := o2.GetDowntime(ctx, org, created); err == nil && got != nil {
 			state = got.Status
 		}
-		return created, "Created", state, nil
+		return created, o2operator.ReasonCreated, state, nil
 	}
 	// An ended or cancelled downtime is history; the server keeps it unchanged.
 	if openobserve.DowntimeFinished(current.Status) {
-		return id, "Finished", current.Status, nil
+		return id, o2operator.ReasonFinished, current.Status, nil
 	}
 	if err := o2.UpdateDowntime(ctx, org, current, body); err != nil {
 		if openobserve.IsDowntimeStarted(err) {
-			return "", "", "", &blocked{"DowntimeStarted", "the downtime has started, so OpenObserve lets only its end change; " +
+			return "", "", "", &blocked{o2operator.ReasonDowntimeStarted, "the downtime has started, so OpenObserve lets only its end change; " +
 				"delete and recreate the resource to change anything else: " + err.Error()}
 		}
 		return "", "", "", err
@@ -275,7 +278,7 @@ func (r *DowntimeReconciler) deleteDowntime(ctx context.Context, o2 *openobserve
 		}
 	}
 	if r.Recorder != nil {
-		r.Recorder.Event(d, "Warning", "DowntimeKept", msg)
+		r.Recorder.Event(d, "Warning", o2operator.ReasonDowntimeKept, msg)
 	}
 	log.FromContext(ctx).Info(msg)
 	return nil

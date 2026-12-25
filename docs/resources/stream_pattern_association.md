@@ -71,6 +71,7 @@ spec:
 | `spec.configRef.name` | string | yes |  |  | Name of the OpenObserveConfig resource. |
 | `spec.configRef.namespace` | string |  |  |  | Namespace of the OpenObserveConfig resource (defaults to the association's namespace; the Config must grant it). |
 | `spec.field` | string | yes |  |  | The stream field the pattern scans. Constraints: min length 1; max length 1024. |
+| `spec.managementPolicy` | string |  |  | `Enforce`, `DryRun` | Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges. |
 | `spec.org` | string |  |  |  | The organization of the stream; defaults to the Config's organization. Constraints: spec.org cannot be changed; create a new StreamPatternAssociation instead. |
 | `spec.patternId` | string |  |  |  | The OpenObserve ID of a pattern the operator does not manage. |
 | `spec.patternRef` | string |  |  |  | The name of a RegexPattern resource in the same namespace. |
@@ -95,5 +96,16 @@ spec:
 | `status.organization` | string |  |  |  | The organization identifier the stream lives in. |
 | `status.patternId` | string |  |  |  | The pattern the association last applied. |
 | `status.patternName` | string |  |  |  | The applied pattern's name, as the server reports it. |
+| `status.plannedChanges` | object |  |  |  | What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun. |
+| `status.plannedChanges.action` | string | yes |  | `Create`, `Update`, `NoChange`, `Unknown` | Create, Update, NoChange, or Unknown when the plan could not be computed in full. |
+| `status.plannedChanges.changes` | []object |  |  |  | The fields that would change, at most 100. |
+| `status.plannedChanges.changes[].desired` | string |  |  |  | The value the spec sets, as compact JSON cut to 256 characters; empty for a secret. |
+| `status.plannedChanges.changes[].path` | string | yes |  |  | Dotted field path. |
+| `status.plannedChanges.changes[].secret` | boolean |  |  |  | True when the values are credentials and are not shown. |
+| `status.plannedChanges.changes[].server` | string |  |  |  | The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret. |
+| `status.plannedChanges.computedAt` | string |  |  |  | When the plan was computed; a recheck that finds the same plan keeps this time. |
+| `status.plannedChanges.message` | string |  |  |  | Why the plan is incomplete, when it is. |
+| `status.plannedChanges.observedGeneration` | integer (int64) |  |  |  | Generation the plan was computed for. |
+| `status.plannedChanges.truncated` | boolean |  |  |  | True when changes or values were cut to fit. |
 | `status.streamName` | string |  |  |  | The stream the association was last written to. |
 | `status.streamType` | string |  |  |  | The type of that stream. |

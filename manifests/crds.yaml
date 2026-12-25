@@ -54,8 +54,9 @@ spec:
                   enum:
                     - "Enforce"
                     - "Observe"
+                    - "DryRun"
                   default: "Enforce"
-                  description: Enforce, which writes the config, or Observe, which only reads it and reports drift.
+                  description: Enforce, which writes the config; Observe only reads it and reports drift; DryRun does the same and also records the drift in status.plannedChanges.
                 enabled:
                   type: boolean
                   default: true
@@ -81,6 +82,54 @@ spec:
             status:
               type: object
               properties:
+                plannedChanges:
+                  type: object
+                  description: What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun.
+                  required:
+                    - action
+                  properties:
+                    action:
+                      type: string
+                      enum:
+                        - Create
+                        - Update
+                        - NoChange
+                        - Unknown
+                      description: Create, Update, NoChange, or Unknown when the plan could not be computed in full.
+                    changes:
+                      type: array
+                      description: The fields that would change, at most 100.
+                      items:
+                        type: object
+                        required:
+                          - path
+                        properties:
+                          path:
+                            type: string
+                            description: Dotted field path.
+                          server:
+                            type: string
+                            description: The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret.
+                          desired:
+                            type: string
+                            description: The value the spec sets, as compact JSON cut to 256 characters; empty for a secret.
+                          secret:
+                            type: boolean
+                            description: True when the values are credentials and are not shown.
+                    observedGeneration:
+                      type: integer
+                      format: int64
+                      description: Generation the plan was computed for.
+                    computedAt:
+                      type: string
+                      format: date-time
+                      description: When the plan was computed; a recheck that finds the same plan keeps this time.
+                    truncated:
+                      type: boolean
+                      description: True when changes or values were cut to fit.
+                    message:
+                      type: string
+                      description: Why the plan is incomplete, when it is.
                 conditions:
                   type: array
                   items:
@@ -183,6 +232,12 @@ spec:
                 - triggerCondition
                 - destinations
               properties:
+                managementPolicy:
+                  type: string
+                  enum:
+                    - Enforce
+                    - DryRun
+                  description: Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges.
                 configRef:
                   type: object
                   required:
@@ -503,6 +558,54 @@ spec:
             status:
               type: object
               properties:
+                plannedChanges:
+                  type: object
+                  description: What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun.
+                  required:
+                    - action
+                  properties:
+                    action:
+                      type: string
+                      enum:
+                        - Create
+                        - Update
+                        - NoChange
+                        - Unknown
+                      description: Create, Update, NoChange, or Unknown when the plan could not be computed in full.
+                    changes:
+                      type: array
+                      description: The fields that would change, at most 100.
+                      items:
+                        type: object
+                        required:
+                          - path
+                        properties:
+                          path:
+                            type: string
+                            description: Dotted field path.
+                          server:
+                            type: string
+                            description: The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret.
+                          desired:
+                            type: string
+                            description: The value the spec sets, as compact JSON cut to 256 characters; empty for a secret.
+                          secret:
+                            type: boolean
+                            description: True when the values are credentials and are not shown.
+                    observedGeneration:
+                      type: integer
+                      format: int64
+                      description: Generation the plan was computed for.
+                    computedAt:
+                      type: string
+                      format: date-time
+                      description: When the plan was computed; a recheck that finds the same plan keeps this time.
+                    truncated:
+                      type: boolean
+                      description: True when changes or values were cut to fit.
+                    message:
+                      type: string
+                      description: Why the plan is incomplete, when it is.
                 conditions:
                   type: array
                   items:
@@ -601,6 +704,12 @@ spec:
                 - body
                 - type
               properties:
+                managementPolicy:
+                  type: string
+                  enum:
+                    - Enforce
+                    - DryRun
+                  description: Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges.
                 configRef:
                   type: object
                   required:
@@ -648,6 +757,54 @@ spec:
             status:
               type: object
               properties:
+                plannedChanges:
+                  type: object
+                  description: What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun.
+                  required:
+                    - action
+                  properties:
+                    action:
+                      type: string
+                      enum:
+                        - Create
+                        - Update
+                        - NoChange
+                        - Unknown
+                      description: Create, Update, NoChange, or Unknown when the plan could not be computed in full.
+                    changes:
+                      type: array
+                      description: The fields that would change, at most 100.
+                      items:
+                        type: object
+                        required:
+                          - path
+                        properties:
+                          path:
+                            type: string
+                            description: Dotted field path.
+                          server:
+                            type: string
+                            description: The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret.
+                          desired:
+                            type: string
+                            description: The value the spec sets, as compact JSON cut to 256 characters; empty for a secret.
+                          secret:
+                            type: boolean
+                            description: True when the values are credentials and are not shown.
+                    observedGeneration:
+                      type: integer
+                      format: int64
+                      description: Generation the plan was computed for.
+                    computedAt:
+                      type: string
+                      format: date-time
+                      description: When the plan was computed; a recheck that finds the same plan keeps this time.
+                    truncated:
+                      type: boolean
+                      description: True when changes or values were cut to fit.
+                    message:
+                      type: string
+                      description: Why the plan is incomplete, when it is.
                 conditions:
                   type: array
                   items:
@@ -737,6 +894,12 @@ spec:
                 - detectionWindowSeconds
                 - enabled
               properties:
+                managementPolicy:
+                  type: string
+                  enum:
+                    - Enforce
+                    - DryRun
+                  description: Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges.
                 configRef:
                   type: object
                   required:
@@ -916,6 +1079,54 @@ spec:
             status:
               type: object
               properties:
+                plannedChanges:
+                  type: object
+                  description: What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun.
+                  required:
+                    - action
+                  properties:
+                    action:
+                      type: string
+                      enum:
+                        - Create
+                        - Update
+                        - NoChange
+                        - Unknown
+                      description: Create, Update, NoChange, or Unknown when the plan could not be computed in full.
+                    changes:
+                      type: array
+                      description: The fields that would change, at most 100.
+                      items:
+                        type: object
+                        required:
+                          - path
+                        properties:
+                          path:
+                            type: string
+                            description: Dotted field path.
+                          server:
+                            type: string
+                            description: The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret.
+                          desired:
+                            type: string
+                            description: The value the spec sets, as compact JSON cut to 256 characters; empty for a secret.
+                          secret:
+                            type: boolean
+                            description: True when the values are credentials and are not shown.
+                    observedGeneration:
+                      type: integer
+                      format: int64
+                      description: Generation the plan was computed for.
+                    computedAt:
+                      type: string
+                      format: date-time
+                      description: When the plan was computed; a recheck that finds the same plan keeps this time.
+                    truncated:
+                      type: boolean
+                      description: True when changes or values were cut to fit.
+                    message:
+                      type: string
+                      description: Why the plan is incomplete, when it is.
                 conditions:
                   type: array
                   items:
@@ -1031,6 +1242,12 @@ spec:
                 - expression
                 - children
               properties:
+                managementPolicy:
+                  type: string
+                  enum:
+                    - Enforce
+                    - DryRun
+                  description: Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges.
                 configRef:
                   type: object
                   required:
@@ -1145,6 +1362,54 @@ spec:
             status:
               type: object
               properties:
+                plannedChanges:
+                  type: object
+                  description: What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun.
+                  required:
+                    - action
+                  properties:
+                    action:
+                      type: string
+                      enum:
+                        - Create
+                        - Update
+                        - NoChange
+                        - Unknown
+                      description: Create, Update, NoChange, or Unknown when the plan could not be computed in full.
+                    changes:
+                      type: array
+                      description: The fields that would change, at most 100.
+                      items:
+                        type: object
+                        required:
+                          - path
+                        properties:
+                          path:
+                            type: string
+                            description: Dotted field path.
+                          server:
+                            type: string
+                            description: The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret.
+                          desired:
+                            type: string
+                            description: The value the spec sets, as compact JSON cut to 256 characters; empty for a secret.
+                          secret:
+                            type: boolean
+                            description: True when the values are credentials and are not shown.
+                    observedGeneration:
+                      type: integer
+                      format: int64
+                      description: Generation the plan was computed for.
+                    computedAt:
+                      type: string
+                      format: date-time
+                      description: When the plan was computed; a recheck that finds the same plan keeps this time.
+                    truncated:
+                      type: boolean
+                      description: True when changes or values were cut to fit.
+                    message:
+                      type: string
+                      description: Why the plan is incomplete, when it is.
                 conditions:
                   type: array
                   description: Ready and Synced report the last sync; Validated reports the server's verdict on the expression, including advisory warnings such as child_disabled.
@@ -1260,6 +1525,12 @@ spec:
                 - organization
                 - credentialsSecretRef
               properties:
+                managementPolicy:
+                  type: string
+                  enum:
+                    - Enforce
+                    - DryRun
+                  description: Enforce (the default when unset) or DryRun. A Config writes nothing to OpenObserve, so DryRun only records status.plannedChanges with action NoChange; resources that use the Config follow their own managementPolicy.
                 endpoint:
                   type: string
                   description: OpenObserve API endpoint URL, without a user name or password; credentials belong in credentialsSecretRef
@@ -1298,6 +1569,54 @@ spec:
             status:
               type: object
               properties:
+                plannedChanges:
+                  type: object
+                  description: What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun.
+                  required:
+                    - action
+                  properties:
+                    action:
+                      type: string
+                      enum:
+                        - Create
+                        - Update
+                        - NoChange
+                        - Unknown
+                      description: Create, Update, NoChange, or Unknown when the plan could not be computed in full.
+                    changes:
+                      type: array
+                      description: The fields that would change, at most 100.
+                      items:
+                        type: object
+                        required:
+                          - path
+                        properties:
+                          path:
+                            type: string
+                            description: Dotted field path.
+                          server:
+                            type: string
+                            description: The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret.
+                          desired:
+                            type: string
+                            description: The value the spec sets, as compact JSON cut to 256 characters; empty for a secret.
+                          secret:
+                            type: boolean
+                            description: True when the values are credentials and are not shown.
+                    observedGeneration:
+                      type: integer
+                      format: int64
+                      description: Generation the plan was computed for.
+                    computedAt:
+                      type: string
+                      format: date-time
+                      description: When the plan was computed; a recheck that finds the same plan keeps this time.
+                    truncated:
+                      type: boolean
+                      description: True when changes or values were cut to fit.
+                    message:
+                      type: string
+                      description: Why the plan is incomplete, when it is.
                 conditions:
                   type: array
                   items:
@@ -1374,6 +1693,12 @@ spec:
                 - title
                 - dashboard
               properties:
+                managementPolicy:
+                  type: string
+                  enum:
+                    - Enforce
+                    - DryRun
+                  description: Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges.
                 configRef:
                   type: object
                   required:
@@ -1405,6 +1730,54 @@ spec:
             status:
               type: object
               properties:
+                plannedChanges:
+                  type: object
+                  description: What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun.
+                  required:
+                    - action
+                  properties:
+                    action:
+                      type: string
+                      enum:
+                        - Create
+                        - Update
+                        - NoChange
+                        - Unknown
+                      description: Create, Update, NoChange, or Unknown when the plan could not be computed in full.
+                    changes:
+                      type: array
+                      description: The fields that would change, at most 100.
+                      items:
+                        type: object
+                        required:
+                          - path
+                        properties:
+                          path:
+                            type: string
+                            description: Dotted field path.
+                          server:
+                            type: string
+                            description: The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret.
+                          desired:
+                            type: string
+                            description: The value the spec sets, as compact JSON cut to 256 characters; empty for a secret.
+                          secret:
+                            type: boolean
+                            description: True when the values are credentials and are not shown.
+                    observedGeneration:
+                      type: integer
+                      format: int64
+                      description: Generation the plan was computed for.
+                    computedAt:
+                      type: string
+                      format: date-time
+                      description: When the plan was computed; a recheck that finds the same plan keeps this time.
+                    truncated:
+                      type: boolean
+                      description: True when changes or values were cut to fit.
+                    message:
+                      type: string
+                      description: Why the plan is incomplete, when it is.
                 conditions:
                   type: array
                   items:
@@ -1503,6 +1876,12 @@ spec:
                 - name
                 - type
               properties:
+                managementPolicy:
+                  type: string
+                  enum:
+                    - Enforce
+                    - DryRun
+                  description: Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges.
                 configRef:
                   type: object
                   required:
@@ -1632,6 +2011,54 @@ spec:
             status:
               type: object
               properties:
+                plannedChanges:
+                  type: object
+                  description: What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun.
+                  required:
+                    - action
+                  properties:
+                    action:
+                      type: string
+                      enum:
+                        - Create
+                        - Update
+                        - NoChange
+                        - Unknown
+                      description: Create, Update, NoChange, or Unknown when the plan could not be computed in full.
+                    changes:
+                      type: array
+                      description: The fields that would change, at most 100.
+                      items:
+                        type: object
+                        required:
+                          - path
+                        properties:
+                          path:
+                            type: string
+                            description: Dotted field path.
+                          server:
+                            type: string
+                            description: The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret.
+                          desired:
+                            type: string
+                            description: The value the spec sets, as compact JSON cut to 256 characters; empty for a secret.
+                          secret:
+                            type: boolean
+                            description: True when the values are credentials and are not shown.
+                    observedGeneration:
+                      type: integer
+                      format: int64
+                      description: Generation the plan was computed for.
+                    computedAt:
+                      type: string
+                      format: date-time
+                      description: When the plan was computed; a recheck that finds the same plan keeps this time.
+                    truncated:
+                      type: boolean
+                      description: True when changes or values were cut to fit.
+                    message:
+                      type: string
+                      description: Why the plan is incomplete, when it is.
                 conditions:
                   type: array
                   items:
@@ -1726,6 +2153,12 @@ spec:
                 - targets
                 - schedule
               properties:
+                managementPolicy:
+                  type: string
+                  enum:
+                    - Enforce
+                    - DryRun
+                  description: Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges.
                 configRef:
                   type: object
                   required:
@@ -1900,6 +2333,54 @@ spec:
             status:
               type: object
               properties:
+                plannedChanges:
+                  type: object
+                  description: What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun.
+                  required:
+                    - action
+                  properties:
+                    action:
+                      type: string
+                      enum:
+                        - Create
+                        - Update
+                        - NoChange
+                        - Unknown
+                      description: Create, Update, NoChange, or Unknown when the plan could not be computed in full.
+                    changes:
+                      type: array
+                      description: The fields that would change, at most 100.
+                      items:
+                        type: object
+                        required:
+                          - path
+                        properties:
+                          path:
+                            type: string
+                            description: Dotted field path.
+                          server:
+                            type: string
+                            description: The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret.
+                          desired:
+                            type: string
+                            description: The value the spec sets, as compact JSON cut to 256 characters; empty for a secret.
+                          secret:
+                            type: boolean
+                            description: True when the values are credentials and are not shown.
+                    observedGeneration:
+                      type: integer
+                      format: int64
+                      description: Generation the plan was computed for.
+                    computedAt:
+                      type: string
+                      format: date-time
+                      description: When the plan was computed; a recheck that finds the same plan keeps this time.
+                    truncated:
+                      type: boolean
+                      description: True when changes or values were cut to fit.
+                    message:
+                      type: string
+                      description: Why the plan is incomplete, when it is.
                 conditions:
                   type: array
                   items:
@@ -2005,6 +2486,12 @@ spec:
                 - configRef
                 - yaml
               properties:
+                managementPolicy:
+                  type: string
+                  enum:
+                    - Enforce
+                    - DryRun
+                  description: Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges.
                 configRef:
                   type: object
                   required:
@@ -2052,6 +2539,54 @@ spec:
             status:
               type: object
               properties:
+                plannedChanges:
+                  type: object
+                  description: What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun.
+                  required:
+                    - action
+                  properties:
+                    action:
+                      type: string
+                      enum:
+                        - Create
+                        - Update
+                        - NoChange
+                        - Unknown
+                      description: Create, Update, NoChange, or Unknown when the plan could not be computed in full.
+                    changes:
+                      type: array
+                      description: The fields that would change, at most 100.
+                      items:
+                        type: object
+                        required:
+                          - path
+                        properties:
+                          path:
+                            type: string
+                            description: Dotted field path.
+                          server:
+                            type: string
+                            description: The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret.
+                          desired:
+                            type: string
+                            description: The value the spec sets, as compact JSON cut to 256 characters; empty for a secret.
+                          secret:
+                            type: boolean
+                            description: True when the values are credentials and are not shown.
+                    observedGeneration:
+                      type: integer
+                      format: int64
+                      description: Generation the plan was computed for.
+                    computedAt:
+                      type: string
+                      format: date-time
+                      description: When the plan was computed; a recheck that finds the same plan keeps this time.
+                    truncated:
+                      type: boolean
+                      description: True when changes or values were cut to fit.
+                    message:
+                      type: string
+                      description: Why the plan is incomplete, when it is.
                 conditions:
                   type: array
                   items:
@@ -2148,6 +2683,12 @@ spec:
                 - configRef
                 - name
               properties:
+                managementPolicy:
+                  type: string
+                  enum:
+                    - Enforce
+                    - DryRun
+                  description: Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges.
                 configRef:
                   type: object
                   required:
@@ -2249,6 +2790,54 @@ spec:
             status:
               type: object
               properties:
+                plannedChanges:
+                  type: object
+                  description: What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun.
+                  required:
+                    - action
+                  properties:
+                    action:
+                      type: string
+                      enum:
+                        - Create
+                        - Update
+                        - NoChange
+                        - Unknown
+                      description: Create, Update, NoChange, or Unknown when the plan could not be computed in full.
+                    changes:
+                      type: array
+                      description: The fields that would change, at most 100.
+                      items:
+                        type: object
+                        required:
+                          - path
+                        properties:
+                          path:
+                            type: string
+                            description: Dotted field path.
+                          server:
+                            type: string
+                            description: The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret.
+                          desired:
+                            type: string
+                            description: The value the spec sets, as compact JSON cut to 256 characters; empty for a secret.
+                          secret:
+                            type: boolean
+                            description: True when the values are credentials and are not shown.
+                    observedGeneration:
+                      type: integer
+                      format: int64
+                      description: Generation the plan was computed for.
+                    computedAt:
+                      type: string
+                      format: date-time
+                      description: When the plan was computed; a recheck that finds the same plan keeps this time.
+                    truncated:
+                      type: boolean
+                      description: True when changes or values were cut to fit.
+                    message:
+                      type: string
+                      description: Why the plan is incomplete, when it is.
                 conditions:
                   type: array
                   items:
@@ -2373,8 +2962,9 @@ spec:
                   enum:
                     - "Enforce"
                     - "Observe"
+                    - "DryRun"
                   default: "Enforce"
-                  description: Enforce, which writes the settings, or Observe, which only reads them and reports drift.
+                  description: Enforce, which writes the settings; Observe only reads them and reports drift; DryRun does the same and also records the drift in status.plannedChanges.
                 targetCollectorVersion:
                   type: string
                   pattern: '^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$'
@@ -2451,6 +3041,54 @@ spec:
             status:
               type: object
               properties:
+                plannedChanges:
+                  type: object
+                  description: What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun.
+                  required:
+                    - action
+                  properties:
+                    action:
+                      type: string
+                      enum:
+                        - Create
+                        - Update
+                        - NoChange
+                        - Unknown
+                      description: Create, Update, NoChange, or Unknown when the plan could not be computed in full.
+                    changes:
+                      type: array
+                      description: The fields that would change, at most 100.
+                      items:
+                        type: object
+                        required:
+                          - path
+                        properties:
+                          path:
+                            type: string
+                            description: Dotted field path.
+                          server:
+                            type: string
+                            description: The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret.
+                          desired:
+                            type: string
+                            description: The value the spec sets, as compact JSON cut to 256 characters; empty for a secret.
+                          secret:
+                            type: boolean
+                            description: True when the values are credentials and are not shown.
+                    observedGeneration:
+                      type: integer
+                      format: int64
+                      description: Generation the plan was computed for.
+                    computedAt:
+                      type: string
+                      format: date-time
+                      description: When the plan was computed; a recheck that finds the same plan keeps this time.
+                    truncated:
+                      type: boolean
+                      description: True when changes or values were cut to fit.
+                    message:
+                      type: string
+                      description: Why the plan is incomplete, when it is.
                 conditions:
                   type: array
                   items:
@@ -2552,6 +3190,12 @@ spec:
                 - name
                 - tokenSecretRef
               properties:
+                managementPolicy:
+                  type: string
+                  enum:
+                    - Enforce
+                    - DryRun
+                  description: Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges.
                 configRef:
                   type: object
                   required:
@@ -2617,6 +3261,54 @@ spec:
             status:
               type: object
               properties:
+                plannedChanges:
+                  type: object
+                  description: What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun.
+                  required:
+                    - action
+                  properties:
+                    action:
+                      type: string
+                      enum:
+                        - Create
+                        - Update
+                        - NoChange
+                        - Unknown
+                      description: Create, Update, NoChange, or Unknown when the plan could not be computed in full.
+                    changes:
+                      type: array
+                      description: The fields that would change, at most 100.
+                      items:
+                        type: object
+                        required:
+                          - path
+                        properties:
+                          path:
+                            type: string
+                            description: Dotted field path.
+                          server:
+                            type: string
+                            description: The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret.
+                          desired:
+                            type: string
+                            description: The value the spec sets, as compact JSON cut to 256 characters; empty for a secret.
+                          secret:
+                            type: boolean
+                            description: True when the values are credentials and are not shown.
+                    observedGeneration:
+                      type: integer
+                      format: int64
+                      description: Generation the plan was computed for.
+                    computedAt:
+                      type: string
+                      format: date-time
+                      description: When the plan was computed; a recheck that finds the same plan keeps this time.
+                    truncated:
+                      type: boolean
+                      description: True when changes or values were cut to fit.
+                    message:
+                      type: string
+                      description: Why the plan is incomplete, when it is.
                 conditions:
                   type: array
                   items:
@@ -2729,6 +3421,12 @@ spec:
                 - type
                 - name
               properties:
+                managementPolicy:
+                  type: string
+                  enum:
+                    - Enforce
+                    - DryRun
+                  description: Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges.
                 configRef:
                   type: object
                   required:
@@ -2775,6 +3473,54 @@ spec:
             status:
               type: object
               properties:
+                plannedChanges:
+                  type: object
+                  description: What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun.
+                  required:
+                    - action
+                  properties:
+                    action:
+                      type: string
+                      enum:
+                        - Create
+                        - Update
+                        - NoChange
+                        - Unknown
+                      description: Create, Update, NoChange, or Unknown when the plan could not be computed in full.
+                    changes:
+                      type: array
+                      description: The fields that would change, at most 100.
+                      items:
+                        type: object
+                        required:
+                          - path
+                        properties:
+                          path:
+                            type: string
+                            description: Dotted field path.
+                          server:
+                            type: string
+                            description: The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret.
+                          desired:
+                            type: string
+                            description: The value the spec sets, as compact JSON cut to 256 characters; empty for a secret.
+                          secret:
+                            type: boolean
+                            description: True when the values are credentials and are not shown.
+                    observedGeneration:
+                      type: integer
+                      format: int64
+                      description: Generation the plan was computed for.
+                    computedAt:
+                      type: string
+                      format: date-time
+                      description: When the plan was computed; a recheck that finds the same plan keeps this time.
+                    truncated:
+                      type: boolean
+                      description: True when changes or values were cut to fit.
+                    message:
+                      type: string
+                      description: Why the plan is incomplete, when it is.
                 conditions:
                   type: array
                   items:
@@ -2863,6 +3609,12 @@ spec:
                 - name
                 - function
               properties:
+                managementPolicy:
+                  type: string
+                  enum:
+                    - Enforce
+                    - DryRun
+                  description: Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges.
                 configRef:
                   type: object
                   required:
@@ -2919,6 +3671,54 @@ spec:
             status:
               type: object
               properties:
+                plannedChanges:
+                  type: object
+                  description: What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun.
+                  required:
+                    - action
+                  properties:
+                    action:
+                      type: string
+                      enum:
+                        - Create
+                        - Update
+                        - NoChange
+                        - Unknown
+                      description: Create, Update, NoChange, or Unknown when the plan could not be computed in full.
+                    changes:
+                      type: array
+                      description: The fields that would change, at most 100.
+                      items:
+                        type: object
+                        required:
+                          - path
+                        properties:
+                          path:
+                            type: string
+                            description: Dotted field path.
+                          server:
+                            type: string
+                            description: The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret.
+                          desired:
+                            type: string
+                            description: The value the spec sets, as compact JSON cut to 256 characters; empty for a secret.
+                          secret:
+                            type: boolean
+                            description: True when the values are credentials and are not shown.
+                    observedGeneration:
+                      type: integer
+                      format: int64
+                      description: Generation the plan was computed for.
+                    computedAt:
+                      type: string
+                      format: date-time
+                      description: When the plan was computed; a recheck that finds the same plan keeps this time.
+                    truncated:
+                      type: boolean
+                      description: True when changes or values were cut to fit.
+                    message:
+                      type: string
+                      description: Why the plan is incomplete, when it is.
                 conditions:
                   type: array
                   items:
@@ -3053,6 +3853,12 @@ spec:
                 - configRef
                 - name
               properties:
+                managementPolicy:
+                  type: string
+                  enum:
+                    - Enforce
+                    - DryRun
+                  description: Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges.
                 configRef:
                   type: object
                   required:
@@ -3131,6 +3937,54 @@ spec:
             status:
               type: object
               properties:
+                plannedChanges:
+                  type: object
+                  description: What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun.
+                  required:
+                    - action
+                  properties:
+                    action:
+                      type: string
+                      enum:
+                        - Create
+                        - Update
+                        - NoChange
+                        - Unknown
+                      description: Create, Update, NoChange, or Unknown when the plan could not be computed in full.
+                    changes:
+                      type: array
+                      description: The fields that would change, at most 100.
+                      items:
+                        type: object
+                        required:
+                          - path
+                        properties:
+                          path:
+                            type: string
+                            description: Dotted field path.
+                          server:
+                            type: string
+                            description: The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret.
+                          desired:
+                            type: string
+                            description: The value the spec sets, as compact JSON cut to 256 characters; empty for a secret.
+                          secret:
+                            type: boolean
+                            description: True when the values are credentials and are not shown.
+                    observedGeneration:
+                      type: integer
+                      format: int64
+                      description: Generation the plan was computed for.
+                    computedAt:
+                      type: string
+                      format: date-time
+                      description: When the plan was computed; a recheck that finds the same plan keeps this time.
+                    truncated:
+                      type: boolean
+                      description: True when changes or values were cut to fit.
+                    message:
+                      type: string
+                      description: Why the plan is incomplete, when it is.
                 conditions:
                   type: array
                   items:
@@ -3235,6 +4089,12 @@ spec:
                 - configRef
                 - name
               properties:
+                managementPolicy:
+                  type: string
+                  enum:
+                    - Enforce
+                    - DryRun
+                  description: Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges.
                 configRef:
                   type: object
                   required:
@@ -3293,6 +4153,54 @@ spec:
             status:
               type: object
               properties:
+                plannedChanges:
+                  type: object
+                  description: What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun.
+                  required:
+                    - action
+                  properties:
+                    action:
+                      type: string
+                      enum:
+                        - Create
+                        - Update
+                        - NoChange
+                        - Unknown
+                      description: Create, Update, NoChange, or Unknown when the plan could not be computed in full.
+                    changes:
+                      type: array
+                      description: The fields that would change, at most 100.
+                      items:
+                        type: object
+                        required:
+                          - path
+                        properties:
+                          path:
+                            type: string
+                            description: Dotted field path.
+                          server:
+                            type: string
+                            description: The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret.
+                          desired:
+                            type: string
+                            description: The value the spec sets, as compact JSON cut to 256 characters; empty for a secret.
+                          secret:
+                            type: boolean
+                            description: True when the values are credentials and are not shown.
+                    observedGeneration:
+                      type: integer
+                      format: int64
+                      description: Generation the plan was computed for.
+                    computedAt:
+                      type: string
+                      format: date-time
+                      description: When the plan was computed; a recheck that finds the same plan keeps this time.
+                    truncated:
+                      type: boolean
+                      description: True when changes or values were cut to fit.
+                    message:
+                      type: string
+                      description: Why the plan is incomplete, when it is.
                 conditions:
                   type: array
                   items:
@@ -3388,6 +4296,12 @@ spec:
                 - configRef
                 - dimensions
               properties:
+                managementPolicy:
+                  type: string
+                  enum:
+                    - Enforce
+                    - DryRun
+                  description: Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges.
                 configRef:
                   type: object
                   required:
@@ -3425,6 +4339,54 @@ spec:
             status:
               type: object
               properties:
+                plannedChanges:
+                  type: object
+                  description: What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun.
+                  required:
+                    - action
+                  properties:
+                    action:
+                      type: string
+                      enum:
+                        - Create
+                        - Update
+                        - NoChange
+                        - Unknown
+                      description: Create, Update, NoChange, or Unknown when the plan could not be computed in full.
+                    changes:
+                      type: array
+                      description: The fields that would change, at most 100.
+                      items:
+                        type: object
+                        required:
+                          - path
+                        properties:
+                          path:
+                            type: string
+                            description: Dotted field path.
+                          server:
+                            type: string
+                            description: The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret.
+                          desired:
+                            type: string
+                            description: The value the spec sets, as compact JSON cut to 256 characters; empty for a secret.
+                          secret:
+                            type: boolean
+                            description: True when the values are credentials and are not shown.
+                    observedGeneration:
+                      type: integer
+                      format: int64
+                      description: Generation the plan was computed for.
+                    computedAt:
+                      type: string
+                      format: date-time
+                      description: When the plan was computed; a recheck that finds the same plan keeps this time.
+                    truncated:
+                      type: boolean
+                      description: True when changes or values were cut to fit.
+                    message:
+                      type: string
+                      description: Why the plan is incomplete, when it is.
                 conditions:
                   type: array
                   items:
@@ -3539,8 +4501,9 @@ spec:
                   enum:
                     - "Enforce"
                     - "Observe"
+                    - "DryRun"
                   default: "Enforce"
-                  description: Enforce, which sets the default team, or Observe, which only reads it and reports drift.
+                  description: Enforce, which sets the default team; Observe only reads it and reports drift; DryRun does the same and also records the drift in status.plannedChanges.
                 defaultTeamRef:
                   type: string
                   description: The name of an OncallTeam in the same namespace, resolved to its team ID.
@@ -3553,6 +4516,54 @@ spec:
             status:
               type: object
               properties:
+                plannedChanges:
+                  type: object
+                  description: What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun.
+                  required:
+                    - action
+                  properties:
+                    action:
+                      type: string
+                      enum:
+                        - Create
+                        - Update
+                        - NoChange
+                        - Unknown
+                      description: Create, Update, NoChange, or Unknown when the plan could not be computed in full.
+                    changes:
+                      type: array
+                      description: The fields that would change, at most 100.
+                      items:
+                        type: object
+                        required:
+                          - path
+                        properties:
+                          path:
+                            type: string
+                            description: Dotted field path.
+                          server:
+                            type: string
+                            description: The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret.
+                          desired:
+                            type: string
+                            description: The value the spec sets, as compact JSON cut to 256 characters; empty for a secret.
+                          secret:
+                            type: boolean
+                            description: True when the values are credentials and are not shown.
+                    observedGeneration:
+                      type: integer
+                      format: int64
+                      description: Generation the plan was computed for.
+                    computedAt:
+                      type: string
+                      format: date-time
+                      description: When the plan was computed; a recheck that finds the same plan keeps this time.
+                    truncated:
+                      type: boolean
+                      description: True when changes or values were cut to fit.
+                    message:
+                      type: string
+                      description: Why the plan is incomplete, when it is.
                 conditions:
                   type: array
                   items:
@@ -3653,6 +4664,12 @@ spec:
                 - configRef
                 - name
               properties:
+                managementPolicy:
+                  type: string
+                  enum:
+                    - Enforce
+                    - DryRun
+                  description: Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges.
                 configRef:
                   type: object
                   required:
@@ -3965,6 +4982,54 @@ spec:
             status:
               type: object
               properties:
+                plannedChanges:
+                  type: object
+                  description: What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun.
+                  required:
+                    - action
+                  properties:
+                    action:
+                      type: string
+                      enum:
+                        - Create
+                        - Update
+                        - NoChange
+                        - Unknown
+                      description: Create, Update, NoChange, or Unknown when the plan could not be computed in full.
+                    changes:
+                      type: array
+                      description: The fields that would change, at most 100.
+                      items:
+                        type: object
+                        required:
+                          - path
+                        properties:
+                          path:
+                            type: string
+                            description: Dotted field path.
+                          server:
+                            type: string
+                            description: The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret.
+                          desired:
+                            type: string
+                            description: The value the spec sets, as compact JSON cut to 256 characters; empty for a secret.
+                          secret:
+                            type: boolean
+                            description: True when the values are credentials and are not shown.
+                    observedGeneration:
+                      type: integer
+                      format: int64
+                      description: Generation the plan was computed for.
+                    computedAt:
+                      type: string
+                      format: date-time
+                      description: When the plan was computed; a recheck that finds the same plan keeps this time.
+                    truncated:
+                      type: boolean
+                      description: True when changes or values were cut to fit.
+                    message:
+                      type: string
+                      description: Why the plan is incomplete, when it is.
                 conditions:
                   type: array
                   items:
@@ -4066,6 +5131,12 @@ spec:
                 - configRef
                 - name
               properties:
+                managementPolicy:
+                  type: string
+                  enum:
+                    - Enforce
+                    - DryRun
+                  description: Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges.
                 configRef:
                   type: object
                   required:
@@ -4115,6 +5186,54 @@ spec:
             status:
               type: object
               properties:
+                plannedChanges:
+                  type: object
+                  description: What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun.
+                  required:
+                    - action
+                  properties:
+                    action:
+                      type: string
+                      enum:
+                        - Create
+                        - Update
+                        - NoChange
+                        - Unknown
+                      description: Create, Update, NoChange, or Unknown when the plan could not be computed in full.
+                    changes:
+                      type: array
+                      description: The fields that would change, at most 100.
+                      items:
+                        type: object
+                        required:
+                          - path
+                        properties:
+                          path:
+                            type: string
+                            description: Dotted field path.
+                          server:
+                            type: string
+                            description: The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret.
+                          desired:
+                            type: string
+                            description: The value the spec sets, as compact JSON cut to 256 characters; empty for a secret.
+                          secret:
+                            type: boolean
+                            description: True when the values are credentials and are not shown.
+                    observedGeneration:
+                      type: integer
+                      format: int64
+                      description: Generation the plan was computed for.
+                    computedAt:
+                      type: string
+                      format: date-time
+                      description: When the plan was computed; a recheck that finds the same plan keeps this time.
+                    truncated:
+                      type: boolean
+                      description: True when changes or values were cut to fit.
+                    message:
+                      type: string
+                      description: Why the plan is incomplete, when it is.
                 conditions:
                   type: array
                   items:
@@ -4203,6 +5322,12 @@ spec:
                 - configRef
                 - name
               properties:
+                managementPolicy:
+                  type: string
+                  enum:
+                    - Enforce
+                    - DryRun
+                  description: Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges.
                 configRef:
                   type: object
                   required:
@@ -4265,6 +5390,54 @@ spec:
             status:
               type: object
               properties:
+                plannedChanges:
+                  type: object
+                  description: What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun.
+                  required:
+                    - action
+                  properties:
+                    action:
+                      type: string
+                      enum:
+                        - Create
+                        - Update
+                        - NoChange
+                        - Unknown
+                      description: Create, Update, NoChange, or Unknown when the plan could not be computed in full.
+                    changes:
+                      type: array
+                      description: The fields that would change, at most 100.
+                      items:
+                        type: object
+                        required:
+                          - path
+                        properties:
+                          path:
+                            type: string
+                            description: Dotted field path.
+                          server:
+                            type: string
+                            description: The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret.
+                          desired:
+                            type: string
+                            description: The value the spec sets, as compact JSON cut to 256 characters; empty for a secret.
+                          secret:
+                            type: boolean
+                            description: True when the values are credentials and are not shown.
+                    observedGeneration:
+                      type: integer
+                      format: int64
+                      description: Generation the plan was computed for.
+                    computedAt:
+                      type: string
+                      format: date-time
+                      description: When the plan was computed; a recheck that finds the same plan keeps this time.
+                    truncated:
+                      type: boolean
+                      description: True when changes or values were cut to fit.
+                    message:
+                      type: string
+                      description: Why the plan is incomplete, when it is.
                 conditions:
                   type: array
                   items:
@@ -4354,6 +5527,12 @@ spec:
                 - configRef
                 - email
               properties:
+                managementPolicy:
+                  type: string
+                  enum:
+                    - Enforce
+                    - DryRun
+                  description: Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges.
                 configRef:
                   type: object
                   required:
@@ -4418,6 +5597,54 @@ spec:
             status:
               type: object
               properties:
+                plannedChanges:
+                  type: object
+                  description: What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun.
+                  required:
+                    - action
+                  properties:
+                    action:
+                      type: string
+                      enum:
+                        - Create
+                        - Update
+                        - NoChange
+                        - Unknown
+                      description: Create, Update, NoChange, or Unknown when the plan could not be computed in full.
+                    changes:
+                      type: array
+                      description: The fields that would change, at most 100.
+                      items:
+                        type: object
+                        required:
+                          - path
+                        properties:
+                          path:
+                            type: string
+                            description: Dotted field path.
+                          server:
+                            type: string
+                            description: The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret.
+                          desired:
+                            type: string
+                            description: The value the spec sets, as compact JSON cut to 256 characters; empty for a secret.
+                          secret:
+                            type: boolean
+                            description: True when the values are credentials and are not shown.
+                    observedGeneration:
+                      type: integer
+                      format: int64
+                      description: Generation the plan was computed for.
+                    computedAt:
+                      type: string
+                      format: date-time
+                      description: When the plan was computed; a recheck that finds the same plan keeps this time.
+                    truncated:
+                      type: boolean
+                      description: True when changes or values were cut to fit.
+                    message:
+                      type: string
+                      description: Why the plan is incomplete, when it is.
                 conditions:
                   type: array
                   items:
@@ -4533,8 +5760,9 @@ spec:
                   enum:
                     - "Enforce"
                     - "Observe"
+                    - "DryRun"
                   default: "Enforce"
-                  description: Enforce, which writes the set fields, or Observe, which only reads them and reports drift.
+                  description: Enforce, which writes the set fields; Observe only reads them and reports drift; DryRun does the same and also records the drift in status.plannedChanges.
                 scrapeInterval:
                   type: integer
                   format: int64
@@ -4605,6 +5833,54 @@ spec:
             status:
               type: object
               properties:
+                plannedChanges:
+                  type: object
+                  description: What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun.
+                  required:
+                    - action
+                  properties:
+                    action:
+                      type: string
+                      enum:
+                        - Create
+                        - Update
+                        - NoChange
+                        - Unknown
+                      description: Create, Update, NoChange, or Unknown when the plan could not be computed in full.
+                    changes:
+                      type: array
+                      description: The fields that would change, at most 100.
+                      items:
+                        type: object
+                        required:
+                          - path
+                        properties:
+                          path:
+                            type: string
+                            description: Dotted field path.
+                          server:
+                            type: string
+                            description: The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret.
+                          desired:
+                            type: string
+                            description: The value the spec sets, as compact JSON cut to 256 characters; empty for a secret.
+                          secret:
+                            type: boolean
+                            description: True when the values are credentials and are not shown.
+                    observedGeneration:
+                      type: integer
+                      format: int64
+                      description: Generation the plan was computed for.
+                    computedAt:
+                      type: string
+                      format: date-time
+                      description: When the plan was computed; a recheck that finds the same plan keeps this time.
+                    truncated:
+                      type: boolean
+                      description: True when changes or values were cut to fit.
+                    message:
+                      type: string
+                      description: Why the plan is incomplete, when it is.
                 conditions:
                   type: array
                   items:
@@ -4704,6 +5980,12 @@ spec:
                 - source
                 - nodes
               properties:
+                managementPolicy:
+                  type: string
+                  enum:
+                    - Enforce
+                    - DryRun
+                  description: Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges.
                 configRef:
                   type: object
                   required:
@@ -4886,6 +6168,54 @@ spec:
             status:
               type: object
               properties:
+                plannedChanges:
+                  type: object
+                  description: What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun.
+                  required:
+                    - action
+                  properties:
+                    action:
+                      type: string
+                      enum:
+                        - Create
+                        - Update
+                        - NoChange
+                        - Unknown
+                      description: Create, Update, NoChange, or Unknown when the plan could not be computed in full.
+                    changes:
+                      type: array
+                      description: The fields that would change, at most 100.
+                      items:
+                        type: object
+                        required:
+                          - path
+                        properties:
+                          path:
+                            type: string
+                            description: Dotted field path.
+                          server:
+                            type: string
+                            description: The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret.
+                          desired:
+                            type: string
+                            description: The value the spec sets, as compact JSON cut to 256 characters; empty for a secret.
+                          secret:
+                            type: boolean
+                            description: True when the values are credentials and are not shown.
+                    observedGeneration:
+                      type: integer
+                      format: int64
+                      description: Generation the plan was computed for.
+                    computedAt:
+                      type: string
+                      format: date-time
+                      description: When the plan was computed; a recheck that finds the same plan keeps this time.
+                    truncated:
+                      type: boolean
+                      description: True when changes or values were cut to fit.
+                    message:
+                      type: string
+                      description: Why the plan is incomplete, when it is.
                 conditions:
                   type: array
                   items:
@@ -4981,6 +6311,12 @@ spec:
                 - ruleSelector
                 - destinations
               properties:
+                managementPolicy:
+                  type: string
+                  enum:
+                    - Enforce
+                    - DryRun
+                  description: Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges.
                 configRef:
                   type: object
                   required:
@@ -5145,6 +6481,54 @@ spec:
             status:
               type: object
               properties:
+                plannedChanges:
+                  type: object
+                  description: What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun.
+                  required:
+                    - action
+                  properties:
+                    action:
+                      type: string
+                      enum:
+                        - Create
+                        - Update
+                        - NoChange
+                        - Unknown
+                      description: Create, Update, NoChange, or Unknown when the plan could not be computed in full.
+                    changes:
+                      type: array
+                      description: The fields that would change, at most 100.
+                      items:
+                        type: object
+                        required:
+                          - path
+                        properties:
+                          path:
+                            type: string
+                            description: Dotted field path.
+                          server:
+                            type: string
+                            description: The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret.
+                          desired:
+                            type: string
+                            description: The value the spec sets, as compact JSON cut to 256 characters; empty for a secret.
+                          secret:
+                            type: boolean
+                            description: True when the values are credentials and are not shown.
+                    observedGeneration:
+                      type: integer
+                      format: int64
+                      description: Generation the plan was computed for.
+                    computedAt:
+                      type: string
+                      format: date-time
+                      description: When the plan was computed; a recheck that finds the same plan keeps this time.
+                    truncated:
+                      type: boolean
+                      description: True when changes or values were cut to fit.
+                    message:
+                      type: string
+                      description: Why the plan is incomplete, when it is.
                 conditions:
                   type: array
                   items:
@@ -5251,6 +6635,12 @@ spec:
                 - name
                 - pattern
               properties:
+                managementPolicy:
+                  type: string
+                  enum:
+                    - Enforce
+                    - DryRun
+                  description: Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges.
                 configRef:
                   type: object
                   required:
@@ -5292,6 +6682,54 @@ spec:
             status:
               type: object
               properties:
+                plannedChanges:
+                  type: object
+                  description: What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun.
+                  required:
+                    - action
+                  properties:
+                    action:
+                      type: string
+                      enum:
+                        - Create
+                        - Update
+                        - NoChange
+                        - Unknown
+                      description: Create, Update, NoChange, or Unknown when the plan could not be computed in full.
+                    changes:
+                      type: array
+                      description: The fields that would change, at most 100.
+                      items:
+                        type: object
+                        required:
+                          - path
+                        properties:
+                          path:
+                            type: string
+                            description: Dotted field path.
+                          server:
+                            type: string
+                            description: The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret.
+                          desired:
+                            type: string
+                            description: The value the spec sets, as compact JSON cut to 256 characters; empty for a secret.
+                          secret:
+                            type: boolean
+                            description: True when the values are credentials and are not shown.
+                    observedGeneration:
+                      type: integer
+                      format: int64
+                      description: Generation the plan was computed for.
+                    computedAt:
+                      type: string
+                      format: date-time
+                      description: When the plan was computed; a recheck that finds the same plan keeps this time.
+                    truncated:
+                      type: boolean
+                      description: True when changes or values were cut to fit.
+                    message:
+                      type: string
+                      description: Why the plan is incomplete, when it is.
                 conditions:
                   type: array
                   items:
@@ -5382,6 +6820,12 @@ spec:
                 - name
                 - data
               properties:
+                managementPolicy:
+                  type: string
+                  enum:
+                    - Enforce
+                    - DryRun
+                  description: Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges.
                 configRef:
                   type: object
                   required:
@@ -5425,6 +6869,54 @@ spec:
             status:
               type: object
               properties:
+                plannedChanges:
+                  type: object
+                  description: What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun.
+                  required:
+                    - action
+                  properties:
+                    action:
+                      type: string
+                      enum:
+                        - Create
+                        - Update
+                        - NoChange
+                        - Unknown
+                      description: Create, Update, NoChange, or Unknown when the plan could not be computed in full.
+                    changes:
+                      type: array
+                      description: The fields that would change, at most 100.
+                      items:
+                        type: object
+                        required:
+                          - path
+                        properties:
+                          path:
+                            type: string
+                            description: Dotted field path.
+                          server:
+                            type: string
+                            description: The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret.
+                          desired:
+                            type: string
+                            description: The value the spec sets, as compact JSON cut to 256 characters; empty for a secret.
+                          secret:
+                            type: boolean
+                            description: True when the values are credentials and are not shown.
+                    observedGeneration:
+                      type: integer
+                      format: int64
+                      description: Generation the plan was computed for.
+                    computedAt:
+                      type: string
+                      format: date-time
+                      description: When the plan was computed; a recheck that finds the same plan keeps this time.
+                    truncated:
+                      type: boolean
+                      description: True when changes or values were cut to fit.
+                    message:
+                      type: string
+                      description: Why the plan is incomplete, when it is.
                 conditions:
                   type: array
                   items:
@@ -5517,6 +7009,12 @@ spec:
                 - windowSecs
                 - sli
               properties:
+                managementPolicy:
+                  type: string
+                  enum:
+                    - Enforce
+                    - DryRun
+                  description: Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges.
                 configRef:
                   type: object
                   required:
@@ -5766,6 +7264,54 @@ spec:
             status:
               type: object
               properties:
+                plannedChanges:
+                  type: object
+                  description: What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun.
+                  required:
+                    - action
+                  properties:
+                    action:
+                      type: string
+                      enum:
+                        - Create
+                        - Update
+                        - NoChange
+                        - Unknown
+                      description: Create, Update, NoChange, or Unknown when the plan could not be computed in full.
+                    changes:
+                      type: array
+                      description: The fields that would change, at most 100.
+                      items:
+                        type: object
+                        required:
+                          - path
+                        properties:
+                          path:
+                            type: string
+                            description: Dotted field path.
+                          server:
+                            type: string
+                            description: The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret.
+                          desired:
+                            type: string
+                            description: The value the spec sets, as compact JSON cut to 256 characters; empty for a secret.
+                          secret:
+                            type: boolean
+                            description: True when the values are credentials and are not shown.
+                    observedGeneration:
+                      type: integer
+                      format: int64
+                      description: Generation the plan was computed for.
+                    computedAt:
+                      type: string
+                      format: date-time
+                      description: When the plan was computed; a recheck that finds the same plan keeps this time.
+                    truncated:
+                      type: boolean
+                      description: True when changes or values were cut to fit.
+                    message:
+                      type: string
+                      description: Why the plan is incomplete, when it is.
                 conditions:
                   type: array
                   items:
@@ -5877,6 +7423,12 @@ spec:
                 - configRef
                 - domain
               properties:
+                managementPolicy:
+                  type: string
+                  enum:
+                    - Enforce
+                    - DryRun
+                  description: Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges.
                 configRef:
                   type: object
                   required:
@@ -5930,6 +7482,54 @@ spec:
             status:
               type: object
               properties:
+                plannedChanges:
+                  type: object
+                  description: What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun.
+                  required:
+                    - action
+                  properties:
+                    action:
+                      type: string
+                      enum:
+                        - Create
+                        - Update
+                        - NoChange
+                        - Unknown
+                      description: Create, Update, NoChange, or Unknown when the plan could not be computed in full.
+                    changes:
+                      type: array
+                      description: The fields that would change, at most 100.
+                      items:
+                        type: object
+                        required:
+                          - path
+                        properties:
+                          path:
+                            type: string
+                            description: Dotted field path.
+                          server:
+                            type: string
+                            description: The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret.
+                          desired:
+                            type: string
+                            description: The value the spec sets, as compact JSON cut to 256 characters; empty for a secret.
+                          secret:
+                            type: boolean
+                            description: True when the values are credentials and are not shown.
+                    observedGeneration:
+                      type: integer
+                      format: int64
+                      description: Generation the plan was computed for.
+                    computedAt:
+                      type: string
+                      format: date-time
+                      description: When the plan was computed; a recheck that finds the same plan keeps this time.
+                    truncated:
+                      type: boolean
+                      description: True when changes or values were cut to fit.
+                    message:
+                      type: string
+                      description: Why the plan is incomplete, when it is.
                 conditions:
                   type: array
                   items:
@@ -6073,6 +7673,12 @@ spec:
                 - configRef
                 - name
               properties:
+                managementPolicy:
+                  type: string
+                  enum:
+                    - Enforce
+                    - DryRun
+                  description: Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges.
                 configRef:
                   type: object
                   required:
@@ -6226,6 +7832,54 @@ spec:
             status:
               type: object
               properties:
+                plannedChanges:
+                  type: object
+                  description: What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun.
+                  required:
+                    - action
+                  properties:
+                    action:
+                      type: string
+                      enum:
+                        - Create
+                        - Update
+                        - NoChange
+                        - Unknown
+                      description: Create, Update, NoChange, or Unknown when the plan could not be computed in full.
+                    changes:
+                      type: array
+                      description: The fields that would change, at most 100.
+                      items:
+                        type: object
+                        required:
+                          - path
+                        properties:
+                          path:
+                            type: string
+                            description: Dotted field path.
+                          server:
+                            type: string
+                            description: The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret.
+                          desired:
+                            type: string
+                            description: The value the spec sets, as compact JSON cut to 256 characters; empty for a secret.
+                          secret:
+                            type: boolean
+                            description: True when the values are credentials and are not shown.
+                    observedGeneration:
+                      type: integer
+                      format: int64
+                      description: Generation the plan was computed for.
+                    computedAt:
+                      type: string
+                      format: date-time
+                      description: When the plan was computed; a recheck that finds the same plan keeps this time.
+                    truncated:
+                      type: boolean
+                      description: True when changes or values were cut to fit.
+                    message:
+                      type: string
+                      description: Why the plan is incomplete, when it is.
                 conditions:
                   type: array
                   items:
@@ -6356,6 +8010,12 @@ spec:
                 - field
                 - policy
               properties:
+                managementPolicy:
+                  type: string
+                  enum:
+                    - Enforce
+                    - DryRun
+                  description: Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges.
                 configRef:
                   type: object
                   required:
@@ -6420,6 +8080,54 @@ spec:
             status:
               type: object
               properties:
+                plannedChanges:
+                  type: object
+                  description: What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun.
+                  required:
+                    - action
+                  properties:
+                    action:
+                      type: string
+                      enum:
+                        - Create
+                        - Update
+                        - NoChange
+                        - Unknown
+                      description: Create, Update, NoChange, or Unknown when the plan could not be computed in full.
+                    changes:
+                      type: array
+                      description: The fields that would change, at most 100.
+                      items:
+                        type: object
+                        required:
+                          - path
+                        properties:
+                          path:
+                            type: string
+                            description: Dotted field path.
+                          server:
+                            type: string
+                            description: The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret.
+                          desired:
+                            type: string
+                            description: The value the spec sets, as compact JSON cut to 256 characters; empty for a secret.
+                          secret:
+                            type: boolean
+                            description: True when the values are credentials and are not shown.
+                    observedGeneration:
+                      type: integer
+                      format: int64
+                      description: Generation the plan was computed for.
+                    computedAt:
+                      type: string
+                      format: date-time
+                      description: When the plan was computed; a recheck that finds the same plan keeps this time.
+                    truncated:
+                      type: boolean
+                      description: True when changes or values were cut to fit.
+                    message:
+                      type: string
+                      description: Why the plan is incomplete, when it is.
                 conditions:
                   type: array
                   items:
@@ -6528,6 +8236,12 @@ spec:
                 - name
                 - streamType
               properties:
+                managementPolicy:
+                  type: string
+                  enum:
+                    - Enforce
+                    - DryRun
+                  description: Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges.
                 configRef:
                   type: object
                   required:
@@ -6659,6 +8373,54 @@ spec:
             status:
               type: object
               properties:
+                plannedChanges:
+                  type: object
+                  description: What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun.
+                  required:
+                    - action
+                  properties:
+                    action:
+                      type: string
+                      enum:
+                        - Create
+                        - Update
+                        - NoChange
+                        - Unknown
+                      description: Create, Update, NoChange, or Unknown when the plan could not be computed in full.
+                    changes:
+                      type: array
+                      description: The fields that would change, at most 100.
+                      items:
+                        type: object
+                        required:
+                          - path
+                        properties:
+                          path:
+                            type: string
+                            description: Dotted field path.
+                          server:
+                            type: string
+                            description: The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret.
+                          desired:
+                            type: string
+                            description: The value the spec sets, as compact JSON cut to 256 characters; empty for a secret.
+                          secret:
+                            type: boolean
+                            description: True when the values are credentials and are not shown.
+                    observedGeneration:
+                      type: integer
+                      format: int64
+                      description: Generation the plan was computed for.
+                    computedAt:
+                      type: string
+                      format: date-time
+                      description: When the plan was computed; a recheck that finds the same plan keeps this time.
+                    truncated:
+                      type: boolean
+                      description: True when changes or values were cut to fit.
+                    message:
+                      type: string
+                      description: Why the plan is incomplete, when it is.
                 conditions:
                   type: array
                   items:
@@ -6757,6 +8519,12 @@ spec:
                 - target
                 - locations
               properties:
+                managementPolicy:
+                  type: string
+                  enum:
+                    - Enforce
+                    - DryRun
+                  description: Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges.
                 configRef:
                   type: object
                   required:
@@ -7025,6 +8793,54 @@ spec:
             status:
               type: object
               properties:
+                plannedChanges:
+                  type: object
+                  description: What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun.
+                  required:
+                    - action
+                  properties:
+                    action:
+                      type: string
+                      enum:
+                        - Create
+                        - Update
+                        - NoChange
+                        - Unknown
+                      description: Create, Update, NoChange, or Unknown when the plan could not be computed in full.
+                    changes:
+                      type: array
+                      description: The fields that would change, at most 100.
+                      items:
+                        type: object
+                        required:
+                          - path
+                        properties:
+                          path:
+                            type: string
+                            description: Dotted field path.
+                          server:
+                            type: string
+                            description: The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret.
+                          desired:
+                            type: string
+                            description: The value the spec sets, as compact JSON cut to 256 characters; empty for a secret.
+                          secret:
+                            type: boolean
+                            description: True when the values are credentials and are not shown.
+                    observedGeneration:
+                      type: integer
+                      format: int64
+                      description: Generation the plan was computed for.
+                    computedAt:
+                      type: string
+                      format: date-time
+                      description: When the plan was computed; a recheck that finds the same plan keeps this time.
+                    truncated:
+                      type: boolean
+                      description: True when changes or values were cut to fit.
+                    message:
+                      type: string
+                      description: Why the plan is incomplete, when it is.
                 conditions:
                   type: array
                   items:

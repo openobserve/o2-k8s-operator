@@ -65,7 +65,7 @@ func resolveReadyConfig(ctx context.Context, c client.Reader, ref o2operator.Con
 // configErrorReason is the Ready condition reason for a failed config resolution
 func configErrorReason(err error) string {
 	if configref.IsNotPermitted(err) {
-		return "ConfigNotPermitted"
+		return o2operator.ReasonConfigNotPermitted
 	}
-	return "ConfigError"
+	return o2operator.ReasonConfigError
 }

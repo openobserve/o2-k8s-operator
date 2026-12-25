@@ -119,6 +119,7 @@ spec:
 | `spec.configRef.namespace` | string |  |  |  | Namespace of the OpenObserveConfig resource (defaults to same namespace). |
 | `spec.isDefault` | boolean |  | `false` |  | Whether this is a default template. |
 | `spec.kind` | string |  |  | `custom`, `content` | How OpenObserve renders the template. custom sends body as written; content treats body as a content spec (a JSON object with a title) rendered into each destination's format. Unset keeps the server's kind (custom on create), so a kind set in the UI survives. Needs OpenObserve v1.0.0 or later. |
+| `spec.managementPolicy` | string |  |  | `Enforce`, `DryRun` | Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges. |
 | `spec.name` | string | yes |  |  | Unique identifier for the alert template. Constraints: pattern `^[a-zA-Z0-9_-]+$`; spec.name is the object's name in OpenObserve and cannot be changed; create a new resource instead. |
 | `spec.org` | string |  |  |  | Organization name to create the alert template in. If not specified, uses the organization from ConfigRef. |
 | `spec.title` | string | yes |  |  | Title of the alert template. |
@@ -140,3 +141,14 @@ spec:
 | `status.lastSyncTime` | string |  |  |  |  |
 | `status.observedGeneration` | integer (int64) |  |  |  |  |
 | `status.organization` | string |  |  |  | Organization the template was last written to successfully. |
+| `status.plannedChanges` | object |  |  |  | What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun. |
+| `status.plannedChanges.action` | string | yes |  | `Create`, `Update`, `NoChange`, `Unknown` | Create, Update, NoChange, or Unknown when the plan could not be computed in full. |
+| `status.plannedChanges.changes` | []object |  |  |  | The fields that would change, at most 100. |
+| `status.plannedChanges.changes[].desired` | string |  |  |  | The value the spec sets, as compact JSON cut to 256 characters; empty for a secret. |
+| `status.plannedChanges.changes[].path` | string | yes |  |  | Dotted field path. |
+| `status.plannedChanges.changes[].secret` | boolean |  |  |  | True when the values are credentials and are not shown. |
+| `status.plannedChanges.changes[].server` | string |  |  |  | The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret. |
+| `status.plannedChanges.computedAt` | string |  |  |  | When the plan was computed; a recheck that finds the same plan keeps this time. |
+| `status.plannedChanges.message` | string |  |  |  | Why the plan is incomplete, when it is. |
+| `status.plannedChanges.observedGeneration` | integer (int64) |  |  |  | Generation the plan was computed for. |
+| `status.plannedChanges.truncated` | boolean |  |  |  | True when changes or values were cut to fit. |

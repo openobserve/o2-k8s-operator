@@ -33,6 +33,11 @@ type OpenObserveRoleSpec struct {
 	// +kubebuilder:default=false
 	// +optional
 	Adopt bool `json:"adopt,omitempty"`
+
+	// ManagementPolicy is Enforce, the default, which writes to OpenObserve, or DryRun, which writes nothing and records status.plannedChanges
+	// +kubebuilder:validation:Enum=Enforce;DryRun
+	// +optional
+	ManagementPolicy string `json:"managementPolicy,omitempty"`
 }
 
 // RolePermission grants a permission on a resource type (stream) or one of its objects (stream:app_logs)
@@ -67,6 +72,10 @@ type OpenObserveRoleStatus struct {
 	// LastSyncTime is when the role was last written to OpenObserve
 	// +optional
 	LastSyncTime *metav1.Time `json:"lastSyncTime,omitempty"`
+
+	// PlannedChanges is what Enforce would write, set only while managementPolicy is DryRun
+	// +optional
+	PlannedChanges *PlannedChanges `json:"plannedChanges,omitempty"`
 }
 
 // +kubebuilder:object:root=true
@@ -109,6 +118,7 @@ func (in *OpenObserveRoleSpec) DeepCopy() *OpenObserveRoleSpec {
 
 func (in *OpenObserveRoleStatus) DeepCopyInto(out *OpenObserveRoleStatus) {
 	*out = *in
+	out.PlannedChanges = in.PlannedChanges.DeepCopy()
 	out.Conditions = copyConditions(in.Conditions)
 	if in.LastSyncTime != nil {
 		out.LastSyncTime = in.LastSyncTime.DeepCopy()

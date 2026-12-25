@@ -73,6 +73,7 @@ spec:
 | `spec.defaults.tagLabels` | []string |  |  |  |  |
 | `spec.destinations` | []string | yes |  |  | Constraints: min items 1; max items 10. |
 | `spec.folder` | string |  |  |  | Alert folder name, created if missing; empty means the default folder. |
+| `spec.managementPolicy` | string |  |  | `Enforce`, `DryRun` | Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges. |
 | `spec.namespaceSelector` | object |  |  |  | Namespaces to read rules from; absent means the binding's own namespace. Selecting any other namespace ({} selects all) needs the binding's namespace in the operator's O2_PROMRULE_CROSS_NAMESPACE_BINDINGS. |
 | `spec.namespaceSelector.matchExpressions` | []object |  |  |  |  |
 | `spec.namespaceSelector.matchExpressions[].key` | string | yes |  |  |  |
@@ -124,5 +125,16 @@ spec:
 | `status.managedAlerts` | integer |  |  |  |  |
 | `status.observedGeneration` | integer (int64) |  |  |  |  |
 | `status.organization` | string |  |  |  |  |
+| `status.plannedChanges` | object |  |  |  | What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun. |
+| `status.plannedChanges.action` | string | yes |  | `Create`, `Update`, `NoChange`, `Unknown` | Create, Update, NoChange, or Unknown when the plan could not be computed in full. |
+| `status.plannedChanges.changes` | []object |  |  |  | The fields that would change, at most 100. |
+| `status.plannedChanges.changes[].desired` | string |  |  |  | The value the spec sets, as compact JSON cut to 256 characters; empty for a secret. |
+| `status.plannedChanges.changes[].path` | string | yes |  |  | Dotted field path. |
+| `status.plannedChanges.changes[].secret` | boolean |  |  |  | True when the values are credentials and are not shown. |
+| `status.plannedChanges.changes[].server` | string |  |  |  | The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret. |
+| `status.plannedChanges.computedAt` | string |  |  |  | When the plan was computed; a recheck that finds the same plan keeps this time. |
+| `status.plannedChanges.message` | string |  |  |  | Why the plan is incomplete, when it is. |
+| `status.plannedChanges.observedGeneration` | integer (int64) |  |  |  | Generation the plan was computed for. |
+| `status.plannedChanges.truncated` | boolean |  |  |  | True when changes or values were cut to fit. |
 | `status.recordingRulesSkipped` | integer |  |  |  |  |
 | `status.selectedRules` | integer |  |  |  |  |

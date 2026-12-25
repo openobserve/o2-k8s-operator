@@ -23,22 +23,22 @@ const enterpriseRetry = 30 * time.Second
 func enterpriseBlocked(err error) error {
 	switch {
 	case openobserve.IsEnterpriseRequired(err):
-		return &blocked{"EnterpriseRequired", err.Error()}
+		return &blocked{o2operator.ReasonEnterpriseRequired, err.Error()}
 	case openobserve.IsFeatureDisabled(err):
-		return &blocked{"FeatureDisabled", err.Error()}
+		return &blocked{o2operator.ReasonFeatureDisabled, err.Error()}
 	}
 	return err
 }
 
 // referenceBlocked passes on a referenced resource's EnterpriseRequired or FeatureDisabled, so the referrer reports the cause.
 func referenceBlocked(what string, conds []metav1.Condition) error {
-	if c := meta.FindStatusCondition(conds, "Ready"); c != nil && (c.Reason == "EnterpriseRequired" || c.Reason == "FeatureDisabled") {
+	if c := meta.FindStatusCondition(conds, "Ready"); c != nil && (c.Reason == o2operator.ReasonEnterpriseRequired || c.Reason == o2operator.ReasonFeatureDisabled) {
 		return &blocked{c.Reason, what + ": " + c.Message}
 	}
 	return nil
 }
 
-// remoteDelete runs del against the resource's server; a non-empty reason other than leftInOpenObserve keeps the finalizer.
+// remoteDelete runs del against the resource's server; a non-empty reason other than o2operator.ReasonLeftInOpenObserve keeps the finalizer.
 func remoteDelete(ctx context.Context, c client.Client, ref o2operator.ConfigReference, obj client.Object, specOrg, what string,
 	del func(*openobserve.Client) error) (string, error) {
 	return remoteCleanup(ctx, c, ref, obj, specOrg, what, func(o2 *openobserve.Client, _ string) error { return del(o2) })
@@ -51,7 +51,7 @@ func remoteRevoke(ctx context.Context, c client.Client, ref o2operator.ConfigRef
 }
 
 // remoteCleanup connects and runs del. A failure keeps the finalizer unless keepFinalizer releases it, and then the reason
-// is leftInOpenObserve with no error.
+// is o2operator.ReasonLeftInOpenObserve with no error.
 func remoteCleanup(ctx context.Context, c client.Client, ref o2operator.ConfigReference, obj client.Object, specOrg, what string,
 	del func(*openobserve.Client, string) error) (string, error) {
 	left := fmt.Sprintf("the %s of %s/%s", what, obj.GetNamespace(), obj.GetName())
@@ -69,7 +69,7 @@ func remoteCleanup(ctx context.Context, c client.Client, ref o2operator.ConfigRe
 	case keepFinalizer(ctx, c, obj, left, err):
 		return deleteReason(err), err
 	}
-	return leftInOpenObserve, nil
+	return o2operator.ReasonLeftInOpenObserve, nil
 }
 
 // secretValue reads one key of a Secret in ns; the manager's client reads Secrets uncached, by name only.

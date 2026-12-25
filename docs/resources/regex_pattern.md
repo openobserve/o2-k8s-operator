@@ -69,6 +69,7 @@ spec:
 | `spec.configRef.name` | string | yes |  |  | Name of the OpenObserveConfig resource. |
 | `spec.configRef.namespace` | string |  |  |  | Namespace of the OpenObserveConfig resource (defaults to the pattern's namespace; the Config must grant it). |
 | `spec.description` | string |  |  |  | Free-form text; the server cannot change it after the create. |
+| `spec.managementPolicy` | string |  |  | `Enforce`, `DryRun` | Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges. |
 | `spec.name` | string | yes |  |  | The pattern's name, unique in the organization, without ':'; the server cannot rename a pattern. Constraints: pattern `^[^:]+$`; min length 1; max length 256; spec.name cannot be changed; OpenObserve cannot rename a pattern, so create a new RegexPattern. |
 | `spec.org` | string |  |  |  | The organization to create the pattern in; defaults to the Config's organization. Constraints: spec.org cannot be changed; create a new RegexPattern instead. |
 | `spec.pattern` | string | yes |  |  | The regular expression in the Hyperscan (Vectorscan) dialect: no backreferences or lookaround. Constraints: min length 1. |
@@ -88,3 +89,14 @@ spec:
 | `status.observedGeneration` | integer (int64) |  |  |  | The generation last synced. |
 | `status.organization` | string |  |  |  | The organization identifier the pattern lives in. |
 | `status.patternId` | string |  |  |  | The ID OpenObserve assigned to the pattern. |
+| `status.plannedChanges` | object |  |  |  | What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun. |
+| `status.plannedChanges.action` | string | yes |  | `Create`, `Update`, `NoChange`, `Unknown` | Create, Update, NoChange, or Unknown when the plan could not be computed in full. |
+| `status.plannedChanges.changes` | []object |  |  |  | The fields that would change, at most 100. |
+| `status.plannedChanges.changes[].desired` | string |  |  |  | The value the spec sets, as compact JSON cut to 256 characters; empty for a secret. |
+| `status.plannedChanges.changes[].path` | string | yes |  |  | Dotted field path. |
+| `status.plannedChanges.changes[].secret` | boolean |  |  |  | True when the values are credentials and are not shown. |
+| `status.plannedChanges.changes[].server` | string |  |  |  | The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret. |
+| `status.plannedChanges.computedAt` | string |  |  |  | When the plan was computed; a recheck that finds the same plan keeps this time. |
+| `status.plannedChanges.message` | string |  |  |  | Why the plan is incomplete, when it is. |
+| `status.plannedChanges.observedGeneration` | integer (int64) |  |  |  | Generation the plan was computed for. |
+| `status.plannedChanges.truncated` | boolean |  |  |  | True when changes or values were cut to fit. |

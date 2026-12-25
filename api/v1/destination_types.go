@@ -89,6 +89,11 @@ type OpenObserveDestinationSpec struct {
 	// SNSTopicArn for SNS destinations
 	// +kubebuilder:validation:Optional
 	SNSTopicArn string `json:"snsTopicArn,omitempty"`
+
+	// ManagementPolicy is Enforce, the default, which writes to OpenObserve, or DryRun, which writes nothing and records status.plannedChanges
+	// +kubebuilder:validation:Enum=Enforce;DryRun
+	// +optional
+	ManagementPolicy string `json:"managementPolicy,omitempty"`
 }
 
 // HeaderFromSecret is one HTTP header whose value is a key of a Secret
@@ -144,6 +149,10 @@ type OpenObserveDestinationStatus struct {
 	// DeletionRetryCount counts the delete failures recorded on Ready, in-use refusals aside; the same failure again is not counted
 	// +optional
 	DeletionRetryCount int `json:"deletionRetryCount,omitempty"`
+
+	// PlannedChanges is what Enforce would write, set only while managementPolicy is DryRun
+	// +optional
+	PlannedChanges *PlannedChanges `json:"plannedChanges,omitempty"`
 }
 
 // +kubebuilder:object:root=true
@@ -220,6 +229,7 @@ func (in *OpenObserveDestinationSpec) DeepCopy() *OpenObserveDestinationSpec {
 
 func (in *OpenObserveDestinationStatus) DeepCopyInto(out *OpenObserveDestinationStatus) {
 	*out = *in
+	out.PlannedChanges = in.PlannedChanges.DeepCopy()
 	if in.Conditions != nil {
 		in, out := &in.Conditions, &out.Conditions
 		*out = make([]metav1.Condition, len(*in))

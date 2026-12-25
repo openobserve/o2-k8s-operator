@@ -43,7 +43,11 @@ func (r *FleetTokenReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	if r.ObserveOnly {
+		clearPlanOutsideDryRun(ft)
 		return orgObserveOnlyStop(ctx, r.Client, ft, "FleetToken")
+	}
+	if handled, result, err := dryRunGate(ctx, r.Client, ft, fleetTokenFinalizer, r.dryRunKind(ft)); handled {
+		return result, err
 	}
 	if !ft.DeletionTimestamp.IsZero() {
 		return r.finalize(ctx, ft)
@@ -60,7 +64,7 @@ func (r *FleetTokenReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	}
 	key := orDefault(ft.Spec.TokenSecretRef.TokenKey, "token")
 	if err := orgTokenSecretCheck(ctx, r.Client, ft, ft.Spec.TokenSecretRef.Name, key, "FleetToken"); err != nil {
-		return orgFail(ctx, r.Client, ft, "SecretCheckFailed", err)
+		return orgFail(ctx, r.Client, ft, o2operator.ReasonSecretCheckFailed, err)
 	}
 	if ft.Status.TokenID != "" && ft.Status.ObservedGeneration == ft.Generation && ft.Spec.RotateToken <= ft.Status.TokenRotation &&
 		!resyncDue(ft.Status.LastSyncTime, r.ResyncInterval) &&
@@ -73,11 +77,11 @@ func (r *FleetTokenReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	}
 	fleetID, err := r.fleetID(ctx, ft, org)
 	if err != nil {
-		return orgFail(ctx, r.Client, ft, "ReferenceNotReady", err)
+		return orgFail(ctx, r.Client, ft, o2operator.ReasonReferenceNotReady, err)
 	}
 	action, err := r.write(ctx, ft, o2, org, fleetID, key)
 	if err != nil {
-		return orgFail(ctx, r.Client, ft, "SyncFailed", err)
+		return orgFail(ctx, r.Client, ft, o2operator.ReasonSyncFailed, err)
 	}
 	ft.Status.ObservedGeneration = ft.Generation
 	ft.Status.LastSyncTime = &metav1.Time{Time: time.Now()}
@@ -98,7 +102,7 @@ func (r *FleetTokenReconciler) write(ctx context.Context, ft *o2operator.OpenObs
 		return "", err
 	}
 	if ft.Status.TokenID == "" {
-		return "Created", r.issue(ctx, ft, o2, org, fleetID, key)
+		return o2operator.ReasonCreated, r.issue(ctx, ft, o2, org, fleetID, key)
 	}
 	tok, err := o2.FindFleetToken(ctx, org, ft.Status.TokenID)
 	if err != nil {
@@ -110,16 +114,16 @@ func (r *FleetTokenReconciler) write(ctx context.Context, ft *o2operator.OpenObs
 				return "", err
 			}
 		}
-		return "TokenRotated", r.issue(ctx, ft, o2, org, fleetID, key)
+		return o2operator.ReasonTokenRotated, r.issue(ctx, ft, o2, org, fleetID, key)
 	}
 	if tok == nil || tok.Revoked {
-		return "", &blocked{"TokenRevoked", fmt.Sprintf("enrollment token %s was revoked or removed outside Kubernetes; raise spec.rotateToken to issue a new one", ft.Status.TokenName)}
+		return "", &blocked{o2operator.ReasonTokenRevoked, fmt.Sprintf("enrollment token %s was revoked or removed outside Kubernetes; raise spec.rotateToken to issue a new one", ft.Status.TokenName)}
 	}
 	if !orgTokenSecretHolds(ctx, r.Client, ft, ft.Spec.TokenSecretRef.Name, key, fleetTokenIDAnnotation, ft.Status.TokenID) {
-		return "", &blocked{"TokenLost", fmt.Sprintf("Secret %s no longer holds enrollment token %s and OpenObserve shows a token only once; raise spec.rotateToken to revoke it and issue a new one",
+		return "", &blocked{o2operator.ReasonTokenLost, fmt.Sprintf("Secret %s no longer holds enrollment token %s and OpenObserve shows a token only once; raise spec.rotateToken to revoke it and issue a new one",
 			ft.Spec.TokenSecretRef.Name, ft.Status.TokenName)}
 	}
-	return "Synced", nil
+	return o2operator.ReasonSynced, nil
 }
 
 // issue creates a token and writes it to the Secret; the status keeps its ID even when the Secret write fails, so it is not lost.
@@ -127,7 +131,7 @@ func (r *FleetTokenReconciler) issue(ctx context.Context, ft *o2operator.OpenObs
 	name := fleetTokenName(ft.Spec.Name, ft.Spec.RotateToken)
 	tok, err := o2.CreateFleetToken(ctx, org, openobserve.FleetTokenRequest{Name: name, ExpiresInDays: ft.Spec.ExpiresInDays, MaxUses: ft.Spec.MaxUses, Fleet: fleetID})
 	if openobserve.IsFleetConflict(err) {
-		return &blocked{"TokenNameTaken", fmt.Sprintf("an enrollment token named %q exists; a revoked token keeps its name until its fleet is deleted, so change spec.name or raise spec.rotateToken", name)}
+		return &blocked{o2operator.ReasonTokenNameTaken, fmt.Sprintf("an enrollment token named %q exists; a revoked token keeps its name until its fleet is deleted, so change spec.name or raise spec.rotateToken", name)}
 	}
 	if err != nil {
 		return err
@@ -197,7 +201,7 @@ func (r *FleetTokenReconciler) fleetID(ctx context.Context, ft *o2operator.OpenO
 			return "", &refNotReady{fmt.Sprintf("Fleet %s is not synced to OpenObserve yet", ft.Spec.FleetRef)}
 		}
 		if fl.Status.Organization != "" && fl.Status.Organization != org {
-			return "", &blocked{"ReferenceInOtherOrg", fmt.Sprintf("Fleet %s is in organization %s, not %s", ft.Spec.FleetRef, fl.Status.Organization, org)}
+			return "", &blocked{o2operator.ReasonReferenceInOtherOrg, fmt.Sprintf("Fleet %s is in organization %s, not %s", ft.Spec.FleetRef, fl.Status.Organization, org)}
 		}
 		return fl.Status.FleetID, nil
 	case ft.Spec.FleetID != "":

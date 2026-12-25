@@ -124,6 +124,7 @@ The other indicators: `examples/slos/count-dual-query.yaml`,
 | `spec.folderId` | string |  |  |  | ID of the alerts folder to keep the SLO in (SLOs live in alert folders). Ignored when folderName is set; neither keeps it in the default folder. |
 | `spec.folderName` | string |  |  |  | Name of the alerts folder to keep the SLO in, created when missing. Changing it moves the SLO and keeps its ID. |
 | `spec.groupBy` | []string |  |  |  | Columns that split the objective into one measurement per group. Omit for one overall figure. Not with an alert indicator, nor with timeSlice.absentIsBad. |
+| `spec.managementPolicy` | string |  |  | `Enforce`, `DryRun` | Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges. |
 | `spec.name` | string | yes |  |  | The SLO's name, unique within its folder. Changing it renames the SLO and keeps its ID. Constraints: min length 1; max length 256. |
 | `spec.org` | string |  |  |  | Organization to create the SLO in. If not specified, uses the organization from ConfigRef. Constraints: spec.org cannot be changed; create a new SLO instead. |
 | `spec.sli` | object | yes |  |  | The service level indicator; set exactly one of count, timeSlice and alert. A change to it, groupBy, windowSecs or sliceIntervalSecs restarts measurement (status.definitionGeneration). Constraints: set exactly one of sli.count, sli.timeSlice and sli.alert. |
@@ -178,6 +179,17 @@ The other indicators: `examples/slos/count-dual-query.yaml`,
 | `status.lastSyncTime` | string |  |  |  |  |
 | `status.observedGeneration` | integer (int64) |  |  |  |  |
 | `status.organization` | string |  |  |  | Organization identifier the SLO lives in. |
+| `status.plannedChanges` | object |  |  |  | What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun. |
+| `status.plannedChanges.action` | string | yes |  | `Create`, `Update`, `NoChange`, `Unknown` | Create, Update, NoChange, or Unknown when the plan could not be computed in full. |
+| `status.plannedChanges.changes` | []object |  |  |  | The fields that would change, at most 100. |
+| `status.plannedChanges.changes[].desired` | string |  |  |  | The value the spec sets, as compact JSON cut to 256 characters; empty for a secret. |
+| `status.plannedChanges.changes[].path` | string | yes |  |  | Dotted field path. |
+| `status.plannedChanges.changes[].secret` | boolean |  |  |  | True when the values are credentials and are not shown. |
+| `status.plannedChanges.changes[].server` | string |  |  |  | The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret. |
+| `status.plannedChanges.computedAt` | string |  |  |  | When the plan was computed; a recheck that finds the same plan keeps this time. |
+| `status.plannedChanges.message` | string |  |  |  | Why the plan is incomplete, when it is. |
+| `status.plannedChanges.observedGeneration` | integer (int64) |  |  |  | Generation the plan was computed for. |
+| `status.plannedChanges.truncated` | boolean |  |  |  | True when changes or values were cut to fit. |
 | `status.sliType` | string |  |  |  | Indicator the server stored, count, time_slice or alert. |
 | `status.sloId` | string |  |  |  | ID OpenObserve assigned to the SLO; an Alert's sloCondition.sloRef resolves to it. |
 | `status.sourceAlertId` | string |  |  |  | Alert an alert indicator resolved to at the last sync. |

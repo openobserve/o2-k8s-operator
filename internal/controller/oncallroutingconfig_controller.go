@@ -78,7 +78,7 @@ func oncallRoutingTeam(ctx context.Context, c client.Client, o2 *openobserve.Cli
 			return "", &refNotReady{fmt.Sprintf("OncallTeam %s is not synced to OpenObserve yet", s.DefaultTeamRef)}
 		}
 		if team.Status.Organization != "" && team.Status.Organization != org {
-			return "", &blocked{"ReferenceInOtherOrg", fmt.Sprintf("OncallTeam %s is in organization %s, not %s", s.DefaultTeamRef, team.Status.Organization, org)}
+			return "", &blocked{o2operator.ReasonReferenceInOtherOrg, fmt.Sprintf("OncallTeam %s is in organization %s, not %s", s.DefaultTeamRef, team.Status.Organization, org)}
 		}
 		return team.Status.TeamID, nil
 	case s.DefaultTeamID != "":
@@ -89,9 +89,9 @@ func oncallRoutingTeam(ctx context.Context, c client.Client, o2 *openobserve.Cli
 			return "", err
 		}
 		if team == nil {
-			return "", &blocked{"TeamNotFound", fmt.Sprintf("organization %s has no on-call team named %q", org, s.DefaultTeamName)}
+			return "", &blocked{o2operator.ReasonTeamNotFound, fmt.Sprintf("organization %s has no on-call team named %q", org, s.DefaultTeamName)}
 		}
 		return team.ID, nil
 	}
-	return "", &blocked{"InvalidSpec", "set exactly one of spec.defaultTeamRef, spec.defaultTeamId and spec.defaultTeamName"}
+	return "", &blocked{o2operator.ReasonInvalidSpec, "set exactly one of spec.defaultTeamRef, spec.defaultTeamId and spec.defaultTeamName"}
 }

@@ -46,6 +46,9 @@ func (r *FolderReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 	if err := r.Get(ctx, req.NamespacedName, folder); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
+	if handled, result, err := dryRunGate(ctx, r.Client, folder, folderFinalizer, r.dryRunKind(folder)); handled {
+		return result, err
+	}
 	if !folder.DeletionTimestamp.IsZero() {
 		return r.finalize(ctx, folder)
 	}
@@ -71,12 +74,12 @@ func (r *FolderReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 	if folderID == "" {
 		existing, err := target.client.GetFolderByName(ctx, target.org, s.Type, s.Name)
 		if err != nil {
-			return ctrl.Result{}, r.fail(ctx, folder, "LookupFailed", err)
+			return ctrl.Result{}, r.fail(ctx, folder, o2operator.ReasonLookupFailed, err)
 		}
 		if existing != nil {
 			if !s.Adopt {
 				msg := fmt.Sprintf("a %s folder named %q already exists in OpenObserve; set spec.adopt: true to manage it", s.Type, s.Name)
-				r.setCondition(folder, "Ready", metav1.ConditionFalse, "FolderExists", msg)
+				r.setCondition(folder, "Ready", metav1.ConditionFalse, o2operator.ReasonFolderExists, msg)
 				return ctrl.Result{RequeueAfter: 5 * folderRetry}, r.Status().Update(ctx, folder)
 			}
 			folderID = existing.FolderID
@@ -88,14 +91,14 @@ func (r *FolderReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 		saved, err = target.client.SaveFolder(ctx, target.org, s.Type, "", s.Name, s.Description, s.Icon)
 	}
 	if err != nil {
-		return ctrl.Result{}, r.fail(ctx, folder, "SyncFailed", err)
+		return ctrl.Result{}, r.fail(ctx, folder, o2operator.ReasonSyncFailed, err)
 	}
 
 	folder.Status.FolderID = saved.FolderID
 	folder.Status.Organization = target.org
 	folder.Status.ObservedGeneration = folder.Generation
 	folder.Status.LastSyncTime = &metav1.Time{Time: time.Now()}
-	r.setCondition(folder, "Ready", metav1.ConditionTrue, "Synced", fmt.Sprintf("%s folder %q synced as %s", s.Type, s.Name, saved.FolderID))
+	r.setCondition(folder, "Ready", metav1.ConditionTrue, o2operator.ReasonSynced, fmt.Sprintf("%s folder %q synced as %s", s.Type, s.Name, saved.FolderID))
 	// A lost write of a just-created folder's ID would make the next pass see it as foreign.
 	if err := writeStatusRetrying(ctx, r.Client, folder, func(fresh client.Object) {
 		fresh.(*o2operator.OpenObserveFolder).Status = folder.Status
@@ -153,7 +156,7 @@ func (r *FolderReconciler) deleteFolder(ctx context.Context, folder *o2operator.
 	}
 	reason, msg := deleteReason(err), strings.TrimSpace(err.Error())
 	if inUse(err) {
-		reason = "FolderNotEmpty"
+		reason = o2operator.ReasonFolderNotEmpty
 	}
 	same := sameFailure(folder.Status.Conditions, folder.Generation, reason, msg)
 	r.setCondition(folder, "Ready", metav1.ConditionFalse, reason, msg)
@@ -173,7 +176,7 @@ func (r *FolderReconciler) connect(ctx context.Context, folder *o2operator.OpenO
 	}
 	c, err := newClientFromConfig(ctx, r.Client, config)
 	if err != nil {
-		return nil, credentialsReason(err, "ClientError"), err
+		return nil, credentialsReason(err, o2operator.ReasonClientError), err
 	}
 	orgName := folder.Spec.Org
 	if orgName == "" {
@@ -181,7 +184,7 @@ func (r *FolderReconciler) connect(ctx context.Context, folder *o2operator.OpenO
 	}
 	org, err := c.ResolveOrgIdentifier(ctx, orgName)
 	if err != nil {
-		return nil, "OrgResolveFailed", err
+		return nil, o2operator.ReasonOrgResolveFailed, err
 	}
 	return &folderTarget{client: c, org: org}, "", nil
 }

@@ -99,6 +99,7 @@ spec:
 | `spec.dashboard` | object (any) | yes |  |  | Complete dashboard definition including tabs, panels, queries, and visualizations. This is stored as raw JSON to support the complex dashboard structure. |
 | `spec.description` | string |  |  |  | Human-readable description of the dashboard. |
 | `spec.folderName` | string |  | `default` |  | Folder name for organizing dashboards. If not specified, defaults to "default". Will be auto-created if it doesn't exist. |
+| `spec.managementPolicy` | string |  |  | `Enforce`, `DryRun` | Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges. |
 | `spec.org` | string |  |  |  | Organization name to create the dashboard in. If not specified, uses the organization from ConfigRef. |
 | `spec.title` | string | yes |  |  | Dashboard title - must be unique within the organization and folder. |
 
@@ -120,6 +121,17 @@ spec:
 | `status.lastSyncTime` | string |  |  |  | Timestamp of the last successful sync with OpenObserve. |
 | `status.observedGeneration` | integer (int64) |  |  |  | The generation of the most recently observed dashboard. |
 | `status.organization` | string |  |  |  | Organization where the dashboard was created. |
+| `status.plannedChanges` | object |  |  |  | What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun. |
+| `status.plannedChanges.action` | string | yes |  | `Create`, `Update`, `NoChange`, `Unknown` | Create, Update, NoChange, or Unknown when the plan could not be computed in full. |
+| `status.plannedChanges.changes` | []object |  |  |  | The fields that would change, at most 100. |
+| `status.plannedChanges.changes[].desired` | string |  |  |  | The value the spec sets, as compact JSON cut to 256 characters; empty for a secret. |
+| `status.plannedChanges.changes[].path` | string | yes |  |  | Dotted field path. |
+| `status.plannedChanges.changes[].secret` | boolean |  |  |  | True when the values are credentials and are not shown. |
+| `status.plannedChanges.changes[].server` | string |  |  |  | The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret. |
+| `status.plannedChanges.computedAt` | string |  |  |  | When the plan was computed; a recheck that finds the same plan keeps this time. |
+| `status.plannedChanges.message` | string |  |  |  | Why the plan is incomplete, when it is. |
+| `status.plannedChanges.observedGeneration` | integer (int64) |  |  |  | Generation the plan was computed for. |
+| `status.plannedChanges.truncated` | boolean |  |  |  | True when changes or values were cut to fit. |
 
 ## Behaviour
 

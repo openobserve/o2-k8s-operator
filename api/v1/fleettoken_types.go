@@ -47,6 +47,11 @@ type OpenObserveFleetTokenSpec struct {
 	// +kubebuilder:validation:Minimum=0
 	// +optional
 	RotateToken int64 `json:"rotateToken,omitempty"`
+
+	// ManagementPolicy is Enforce, the default, which writes to OpenObserve, or DryRun, which writes nothing and records status.plannedChanges
+	// +kubebuilder:validation:Enum=Enforce;DryRun
+	// +optional
+	ManagementPolicy string `json:"managementPolicy,omitempty"`
 }
 
 // FleetTokenSecretRef names the Secret an enrollment token is written to
@@ -106,6 +111,10 @@ type OpenObserveFleetTokenStatus struct {
 	// ObservedGeneration is the generation last synced
 	// +optional
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+
+	// PlannedChanges is what Enforce would write, set only while managementPolicy is DryRun
+	// +optional
+	PlannedChanges *PlannedChanges `json:"plannedChanges,omitempty"`
 }
 
 // +kubebuilder:object:root=true
@@ -142,6 +151,7 @@ func (in *OpenObserveFleetTokenSpec) DeepCopyInto(out *OpenObserveFleetTokenSpec
 
 func (in *OpenObserveFleetTokenStatus) DeepCopyInto(out *OpenObserveFleetTokenStatus) {
 	*out = *in
+	out.PlannedChanges = in.PlannedChanges.DeepCopy()
 	out.Conditions = copyConditions(in.Conditions)
 	if in.LastSyncTime != nil {
 		out.LastSyncTime = in.LastSyncTime.DeepCopy()

@@ -93,6 +93,7 @@ spec:
 | `spec.configRef.namespace` | string |  |  |  | Namespace of the OpenObserveConfig resource (defaults to the downtime's namespace; the Config must grant it). |
 | `spec.folderId` | string |  |  |  | The downtimes folder ID to keep the downtime in. |
 | `spec.folderName` | string |  |  |  | The downtimes folder to keep the downtime in, created when missing; it wins over folderId. |
+| `spec.managementPolicy` | string |  |  | `Enforce`, `DryRun` | Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges. |
 | `spec.name` | string | yes |  |  | Shown in the downtime list and on the banner. Constraints: min length 1; max length 256. |
 | `spec.notifications` | object |  |  |  | Notifications announces the downtime's events to alert destinations. |
 | `spec.notifications.destinations` | []string | yes |  |  | The alert destinations to notify. Constraints: min items 1; max items 10. |
@@ -135,4 +136,15 @@ spec:
 | `status.lastSyncTime` | string |  |  |  | When the downtime was last written to OpenObserve. |
 | `status.observedGeneration` | integer (int64) |  |  |  | The generation last synced. |
 | `status.organization` | string |  |  |  | The organization identifier the downtime lives in. |
+| `status.plannedChanges` | object |  |  |  | What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun. |
+| `status.plannedChanges.action` | string | yes |  | `Create`, `Update`, `NoChange`, `Unknown` | Create, Update, NoChange, or Unknown when the plan could not be computed in full. |
+| `status.plannedChanges.changes` | []object |  |  |  | The fields that would change, at most 100. |
+| `status.plannedChanges.changes[].desired` | string |  |  |  | The value the spec sets, as compact JSON cut to 256 characters; empty for a secret. |
+| `status.plannedChanges.changes[].path` | string | yes |  |  | Dotted field path. |
+| `status.plannedChanges.changes[].secret` | boolean |  |  |  | True when the values are credentials and are not shown. |
+| `status.plannedChanges.changes[].server` | string |  |  |  | The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret. |
+| `status.plannedChanges.computedAt` | string |  |  |  | When the plan was computed; a recheck that finds the same plan keeps this time. |
+| `status.plannedChanges.message` | string |  |  |  | Why the plan is incomplete, when it is. |
+| `status.plannedChanges.observedGeneration` | integer (int64) |  |  |  | Generation the plan was computed for. |
+| `status.plannedChanges.truncated` | boolean |  |  |  | True when changes or values were cut to fit. |
 | `status.state` | string |  |  |  | The server's state of the downtime: scheduled, active, ended, cancelled or ended_early. |

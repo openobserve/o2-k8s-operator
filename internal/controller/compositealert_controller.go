@@ -59,6 +59,9 @@ func (r *CompositeAlertReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	if err := r.Get(ctx, req.NamespacedName, ca); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
+	if handled, result, err := dryRunGate(ctx, r.Client, ca, compositeAlertFinalizer, r.dryRunKind(ca)); handled {
+		return result, err
+	}
 	if !ca.DeletionTimestamp.IsZero() {
 		return r.finalize(ctx, ca)
 	}
@@ -75,10 +78,10 @@ func (r *CompositeAlertReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	}
 	t, err := r.target(ctx, ca, o2, org)
 	if isRefNotReady(err) {
-		return ctrl.Result{RequeueAfter: compositeRetry}, r.fail(ctx, ca, "ChildNotReady", err)
+		return ctrl.Result{RequeueAfter: compositeRetry}, r.fail(ctx, ca, o2operator.ReasonChildNotReady, err)
 	}
 	if err != nil {
-		return ctrl.Result{}, r.fail(ctx, ca, "InvalidSpec", err)
+		return ctrl.Result{}, r.fail(ctx, ca, o2operator.ReasonInvalidSpec, err)
 	}
 	if ca.Status.AlertID != "" && ca.Status.ObservedGeneration == ca.Generation && sameChildren(ca.Status.Children, t.children) &&
 		!resyncDue(ca.Status.LastSyncTime, r.ResyncInterval) {
@@ -88,7 +91,7 @@ func (r *CompositeAlertReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		return res, err
 	}
 	if t.folderID, err = resolveFolderID(o2, org, "alerts", ca.Spec.FolderName, ca.Spec.FolderID); err != nil {
-		return ctrl.Result{}, r.fail(ctx, ca, "FolderError", err)
+		return ctrl.Result{}, r.fail(ctx, ca, o2operator.ReasonFolderError, err)
 	}
 
 	id, action, err := r.write(ctx, ca, t)
@@ -97,7 +100,7 @@ func (r *CompositeAlertReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		return ctrl.Result{RequeueAfter: 5 * time.Minute}, r.Status().Update(ctx, ca)
 	}
 	if err != nil {
-		return ctrl.Result{}, r.fail(ctx, ca, "SyncFailed", err)
+		return ctrl.Result{}, r.fail(ctx, ca, o2operator.ReasonSyncFailed, err)
 	}
 	ca.Status.AlertID, ca.Status.Organization, ca.Status.FolderID = id, org, t.folderID
 	ca.Status.Children = t.children
@@ -182,7 +185,7 @@ func (r *CompositeAlertReconciler) validate(ctx context.Context, ca *o2operator.
 		if hint := openobserve.CompositeErrorHint(err); hint != "" {
 			err = fmt.Errorf("%w (%s)", err, hint)
 		}
-		return ctrl.Result{RequeueAfter: compositeRetry}, r.fail(ctx, ca, "ValidationFailed", err)
+		return ctrl.Result{RequeueAfter: compositeRetry}, r.fail(ctx, ca, o2operator.ReasonValidationFailed, err)
 	}
 	if res == nil {
 		// Servers without the validate endpoint (404) are checked by the write itself.
@@ -193,7 +196,7 @@ func (r *CompositeAlertReconciler) validate(ctx context.Context, ca *o2operator.
 		codes = append(codes, fmt.Sprintf("%s (%s)", w.Code, w.AlertID))
 	}
 	if !res.Valid {
-		return ctrl.Result{RequeueAfter: compositeRetry}, r.fail(ctx, ca, "ValidationFailed",
+		return ctrl.Result{RequeueAfter: compositeRetry}, r.fail(ctx, ca, o2operator.ReasonValidationFailed,
 			fmt.Errorf("OpenObserve refused the expression: %s", strings.Join(codes, ", ")))
 	}
 	msg := "OpenObserve accepted the expression and every child"
@@ -201,13 +204,13 @@ func (r *CompositeAlertReconciler) validate(ctx context.Context, ca *o2operator.
 		msg = "OpenObserve accepted the expression with warnings: " + strings.Join(codes, ", ")
 	}
 	meta.SetStatusCondition(&ca.Status.Conditions, metav1.Condition{Type: "Validated", Status: metav1.ConditionTrue,
-		ObservedGeneration: ca.Generation, LastTransitionTime: metav1.Now(), Reason: "Valid", Message: msg})
+		ObservedGeneration: ca.Generation, LastTransitionTime: metav1.Now(), Reason: o2operator.ReasonValid, Message: msg})
 	return ctrl.Result{}, nil
 }
 
 // write creates, adopts or updates the composite and returns its ID and the action taken.
 func (r *CompositeAlertReconciler) write(ctx context.Context, ca *o2operator.OpenObserveCompositeAlert, t *compositeTarget) (string, string, error) {
-	id, action := ca.Status.AlertID, "Updated"
+	id, action := ca.Status.AlertID, o2operator.ReasonUpdated
 	if id == "" {
 		existing, err := t.client.FindAlertByNameInFolder(t.org, t.folderID, ca.Spec.Name)
 		if err != nil {
@@ -215,10 +218,10 @@ func (r *CompositeAlertReconciler) write(ctx context.Context, ca *o2operator.Ope
 		}
 		if existing != nil {
 			if !ca.Spec.Adopt {
-				return "", "", &blocked{"CompositeAlertExists",
+				return "", "", &blocked{o2operator.ReasonCompositeAlertExists,
 					fmt.Sprintf("an alert named %q already exists in the folder; set spec.adopt: true to manage it", ca.Spec.Name)}
 			}
-			id, action = existing.AlertID, "Adopted"
+			id, action = existing.AlertID, o2operator.ReasonAdopted
 		}
 	}
 	if id != "" {
@@ -236,7 +239,7 @@ func (r *CompositeAlertReconciler) write(ctx context.Context, ca *o2operator.Ope
 	}
 	if id == "" {
 		created, err := t.client.CreateCompositeAlert(ctx, t.org, t.folderID, t.body)
-		return created, "Created", withCompositeHint(err)
+		return created, o2operator.ReasonCreated, withCompositeHint(err)
 	}
 	return id, action, withCompositeHint(t.client.UpdateCompositeAlert(ctx, t.org, id, t.folderID, t.body))
 }
@@ -272,7 +275,7 @@ func (r *CompositeAlertReconciler) fail(ctx context.Context, ca *o2operator.Open
 			log.FromContext(ctx).Error(updateErr, "Failed to update status")
 		}
 	}
-	if isRefNotReady(err) || reason == "ValidationFailed" || deleteKept(reason) {
+	if isRefNotReady(err) || reason == o2operator.ReasonValidationFailed || deleteKept(reason) {
 		return nil
 	}
 	return err

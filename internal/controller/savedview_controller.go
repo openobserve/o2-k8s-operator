@@ -45,6 +45,9 @@ func (r *SavedViewReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	if err := r.Get(ctx, req.NamespacedName, view); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
+	if handled, result, err := dryRunGate(ctx, r.Client, view, savedViewFinalizer, r.dryRunKind(view)); handled {
+		return result, err
+	}
 	if !view.DeletionTimestamp.IsZero() {
 		return r.finalize(ctx, view)
 	}
@@ -69,12 +72,12 @@ func (r *SavedViewReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	if viewID == "" {
 		existing, err := c.FindSavedView(ctx, org, viewType, s.Name)
 		if err != nil {
-			return ctrl.Result{}, r.fail(ctx, view, "LookupFailed", err)
+			return ctrl.Result{}, r.fail(ctx, view, o2operator.ReasonLookupFailed, err)
 		}
 		if existing != nil {
 			if !s.Adopt {
 				msg := fmt.Sprintf("a %s saved view named %q already exists in OpenObserve; set spec.adopt: true to manage it", viewType, existing.ViewName)
-				r.setCondition(view, metav1.ConditionFalse, "SavedViewExists", msg)
+				r.setCondition(view, metav1.ConditionFalse, o2operator.ReasonSavedViewExists, msg)
 				return ctrl.Result{RequeueAfter: 5 * savedViewRetry}, r.Status().Update(ctx, view)
 			}
 			viewID = existing.ViewID
@@ -86,14 +89,14 @@ func (r *SavedViewReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 		saved, err = c.SaveSavedView(ctx, org, "", viewType, s.Name, s.Data.Raw)
 	}
 	if err != nil {
-		return ctrl.Result{}, r.fail(ctx, view, "SyncFailed", err)
+		return ctrl.Result{}, r.fail(ctx, view, o2operator.ReasonSyncFailed, err)
 	}
 
 	view.Status.ViewID = saved
 	view.Status.Organization = org
 	view.Status.ObservedGeneration = view.Generation
 	view.Status.LastSyncTime = &metav1.Time{Time: time.Now()}
-	r.setCondition(view, metav1.ConditionTrue, "Synced", fmt.Sprintf("%s saved view %q synced as %s", viewType, s.Name, saved))
+	r.setCondition(view, metav1.ConditionTrue, o2operator.ReasonSynced, fmt.Sprintf("%s saved view %q synced as %s", viewType, s.Name, saved))
 	if err := r.Status().Update(ctx, view); err != nil {
 		if errors.IsConflict(err) {
 			return ctrl.Result{RequeueAfter: time.Second}, nil
@@ -137,7 +140,7 @@ func (r *SavedViewReconciler) connect(ctx context.Context, view *o2operator.Open
 	}
 	c, err := newClientFromConfig(ctx, r.Client, config)
 	if err != nil {
-		return nil, "", credentialsReason(err, "ClientError"), err
+		return nil, "", credentialsReason(err, o2operator.ReasonClientError), err
 	}
 	orgName := view.Spec.Org
 	if orgName == "" {
@@ -145,7 +148,7 @@ func (r *SavedViewReconciler) connect(ctx context.Context, view *o2operator.Open
 	}
 	org, err := c.ResolveOrgIdentifier(ctx, orgName)
 	if err != nil {
-		return nil, "", "OrgResolveFailed", err
+		return nil, "", o2operator.ReasonOrgResolveFailed, err
 	}
 	return c, org, "", nil
 }

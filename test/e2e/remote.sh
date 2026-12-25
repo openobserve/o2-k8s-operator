@@ -918,6 +918,58 @@ if [[ "$synthetics" == on && "$feat_status_pages" == on ]]; then
   esac
 fi
 
+log "managementPolicy DryRun: a prefixed alert and dashboard plan Create and write nothing"
+dryrun_docs="apiVersion: openobserve.ai/v1alpha1
+kind: Alert
+metadata:
+  name: ${K}-dryrun-alert
+spec:
+  configRef:
+    name: ${K}-config
+  managementPolicy: DryRun
+  name: ${P}_dryrun_alert
+  enabled: false
+  streamName: ${P}_logs
+  streamType: logs
+  isRealTime: false
+  folderName: ${P}_dryrun_folder
+  queryCondition:
+    type: sql
+    sql: SELECT count(*) AS total FROM \"${P}_logs\"
+  triggerCondition: {frequency: 60, frequencyType: minutes, period: 60, operator: \">=\", threshold: 1000000, silence: 60}
+  destinations: [${P}_dest]
+---
+apiVersion: openobserve.ai/v1alpha1
+kind: Dashboard
+metadata:
+  name: ${K}-dryrun-dashboard
+spec:
+  configRef:
+    name: ${K}-config
+  managementPolicy: DryRun
+  title: ${P}_dryrun_dashboard
+  folderName: ${P}_dryrun_folder
+  dashboard: {title: ${P}_dryrun_dashboard, version: 5, tabs: [{tabId: default, name: Default, panels: []}]}"
+if apply_doc "$dryrun_docs" 2>"${work}/err"; then
+  for res in "alert/${K}-dryrun-alert" "dashboard/${K}-dryrun-dashboard"; do
+    reason=""
+    for _ in $(seq 1 45); do
+      reason=$(kget "$res" -o jsonpath='{.status.conditions[?(@.type=="Ready")].reason}')
+      [[ "$reason" == DryRun ]] && break
+      sleep 2
+    done
+    action=$(kget "$res" -o jsonpath='{.status.plannedChanges.action}')
+    if [[ "$reason" == DryRun && "$action" == Create ]]; then pass "dryrun: ${res} plans Create"; else failc "dryrun: ${res} reason '${reason}', action '${action}'"; fi
+  done
+  [[ -z "$(server_alert "${P}_dryrun_alert")" ]] && pass "dryrun: no alert on the server" || failc "dryrun: the DryRun alert was created"
+  get "/api/v2/${org}/folders/alerts" >/dev/null && ! jq -e --arg n "${P}_dryrun_folder" '[.list[]? | select(.name == $n)] | length > 0' <<<"$BODY" >/dev/null &&
+    pass "dryrun: no folder on the server" || failc "dryrun: the DryRun alert's folder was created"
+  [[ -z "$(dashboard_folder "${P}_dryrun_dashboard")" ]] && pass "dryrun: no dashboard on the server" || failc "dryrun: the DryRun dashboard was created"
+  kubectl -n "$ns" delete "alert/${K}-dryrun-alert" "dashboard/${K}-dryrun-dashboard" --wait=true --timeout=60s >/dev/null || failc "dryrun: delete"
+else
+  failc "dryrun: refused at admission: $(head -c 300 "${work}/err")"
+fi
+
 log "org-wide kinds: refused while off, then Observe-only reads"
 # shellcheck source=remote-org.sh
 source "${root}/test/e2e/remote-org.sh"

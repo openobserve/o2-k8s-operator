@@ -9,6 +9,22 @@ repository's end-to-end suite applies against a live OpenObserve.
 
 ## Installing
 
+Every release attaches `openobserve-k8s-operator-skill.zip`, which holds this
+directory with `SKILL.md` at the zip's root:
+
+```bash
+# For your user, available in every project
+mkdir -p ~/.claude/skills/openobserve-k8s-operator
+curl -fsSL -o /tmp/o2-skill.zip https://github.com/openobserve/o2-k8s-operator/releases/latest/download/openobserve-k8s-operator-skill.zip
+unzip -o /tmp/o2-skill.zip -d ~/.claude/skills/openobserve-k8s-operator
+
+# Or for one repository, shared with everyone who clones it
+mkdir -p .claude/skills/openobserve-k8s-operator
+unzip -o /tmp/o2-skill.zip -d .claude/skills/openobserve-k8s-operator
+```
+
+From a checkout of this repository:
+
 ```bash
 # For your user, available in every project
 mkdir -p ~/.claude/skills
@@ -38,7 +54,8 @@ openobserve-k8s-operator/
 │   ├── composites-slos-synthetics.md CompositeAlert expressions, SLO indicators and sloRef, Synthetic credentials, StatusPage
 │   ├── enterprise.md                 AnomalyAlert, Downtime, RegexPattern + association, on-call team + ownership rule, IncidentIntegration, StatusPageDomain
 │   ├── prometheus-rules.md           PrometheusRuleBinding
-│   └── errors.md                     webhook rejections and Ready=False reasons, with fixes
+│   ├── errors.md                     webhook rejections and Ready=False reasons, with fixes
+│   └── condition-reasons.md          every condition and event reason: meaning, retryable, fix (generated)
 └── examples/
     ├── complete-stack/               Config -> folder -> template -> destinations -> function -> alerts -> pipelines -> dashboard -> stream -> saved view -> composite -> SLO -> synthetic -> status page -> Enterprise kinds
     ├── rejected/                     a Function the webhook must reject

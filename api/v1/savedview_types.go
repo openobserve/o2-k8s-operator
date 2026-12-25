@@ -34,6 +34,11 @@ type OpenObserveSavedViewSpec struct {
 	// +kubebuilder:default=false
 	// +optional
 	Adopt bool `json:"adopt,omitempty"`
+
+	// ManagementPolicy is Enforce, the default, which writes to OpenObserve, or DryRun, which writes nothing and records status.plannedChanges
+	// +kubebuilder:validation:Enum=Enforce;DryRun
+	// +optional
+	ManagementPolicy string `json:"managementPolicy,omitempty"`
 }
 
 // OpenObserveSavedViewStatus defines the observed state of an OpenObserve saved view
@@ -57,6 +62,10 @@ type OpenObserveSavedViewStatus struct {
 	// ObservedGeneration is the generation last synced
 	// +optional
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+
+	// PlannedChanges is what Enforce would write, set only while managementPolicy is DryRun
+	// +optional
+	PlannedChanges *PlannedChanges `json:"plannedChanges,omitempty"`
 }
 
 // +kubebuilder:object:root=true
@@ -98,6 +107,7 @@ func (in *OpenObserveSavedViewSpec) DeepCopy() *OpenObserveSavedViewSpec {
 
 func (in *OpenObserveSavedViewStatus) DeepCopyInto(out *OpenObserveSavedViewStatus) {
 	*out = *in
+	out.PlannedChanges = in.PlannedChanges.DeepCopy()
 	if in.Conditions != nil {
 		out.Conditions = make([]metav1.Condition, len(in.Conditions))
 		for i := range in.Conditions {

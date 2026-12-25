@@ -47,6 +47,11 @@ type OpenObservePipelineSpec struct {
 	// Edges define the connections between nodes
 	// +optional
 	Edges []PipelineEdge `json:"edges,omitempty"`
+
+	// ManagementPolicy is Enforce, the default, which writes to OpenObserve, or DryRun, which writes nothing and records status.plannedChanges
+	// +kubebuilder:validation:Enum=Enforce;DryRun
+	// +optional
+	ManagementPolicy string `json:"managementPolicy,omitempty"`
 }
 
 // PipelineSource defines the input stream for the pipeline
@@ -194,6 +199,10 @@ type OpenObservePipelineStatus struct {
 	// DeletionRetryCount counts the delete failures recorded on Ready, in-use refusals aside; the same failure again is not counted
 	// +optional
 	DeletionRetryCount int `json:"deletionRetryCount,omitempty"`
+
+	// PlannedChanges is what Enforce would write, set only while managementPolicy is DryRun
+	// +optional
+	PlannedChanges *PlannedChanges `json:"plannedChanges,omitempty"`
 }
 
 // +kubebuilder:object:root=true
@@ -339,6 +348,7 @@ func (in *OpenObservePipelineSpec) DeepCopy() *OpenObservePipelineSpec {
 
 func (in *OpenObservePipelineStatus) DeepCopyInto(out *OpenObservePipelineStatus) {
 	*out = *in
+	out.PlannedChanges = in.PlannedChanges.DeepCopy()
 	if in.Conditions != nil {
 		in, out := &in.Conditions, &out.Conditions
 		*out = make([]metav1.Condition, len(*in))
