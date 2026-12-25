@@ -130,13 +130,15 @@ jobs:
       - name: Release notes
         run: scripts/release-notes.sh "${GITHUB_REF_NAME}" release-notes.md
 
-      - name: Install manifests pinned to this release's image
+      - name: Install manifests pinned to this release's image, and the skill
         run: scripts/release-assets.sh "${{ needs.image.outputs.image }}"
 
       - name: Attest the release files
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: release-assets/*.yaml
+          subject-path: |
+            release-assets/*.yaml
+            release-assets/*.zip
 
       - name: Create the GitHub release
         env:
@@ -146,4 +148,4 @@ jobs:
           [[ "${GITHUB_REF_NAME}" == *-* ]] && flags+=(--prerelease)
           gh release create "${GITHUB_REF_NAME}" --verify-tag --title "${GITHUB_REF_NAME}" \
             --notes-file release-notes.md "${flags[@]}" \
-            release-assets/install.yaml release-assets/crds.yaml
+            release-assets/install.yaml release-assets/crds.yaml release-assets/openobserve-k8s-operator-skill.zip

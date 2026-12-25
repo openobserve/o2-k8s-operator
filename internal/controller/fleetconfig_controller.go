@@ -38,7 +38,11 @@ func (r *FleetConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	if r.ObserveOnly {
+		clearPlanOutsideDryRun(fc)
 		return orgObserveOnlyStop(ctx, r.Client, fc, "FleetConfig")
+	}
+	if handled, result, err := dryRunGate(ctx, r.Client, fc, fleetConfigFinalizer, r.dryRunKind(fc)); handled {
+		return result, err
 	}
 	if !fc.DeletionTimestamp.IsZero() {
 		return r.finalize(ctx, fc)
@@ -66,7 +70,7 @@ func (r *FleetConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	}
 	action, err := r.write(ctx, fc, o2, org, hash)
 	if err != nil {
-		return orgFail(ctx, r.Client, fc, "SyncFailed", err)
+		return orgFail(ctx, r.Client, fc, o2operator.ReasonSyncFailed, err)
 	}
 	fc.Status.ObservedGeneration = fc.Generation
 	fc.Status.LastSyncTime = &metav1.Time{Time: time.Now()}
@@ -89,7 +93,7 @@ func (r *FleetConfigReconciler) write(ctx context.Context, fc *o2operator.OpenOb
 	if err != nil {
 		return "", err
 	}
-	action := "Updated"
+	action := o2operator.ReasonUpdated
 	switch {
 	case existing == nil:
 		if err := fleetValidate(ctx, o2, org, fc.Spec.YAML); err != nil {
@@ -97,18 +101,18 @@ func (r *FleetConfigReconciler) write(ctx context.Context, fc *o2operator.OpenOb
 		}
 		if err := o2.CreateFleetConfig(ctx, org, id, fc.Spec.Description, fc.Spec.YAML); err != nil {
 			if openobserve.IsFleetConflict(err) {
-				return "", &blocked{"FleetConfigExists", fmt.Sprintf("a fleet configuration %q already exists; set spec.adopt: true to manage it", id)}
+				return "", &blocked{o2operator.ReasonFleetConfigExists, fmt.Sprintf("a fleet configuration %q already exists; set spec.adopt: true to manage it", id)}
 			}
 			return "", err
 		}
 		fc.Status.ConfigID, fc.Status.Organization, fc.Status.Version, fc.Status.YAMLHash = id, org, 0, ""
-		action = "Created"
+		action = o2operator.ReasonCreated
 	case fc.Status.ConfigID == "":
 		if !fc.Spec.Adopt {
-			return "", &blocked{"FleetConfigExists", fmt.Sprintf("a fleet configuration %q already exists; set spec.adopt: true to manage it", id)}
+			return "", &blocked{o2operator.ReasonFleetConfigExists, fmt.Sprintf("a fleet configuration %q already exists; set spec.adopt: true to manage it", id)}
 		}
 		fc.Status.ConfigID, fc.Status.Organization, fc.Status.Version = id, org, existing.LatestVersion
-		action = "Adopted"
+		action = o2operator.ReasonAdopted
 		if existing.LatestVersion > 0 {
 			latest, err := o2.FleetConfigVersionYAML(ctx, org, id, existing.LatestVersion)
 			if err != nil {
@@ -125,21 +129,21 @@ func (r *FleetConfigReconciler) write(ctx context.Context, fc *o2operator.OpenOb
 	if fc.Status.YAMLHash == hash && fc.Status.Version > 0 {
 		return action, nil
 	}
-	if action != "Created" {
+	if action != o2operator.ReasonCreated {
 		if err := fleetValidate(ctx, o2, org, fc.Spec.YAML); err != nil {
 			return "", err
 		}
 	}
 	version, err := o2.PublishFleetConfigVersion(ctx, org, id, fc.Spec.YAML, fc.Spec.Message)
 	if issues, ok := openobserve.FleetValidationIssues(err); ok {
-		return "", &blocked{"ValidationFailed", "OpenObserve refused to publish the yaml: " + strings.Join(issues.Errors(), "; ")}
+		return "", &blocked{o2operator.ReasonValidationFailed, "OpenObserve refused to publish the yaml: " + strings.Join(issues.Errors(), "; ")}
 	}
 	if err != nil {
 		return "", err
 	}
 	fc.Status.Version, fc.Status.YAMLHash = version, hash
-	if action == "Updated" {
-		action = "Published"
+	if action == o2operator.ReasonUpdated {
+		action = o2operator.ReasonPublished
 	}
 	return action, nil
 }
@@ -154,7 +158,7 @@ func (r *FleetConfigReconciler) finalize(ctx context.Context, fc *o2operator.Ope
 			return o2.DeleteFleetConfig(ctx, fc.Status.Organization, fc.Status.ConfigID)
 		})
 		if openobserve.IsFleetInUse(err) {
-			reason, err = "ConfigInUse", &blocked{"ConfigInUse", fmt.Sprintf("OpenObserve keeps fleet configuration %s while a fleet, collector or rollout uses it; "+
+			reason, err = o2operator.ReasonConfigInUse, &blocked{o2operator.ReasonConfigInUse, fmt.Sprintf("OpenObserve keeps fleet configuration %s while a fleet, collector or rollout uses it; "+
 				"move or delete those first, the delete is retried: %s", fc.Status.ConfigID, openobserve.OncallMessage(err))}
 		}
 		if err != nil {
@@ -180,7 +184,7 @@ func fleetValidate(ctx context.Context, o2 *openobserve.Client, org, yaml string
 		return err
 	}
 	if errs := issues.Errors(); len(errs) > 0 {
-		return &blocked{"ValidationFailed", "OpenObserve refuses this collector configuration, so nothing was published: " + strings.Join(errs, "; ")}
+		return &blocked{o2operator.ReasonValidationFailed, "OpenObserve refuses this collector configuration, so nothing was published: " + strings.Join(errs, "; ")}
 	}
 	return nil
 }

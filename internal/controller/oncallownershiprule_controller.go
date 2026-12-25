@@ -45,6 +45,9 @@ func (r *OncallOwnershipRuleReconciler) Reconcile(ctx context.Context, req ctrl.
 	if err := r.Get(ctx, req.NamespacedName, rule); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
+	if handled, result, err := dryRunGate(ctx, r.Client, rule, ownershipRuleFinalizer, r.dryRunKind(rule)); handled {
+		return result, err
+	}
 	if !rule.DeletionTimestamp.IsZero() {
 		return r.finalize(ctx, rule)
 	}
@@ -65,7 +68,7 @@ func (r *OncallOwnershipRuleReconciler) Reconcile(ctx context.Context, req ctrl.
 		return ctrl.Result{RequeueAfter: 5 * time.Minute}, r.Status().Update(ctx, rule)
 	}
 	if err != nil {
-		return ctrl.Result{RequeueAfter: enterpriseRetry}, r.fail(ctx, rule, "TeamNotReady", err)
+		return ctrl.Result{RequeueAfter: enterpriseRetry}, r.fail(ctx, rule, o2operator.ReasonTeamNotReady, err)
 	}
 	if rule.Status.RuleID != "" && rule.Status.TeamID == teamID && rule.Status.ObservedGeneration == rule.Generation &&
 		!resyncDue(rule.Status.LastSyncTime, r.ResyncInterval) {
@@ -78,7 +81,7 @@ func (r *OncallOwnershipRuleReconciler) Reconcile(ctx context.Context, req ctrl.
 		return ctrl.Result{RequeueAfter: 5 * time.Minute}, r.Status().Update(ctx, rule)
 	}
 	if err != nil {
-		return ctrl.Result{}, r.fail(ctx, rule, "SyncFailed", err)
+		return ctrl.Result{}, r.fail(ctx, rule, o2operator.ReasonSyncFailed, err)
 	}
 	rule.Status.RuleID, rule.Status.TeamID, rule.Status.Organization = id, teamID, org
 	rule.Status.ObservedGeneration = rule.Generation
@@ -126,21 +129,21 @@ func (r *OncallOwnershipRuleReconciler) write(ctx context.Context, rule *o2opera
 	}
 	want := &openobserve.OncallOwnershipRule{ID: rule.Status.RuleID, TeamID: teamID, Dimensions: rule.Spec.Dimensions}
 	var current *openobserve.OncallOwnershipRule
-	action := "Updated"
+	action := o2operator.ReasonUpdated
 	for i := range list {
 		switch {
 		case want.ID != "" && list[i].ID == want.ID:
 			current = &list[i]
 		case want.ID == "" && reflect.DeepEqual(list[i].Dimensions, want.Dimensions):
 			if !rule.Spec.Adopt {
-				return "", "", &blocked{"OwnershipRuleExists", fmt.Sprintf("rule %s already claims these dimensions; set spec.adopt: true to manage it", list[i].ID)}
+				return "", "", &blocked{o2operator.ReasonOwnershipRuleExists, fmt.Sprintf("rule %s already claims these dimensions; set spec.adopt: true to manage it", list[i].ID)}
 			}
-			current, want.ID, action = &list[i], list[i].ID, "Adopted"
+			current, want.ID, action = &list[i], list[i].ID, o2operator.ReasonAdopted
 		}
 	}
 	if current == nil {
 		id, err := o2.CreateOncallOwnershipRule(ctx, org, want)
-		return id, "Created", ownershipRefusal(err)
+		return id, o2operator.ReasonCreated, ownershipRefusal(err)
 	}
 	if current.TeamID != want.TeamID || !reflect.DeepEqual(current.Dimensions, want.Dimensions) {
 		if err := o2.UpdateOncallOwnershipRule(ctx, org, want); err != nil {
@@ -153,7 +156,7 @@ func (r *OncallOwnershipRuleReconciler) write(ctx context.Context, rule *o2opera
 // ownershipRefusal reports a path another rule claims, or a dimension the server refuses, as a state rather than a failure.
 func ownershipRefusal(err error) error {
 	if code, _ := openobserve.APIStatus(err); code == 400 || code == 409 {
-		return &blocked{"Refused", "OpenObserve refused the rule: " + openobserve.OncallMessage(err)}
+		return &blocked{o2operator.ReasonRefused, "OpenObserve refused the rule: " + openobserve.OncallMessage(err)}
 	}
 	return err
 }

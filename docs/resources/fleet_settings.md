@@ -83,7 +83,7 @@ spec:
 | `spec.fleetDefaults.offlineRatioPercent` | integer (int64) |  |  |  | The share of a rollout phase's collectors that may be offline before it halts, 1 to 100. Constraints: minimum 1; maximum 100. |
 | `spec.fleetDefaults.phaseTimeoutSecs` | integer (int64) |  |  |  | How long a rollout phase may take to converge, 60 to 86400 seconds. Constraints: minimum 60; maximum 86400. |
 | `spec.fleetDefaults.retentionDays` | integer (int64) |  |  |  | When offline collectors are removed, 0 to 3650 days; 0 keeps them. Constraints: minimum 0; maximum 3650. |
-| `spec.managementPolicy` | string |  | `Enforce` | `Enforce`, `Observe` | Enforce, which writes the settings, or Observe, which only reads them and reports drift. |
+| `spec.managementPolicy` | string |  | `Enforce` | `Enforce`, `Observe`, `DryRun` | Enforce, which writes the settings; Observe only reads them and reports drift; DryRun does the same and also records the drift in status.plannedChanges. |
 | `spec.org` | string |  |  |  | The organization whose settings are managed; defaults to the Config's organization. Constraints: spec.org cannot be changed; create a new FleetSettings instead. |
 | `spec.resetOnDelete` | boolean |  | `false` |  | ResetOnDelete writes the server defaults when the resource is deleted; false leaves the settings as they are. |
 | `spec.restrictedComponents` | []string |  |  |  | Component types configurations may not use; the server ignores case and underscores. |
@@ -106,3 +106,14 @@ spec:
 | `status.observed` | object (any) |  |  |  | Observed holds the managed fields as the server last returned them. |
 | `status.observedGeneration` | integer (int64) |  |  |  | The generation last synced. |
 | `status.organization` | string |  |  |  | The organization identifier the settings belong to. |
+| `status.plannedChanges` | object |  |  |  | What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun. |
+| `status.plannedChanges.action` | string | yes |  | `Create`, `Update`, `NoChange`, `Unknown` | Create, Update, NoChange, or Unknown when the plan could not be computed in full. |
+| `status.plannedChanges.changes` | []object |  |  |  | The fields that would change, at most 100. |
+| `status.plannedChanges.changes[].desired` | string |  |  |  | The value the spec sets, as compact JSON cut to 256 characters; empty for a secret. |
+| `status.plannedChanges.changes[].path` | string | yes |  |  | Dotted field path. |
+| `status.plannedChanges.changes[].secret` | boolean |  |  |  | True when the values are credentials and are not shown. |
+| `status.plannedChanges.changes[].server` | string |  |  |  | The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret. |
+| `status.plannedChanges.computedAt` | string |  |  |  | When the plan was computed; a recheck that finds the same plan keeps this time. |
+| `status.plannedChanges.message` | string |  |  |  | Why the plan is incomplete, when it is. |
+| `status.plannedChanges.observedGeneration` | integer (int64) |  |  |  | Generation the plan was computed for. |
+| `status.plannedChanges.truncated` | boolean |  |  |  | True when changes or values were cut to fit. |

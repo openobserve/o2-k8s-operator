@@ -349,6 +349,9 @@ done
 log "updates keep identity"
 "${root}/test/e2e/updates.sh" "$local_port" "$oo_user" "$oo_pass" "$ns" || fail "updates.sh"
 
+log "managementPolicy DryRun writes nothing, and a flip to Enforce syncs"
+"${root}/test/e2e/dryrun.sh" "$local_port" "$oo_user" "$oo_pass" "$ns" || fail "dryrun.sh"
+
 log "optional settings, dropped fields, UI-set values, folders, streams, saved views and drift correction"
 "${root}/test/e2e/settings.sh" "$local_port" "$oo_user" "$oo_pass" "$ns" || fail "settings.sh"
 

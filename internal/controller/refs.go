@@ -54,7 +54,7 @@ func unresolvedCredentials(paths []string) *blocked {
 	if len(paths) == 0 {
 		return nil
 	}
-	return &blocked{"UnresolvedCredentials", fmt.Sprintf("%s still holds %s from o2 export: put the real credential there, or name the Secret "+
+	return &blocked{o2operator.ReasonUnresolvedCredentials, fmt.Sprintf("%s still holds %s from o2 export: put the real credential there, or name the Secret "+
 		"that holds it; nothing is sent to OpenObserve until then", strings.Join(paths, ", "), openobserve.SecretPlaceholder)}
 }
 
@@ -66,7 +66,7 @@ func connectOrg(ctx context.Context, c client.Client, ref o2operator.ConfigRefer
 	}
 	o2, err := newClientFromConfig(ctx, c, config)
 	if err != nil {
-		return nil, "", credentialsReason(err, "ClientError"), err
+		return nil, "", credentialsReason(err, o2operator.ReasonClientError), err
 	}
 	orgName := specOrg
 	if orgName == "" {
@@ -74,7 +74,7 @@ func connectOrg(ctx context.Context, c client.Client, ref o2operator.ConfigRefer
 	}
 	org, err := o2.ResolveOrgIdentifier(ctx, orgName)
 	if err != nil {
-		return nil, "", "OrgResolveFailed", err
+		return nil, "", o2operator.ReasonOrgResolveFailed, err
 	}
 	return o2, org, "", nil
 }
@@ -221,7 +221,7 @@ func blockedReference(what string, conds []metav1.Condition) *blocked {
 		return nil
 	}
 	switch c.Reason {
-	case "SyntheticsDisabled", "EnterpriseRequired", "FeatureDisabled":
+	case o2operator.ReasonSyntheticsDisabled, o2operator.ReasonEnterpriseRequired, o2operator.ReasonFeatureDisabled:
 		return &blocked{c.Reason, what + ": " + c.Message}
 	}
 	return nil

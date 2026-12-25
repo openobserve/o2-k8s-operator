@@ -52,6 +52,9 @@ func (r *DashboardReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 		log.Error(err, "Failed to get Dashboard")
 		return ctrl.Result{}, err
 	}
+	if handled, result, err := dryRunGate(ctx, r.Client, dashboard, dashboardFinalizer, r.dryRunKind(dashboard)); handled {
+		return result, err
+	}
 
 	// Handle deletion
 	if !dashboard.DeletionTimestamp.IsZero() {
@@ -69,7 +72,7 @@ func (r *DashboardReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 						"error", err.Error())
 
 					// The same refusal again is not written, so the retry does not rewrite the resource.
-					if inUseFailure(&dashboard.Status.Conditions, dashboard.Generation, "DashboardInUse", "Dashboard cannot be deleted from OpenObserve: "+err.Error()) {
+					if inUseFailure(&dashboard.Status.Conditions, dashboard.Generation, o2operator.ReasonDashboardInUse, "Dashboard cannot be deleted from OpenObserve: "+err.Error()) {
 						if updateErr := r.Status().Update(ctx, dashboard); updateErr != nil {
 							log.Error(updateErr, "Failed to update status")
 						}
@@ -109,7 +112,7 @@ func (r *DashboardReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	config, err := r.resolveConfig(ctx, dashboard)
 	if err != nil {
 		log.Error(err, "Failed to resolve OpenObserveConfig")
-		r.setCondition(dashboard, "ConfigResolved", metav1.ConditionFalse, "ConfigNotFound", err.Error())
+		r.setCondition(dashboard, "ConfigResolved", metav1.ConditionFalse, o2operator.ReasonConfigNotFound, err.Error())
 		r.setCondition(dashboard, "Ready", metav1.ConditionFalse, configErrorReason(err), "Failed to resolve OpenObserveConfig: "+err.Error())
 		if updateErr := r.Status().Update(ctx, dashboard); updateErr != nil {
 			log.Error(updateErr, "Failed to update status")
@@ -117,13 +120,13 @@ func (r *DashboardReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 		return ctrl.Result{}, err
 	}
 
-	r.setCondition(dashboard, "ConfigResolved", metav1.ConditionTrue, "ConfigFound", fmt.Sprintf("OpenObserveConfig '%s' resolved", config.Name))
+	r.setCondition(dashboard, "ConfigResolved", metav1.ConditionTrue, o2operator.ReasonConfigFound, fmt.Sprintf("OpenObserveConfig '%s' resolved", config.Name))
 
 	// Get credentials from the config's secret
 	o2Client, err := r.createClientFromConfig(ctx, config)
 	if err != nil {
 		log.Error(err, "Failed to create OpenObserve client")
-		r.setCondition(dashboard, "Ready", metav1.ConditionFalse, credentialsReason(err, "ClientError"), err.Error())
+		r.setCondition(dashboard, "Ready", metav1.ConditionFalse, credentialsReason(err, o2operator.ReasonClientError), err.Error())
 		if updateErr := r.Status().Update(ctx, dashboard); updateErr != nil {
 			log.Error(updateErr, "Failed to update status")
 		}
@@ -144,7 +147,7 @@ func (r *DashboardReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	org, err := o2Client.ResolveOrgIdentifier(ctx, orgName)
 	if err != nil {
 		log.Error(err, "Failed to resolve organization", "orgName", orgName)
-		r.setCondition(dashboard, "Ready", metav1.ConditionFalse, "OrgResolveFailed", err.Error())
+		r.setCondition(dashboard, "Ready", metav1.ConditionFalse, o2operator.ReasonOrgResolveFailed, err.Error())
 		if updateErr := r.Status().Update(ctx, dashboard); updateErr != nil {
 			log.Error(updateErr, "Failed to update status")
 		}
@@ -195,7 +198,7 @@ func (r *DashboardReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	folderID, err := o2Client.GetOrCreateFolder(org, "dashboards", folderName)
 	if err != nil {
 		log.Error(err, "Failed to get or create folder", "folderName", folderName)
-		r.setCondition(dashboard, "Ready", metav1.ConditionFalse, "FolderError", err.Error())
+		r.setCondition(dashboard, "Ready", metav1.ConditionFalse, o2operator.ReasonFolderError, err.Error())
 		if updateErr := r.Status().Update(ctx, dashboard); updateErr != nil {
 			log.Error(updateErr, "Failed to update status")
 		}
@@ -216,7 +219,7 @@ func (r *DashboardReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 			existing, err := o2Client.GetDashboardByTitle(ctx, org, folderID, dashboard.Spec.Title)
 			if err != nil {
 				// Only a successful lookup proves the title is free; creating on a failed one can duplicate the dashboard.
-				return r.failSync(ctx, dashboard, "LookupFailed", err)
+				return r.failSync(ctx, dashboard, o2operator.ReasonLookupFailed, err)
 			}
 
 			if existing != nil {
@@ -225,21 +228,21 @@ func (r *DashboardReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 				log.Info("Updating adopted dashboard", "dashboardID", existing.DashboardID, "organization", org)
 				// The ID is recorded only once the update lands, so a failed adoption never deletes a dashboard it did not manage.
 				if err := o2Client.UpdateDashboard(ctx, org, existing.DashboardID, folderID, existing.Hash, dashboard); err != nil {
-					return r.failSync(ctx, dashboard, "UpdateFailed", err)
+					return r.failSync(ctx, dashboard, o2operator.ReasonUpdateFailed, err)
 				}
 				dashboard.Status.DashboardID = existing.DashboardID
 				dashboard.Status.FolderID = folderID
 				dashboard.Status.LastSyncTime = &metav1.Time{Time: metav1.Now().Time}
 				dashboard.Status.ObservedGeneration = dashboard.Generation
-				r.setCondition(dashboard, "Ready", metav1.ConditionTrue, "Synced", "Adopted existing dashboard in OpenObserve")
-				r.setCondition(dashboard, "Synced", metav1.ConditionTrue, "Adopted", fmt.Sprintf("Adopted dashboard with ID: %s", existing.DashboardID))
+				r.setCondition(dashboard, "Ready", metav1.ConditionTrue, o2operator.ReasonSynced, "Adopted existing dashboard in OpenObserve")
+				r.setCondition(dashboard, "Synced", metav1.ConditionTrue, o2operator.ReasonAdopted, fmt.Sprintf("Adopted dashboard with ID: %s", existing.DashboardID))
 			} else {
 				// Create new dashboard
 				log.Info("Creating dashboard in OpenObserve", "dashboard", dashboard.Name, "organization", org, "folder", folderName)
 				resp, err := o2Client.CreateDashboard(ctx, org, folderID, dashboard)
 				if err != nil {
 					log.Error(err, "Failed to create dashboard in OpenObserve")
-					r.setCondition(dashboard, "Ready", metav1.ConditionFalse, "CreateFailed", err.Error())
+					r.setCondition(dashboard, "Ready", metav1.ConditionFalse, o2operator.ReasonCreateFailed, err.Error())
 					dashboard.Status.LastSyncTime = &metav1.Time{Time: metav1.Now().Time}
 
 					// Fetch fresh resource before updating status
@@ -259,8 +262,8 @@ func (r *DashboardReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 				dashboard.Status.Organization = org
 				dashboard.Status.LastSyncTime = &metav1.Time{Time: metav1.Now().Time}
 				dashboard.Status.ObservedGeneration = dashboard.Generation
-				r.setCondition(dashboard, "Ready", metav1.ConditionTrue, "Synced", "Dashboard created successfully in OpenObserve")
-				r.setCondition(dashboard, "Synced", metav1.ConditionTrue, "Created", fmt.Sprintf("Dashboard created with ID: %s", resp.DashboardID))
+				r.setCondition(dashboard, "Ready", metav1.ConditionTrue, o2operator.ReasonSynced, "Dashboard created successfully in OpenObserve")
+				r.setCondition(dashboard, "Synced", metav1.ConditionTrue, o2operator.ReasonCreated, fmt.Sprintf("Dashboard created with ID: %s", resp.DashboardID))
 
 				log.Info("Dashboard created successfully", "dashboardID", resp.DashboardID)
 			}
@@ -270,7 +273,7 @@ func (r *DashboardReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 			existing, err := o2Client.GetDashboard(ctx, org, dashboard.Status.DashboardID)
 			if err != nil {
 				// Recreating on a failed read would leave a duplicate dashboard behind.
-				return r.failSync(ctx, dashboard, "GetFailed", err)
+				return r.failSync(ctx, dashboard, o2operator.ReasonGetFailed, err)
 			}
 			if existing == nil {
 				log.Info("Dashboard not found in OpenObserve (may have been deleted externally), will recreate",
@@ -280,7 +283,7 @@ func (r *DashboardReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 				dashboard.Status.DashboardID = ""
 				resp, createErr := o2Client.CreateDashboard(ctx, org, folderID, dashboard)
 				if createErr != nil {
-					return r.failSync(ctx, dashboard, "RecreateFailed", createErr)
+					return r.failSync(ctx, dashboard, o2operator.ReasonRecreateFailed, createErr)
 				}
 
 				dashboard.Status.DashboardID = resp.DashboardID
@@ -288,8 +291,8 @@ func (r *DashboardReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 				dashboard.Status.Organization = org
 				dashboard.Status.LastSyncTime = &metav1.Time{Time: metav1.Now().Time}
 				dashboard.Status.ObservedGeneration = dashboard.Generation
-				r.setCondition(dashboard, "Ready", metav1.ConditionTrue, "Synced", "Dashboard recreated successfully in OpenObserve")
-				r.setCondition(dashboard, "Synced", metav1.ConditionTrue, "Recreated", fmt.Sprintf("Dashboard recreated with ID: %s", resp.DashboardID))
+				r.setCondition(dashboard, "Ready", metav1.ConditionTrue, o2operator.ReasonSynced, "Dashboard recreated successfully in OpenObserve")
+				r.setCondition(dashboard, "Synced", metav1.ConditionTrue, o2operator.ReasonRecreated, fmt.Sprintf("Dashboard recreated with ID: %s", resp.DashboardID))
 				log.Info("Dashboard recreated successfully after external deletion", "dashboardID", resp.DashboardID)
 			} else {
 				// The GET body carries no folder, so the stored status folder (or a list scan) says where it is.
@@ -303,7 +306,7 @@ func (r *DashboardReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 					log.Info("Dashboard folder changed, moving", "dashboardID", dashboard.Status.DashboardID,
 						"from", currentFolder, "to", folderID)
 					if err := o2Client.MoveDashboard(ctx, org, dashboard.Status.DashboardID, currentFolder, folderID); err != nil {
-						return r.failSync(ctx, dashboard, "MoveFailed", err)
+						return r.failSync(ctx, dashboard, o2operator.ReasonMoveFailed, err)
 					}
 					if moved, err := o2Client.GetDashboard(ctx, org, dashboard.Status.DashboardID); err == nil && moved != nil {
 						hash = moved.Hash
@@ -312,15 +315,15 @@ func (r *DashboardReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 
 				log.Info("Updating dashboard in OpenObserve", "dashboard", dashboard.Name, "dashboardID", dashboard.Status.DashboardID, "organization", org)
 				if err := o2Client.UpdateDashboard(ctx, org, dashboard.Status.DashboardID, folderID, hash, dashboard); err != nil {
-					return r.failSync(ctx, dashboard, "UpdateFailed", err)
+					return r.failSync(ctx, dashboard, o2operator.ReasonUpdateFailed, err)
 				}
 
 				dashboard.Status.FolderID = folderID
 				dashboard.Status.Organization = org
 				dashboard.Status.LastSyncTime = &metav1.Time{Time: metav1.Now().Time}
 				dashboard.Status.ObservedGeneration = dashboard.Generation
-				r.setCondition(dashboard, "Ready", metav1.ConditionTrue, "Synced", "Dashboard updated successfully in OpenObserve")
-				r.setCondition(dashboard, "Synced", metav1.ConditionTrue, "Updated", "Dashboard synchronized with OpenObserve")
+				r.setCondition(dashboard, "Ready", metav1.ConditionTrue, o2operator.ReasonSynced, "Dashboard updated successfully in OpenObserve")
+				r.setCondition(dashboard, "Synced", metav1.ConditionTrue, o2operator.ReasonUpdated, "Dashboard synchronized with OpenObserve")
 				log.Info("Dashboard updated successfully")
 			}
 		}

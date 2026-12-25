@@ -47,6 +47,9 @@ func (r *ServiceAccountReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	if err := r.Get(ctx, req.NamespacedName, sa); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
+	if handled, result, err := dryRunGate(ctx, r.Client, sa, serviceAccountFinalizer, r.dryRunKind(sa)); handled {
+		return result, err
+	}
 	if !sa.DeletionTimestamp.IsZero() {
 		return r.finalize(ctx, sa)
 	}
@@ -61,7 +64,7 @@ func (r *ServiceAccountReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		return identityBlocked(ctx, r.Client, sa, b)
 	}
 	if err != nil {
-		return ctrl.Result{}, identityFail(ctx, r.Client, sa, orDefault(reason, credentialsReason(err, "ConfigError")), err)
+		return ctrl.Result{}, identityFail(ctx, r.Client, sa, orDefault(reason, credentialsReason(err, o2operator.ReasonConfigError)), err)
 	}
 	o2, org, reason, err := connectOrg(ctx, r.Client, sa.Spec.ConfigRef, sa.Namespace, sa.Spec.Org)
 	if err != nil {
@@ -76,7 +79,7 @@ func (r *ServiceAccountReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		return identityBlocked(ctx, r.Client, sa, b)
 	}
 	if err != nil {
-		return ctrl.Result{}, identityFail(ctx, r.Client, sa, "SyncFailed", err)
+		return ctrl.Result{}, identityFail(ctx, r.Client, sa, o2operator.ReasonSyncFailed, err)
 	}
 	sa.Status.ObservedGeneration = sa.Generation
 	sa.Status.LastSyncTime = &metav1.Time{Time: time.Now()}
@@ -98,7 +101,7 @@ func (r *ServiceAccountReconciler) checkSelf(ctx context.Context, sa *o2operator
 		return err
 	}
 	if strings.EqualFold(strings.TrimSpace(creds.Username), strings.TrimSpace(sa.Spec.Email)) {
-		return &blocked{"SelfReference", fmt.Sprintf("%s is the account of Config %s; the operator never manages the account it signs in with", sa.Spec.Email, config.Name)}
+		return &blocked{o2operator.ReasonSelfReference, fmt.Sprintf("%s is the account of Config %s; the operator never manages the account it signs in with", sa.Spec.Email, config.Name)}
 	}
 	return nil
 }
@@ -122,23 +125,23 @@ func (r *ServiceAccountReconciler) write(ctx context.Context, sa *o2operator.Ope
 	if err != nil {
 		return "", err
 	}
-	action, token := "Updated", ""
+	action, token := o2operator.ReasonUpdated, ""
 	switch {
 	case acct != nil && acct.IsSystem:
-		return "", &blocked{"SystemAccount", fmt.Sprintf("%s is a system service account, which OpenObserve does not let anyone change", email)}
+		return "", &blocked{o2operator.ReasonSystemAccount, fmt.Sprintf("%s is a system service account, which OpenObserve does not let anyone change", email)}
 	case acct != nil && sa.Status.Organization == "" && !s.Adopt:
-		return "", &blocked{"ServiceAccountExists", fmt.Sprintf("a service account %s already exists; set spec.adopt: true to manage it", email)}
+		return "", &blocked{o2operator.ReasonServiceAccountExists, fmt.Sprintf("a service account %s already exists; set spec.adopt: true to manage it", email)}
 	case acct != nil && sa.Status.Organization == "":
-		action, token = "Adopted", acct.Token
+		action, token = o2operator.ReasonAdopted, acct.Token
 	case acct == nil:
 		created, err := o2.CreateServiceAccount(ctx, org, email, s.FirstName, s.LastName)
 		if openobserve.IsServiceAccountExists(err) {
-			return "", &blocked{"ServiceAccountExists", fmt.Sprintf("%s already exists in OpenObserve as a user or service account", email)}
+			return "", &blocked{o2operator.ReasonServiceAccountExists, fmt.Sprintf("%s already exists in OpenObserve as a user or service account", email)}
 		}
 		if err != nil {
 			return "", err
 		}
-		action, token = "Created", created.Token
+		action, token = o2operator.ReasonCreated, created.Token
 		acct = &openobserve.ServiceAccount{Email: email, FirstName: s.FirstName, LastName: s.LastName}
 		sa.Status.TokenRotation = s.RotateToken
 	}
@@ -156,13 +159,13 @@ func (r *ServiceAccountReconciler) write(ctx context.Context, sa *o2operator.Ope
 		if err != nil {
 			return "", err
 		}
-		action, token = "TokenRotated", rotated.Token
+		action, token = o2operator.ReasonTokenRotated, rotated.Token
 	}
 	if err := r.storeToken(ctx, sa, email, token, acct.Token); err != nil {
 		return "", err
 	}
 	// Recorded only once the Secret holds the new token, so a failed write rotates again instead of keeping the revoked one.
-	if action == "TokenRotated" {
+	if action == o2operator.ReasonTokenRotated {
 		sa.Status.TokenRotation = s.RotateToken
 	}
 	return action, nil
@@ -203,7 +206,7 @@ func (r *ServiceAccountReconciler) storeToken(ctx context.Context, sa *o2operato
 		token = listed
 	}
 	if token == "" {
-		return &blocked{"TokenUnavailable", fmt.Sprintf("OpenObserve did not return the token of service account %s, so Secret %s was not written; "+
+		return &blocked{o2operator.ReasonTokenUnavailable, fmt.Sprintf("OpenObserve did not return the token of service account %s, so Secret %s was not written; "+
 			"raise spec.rotateToken to issue a new token (the current one stops working)", email, ref.Name)}
 	}
 	data := map[string][]byte{key: []byte(token), userKey: []byte(email)}
@@ -236,7 +239,7 @@ func (r *ServiceAccountReconciler) finalize(ctx context.Context, sa *o2operator.
 		reason, err := remoteRevoke(ctx, r.Client, sa.Spec.ConfigRef, sa, sa.Spec.Org, "service account", func(o2 *openobserve.Client, _ string) error {
 			// The Config may have been switched to this account since it was synced; deleting it would cut the operator off.
 			if strings.EqualFold(strings.TrimSpace(o2.Username), email) {
-				return &blocked{"SelfReference", fmt.Sprintf("%s is now the account of the Config; it is not deleted while the operator signs in with it. "+
+				return &blocked{o2operator.ReasonSelfReference, fmt.Sprintf("%s is now the account of the Config; it is not deleted while the operator signs in with it. "+
 					"Point the Config at another account, or remove the finalizer to leave it in OpenObserve", email)}
 			}
 			return o2.DeleteServiceAccount(ctx, sa.Status.Organization, email)

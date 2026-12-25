@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	o2operator "github.com/openobserve/o2-k8s-operator/v2/api/v1"
 	"github.com/openobserve/o2-k8s-operator/v2/internal/configref"
 	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
 )
@@ -38,14 +39,14 @@ func unresolvedOutbound(body interface{}, sources secretSources) *blocked {
 	if len(named) == 0 {
 		return nil
 	}
-	return &blocked{"UnresolvedCredentials", fmt.Sprintf("%s still holds %s from o2 export: put the real credential in the Secret; "+
+	return &blocked{o2operator.ReasonUnresolvedCredentials, fmt.Sprintf("%s still holds %s from o2 export: put the real credential in the Secret; "+
 		"nothing is sent to OpenObserve until then", strings.Join(named, ", "), openobserve.SecretPlaceholder)}
 }
 
 // credentialsReason is UnresolvedCredentials when a Config's credentials Secret holds an export placeholder, else fallback.
 func credentialsReason(err error, fallback string) string {
 	if configref.IsUnresolvedCredentials(err) {
-		return "UnresolvedCredentials"
+		return o2operator.ReasonUnresolvedCredentials
 	}
 	return fallback
 }

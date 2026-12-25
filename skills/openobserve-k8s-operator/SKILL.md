@@ -1,6 +1,6 @@
 ---
 name: openobserve-k8s-operator
-description: Write, review, install and debug OpenObserve Kubernetes operator resources (apiVersion openobserve.ai/v1alpha1) - Config, Alert, AlertTemplate, Destination, Function, Pipeline, Dashboard and PrometheusRuleBinding - and the operator's Helm chart (o2-k8s-operator), manifests and security settings (endpoint allowlist, namespace grants, TLS, RBAC). Covers every alert query type, pipeline sources, nodes and edges, dashboard JSON, turning PrometheusRules into OpenObserve alerts, apply order, and decoding webhook rejections and Ready=False reasons. Use whenever a task involves the OpenObserve operator, an openobserve.ai custom resource, or managing OpenObserve configuration with Kubernetes, GitOps, Argo CD or Flux.
+description: Write, review, install and debug OpenObserve Kubernetes operator resources (apiVersion openobserve.ai/v1alpha1) and its Helm chart (o2-k8s-operator). Kinds - Config; alerting - Alert, AlertTemplate, Destination, CompositeAlert, AnomalyAlert, SLO, Downtime, PrometheusRuleBinding; data - Stream, Function, Pipeline, RegexPattern, StreamPatternAssociation; dashboards - Dashboard, Folder, SavedView; Synthetic, StatusPage and StatusPageDomain; on-call - OncallTeam, OncallOwnershipRule, OncallRoutingConfig, IncidentIntegration; org - OrgSettings, AlertCalibrationConfig; identity - IngestionToken, OpenObserveServiceAccount, OpenObserveRole, OpenObserveGroup; Fleet - FleetSettings, FleetConfig, Fleet, FleetToken. Covers apply order, security settings, managementPolicy DryRun and status.plannedChanges, webhook rejections and Ready condition reasons. Use whenever a task involves the OpenObserve operator, an openobserve.ai custom resource, or managing OpenObserve with Kubernetes, GitOps, Argo CD or Flux.
 ---
 
 # OpenObserve Kubernetes operator
@@ -83,6 +83,17 @@ All kinds: `apiVersion: openobserve.ai/v1alpha1`, namespaced.
 | `OncallOwnershipRule` | `o2ownership` | Enterprise: routes pages by dimensions to a team | [enterprise](references/enterprise.md) |
 | `IncidentIntegration` | `o2incidentint` | Enterprise: inbound alert source; token to an owned Secret | [enterprise](references/enterprise.md) |
 | `StatusPageDomain` | `o2statuspagedomain` | Enterprise: custom hostname for a status page, verified by DNS | [enterprise](references/enterprise.md) |
+| `OrgSettings` | `o2orgsettings` | Opt-in org kind: one organization's settings; Observe to only read | [org-settings-and-fleet](references/org-settings-and-fleet.md) |
+| `AlertCalibrationConfig` | `o2alertcalibration` | Enterprise, opt-in org kind: alert calibration of an organization | [org-settings-and-fleet](references/org-settings-and-fleet.md) |
+| `FleetSettings` | `o2fleetsettings` | Enterprise, opt-in org kind: fleet defaults of an organization | [org-settings-and-fleet](references/org-settings-and-fleet.md) |
+| `OncallRoutingConfig` | `o2oncallrouting` | Enterprise, opt-in org kind: the organization's default on-call team | [org-settings-and-fleet](references/org-settings-and-fleet.md) |
+| `FleetConfig` | `o2fleetconfig` | Enterprise, opt-in org kind: collector configuration, published as versions | [org-settings-and-fleet](references/org-settings-and-fleet.md) |
+| `Fleet` | `o2fleet` | Enterprise, opt-in org kind: fleet of OpenTelemetry collectors and the version it runs | [org-settings-and-fleet](references/org-settings-and-fleet.md) |
+| `FleetToken` | `o2fleettoken` | Enterprise, opt-in org kind: fleet enrollment token to an owned Secret | [org-settings-and-fleet](references/org-settings-and-fleet.md) |
+| `IngestionToken` | `o2ingesttoken` | Opt-in identity kind: ingestion token to an owned Secret; disabled, never deleted | [identity](references/identity.md) |
+| `OpenObserveServiceAccount` | `o2sa` | Opt-in identity kind: service account, token to an owned Secret | [identity](references/identity.md) |
+| `OpenObserveRole` | `o2role` | Enterprise (OpenFGA), opt-in identity kind: custom role | [identity](references/identity.md) |
+| `OpenObserveGroup` | `o2group` | Enterprise (OpenFGA), opt-in identity kind: user group | [identity](references/identity.md) |
 
 Every kind except `Config` has `spec.configRef.name` (and `namespace` for a
 `Config` elsewhere that lists this namespace in `spec.allowedNamespaces`).
@@ -145,6 +156,57 @@ Every kind except `Config` has `spec.configRef.name` (and `namespace` for a
 A private CA goes in a Secret referenced by `Config.spec.caBundleSecretRef`
 (`key` default `ca.crt`), never `tlsVerify: false`. Writing a `Config` is
 privileged: it decides where its namespace's credentials go.
+
+## DryRun: propose a change without writing it
+
+Every kind takes `spec.managementPolicy`. Unset or `Enforce` writes to
+OpenObserve as before. With `DryRun` the webhook validates the resource
+exactly as for Enforce (live-server checks included); the reconcile reads the
+server through a client that refuses every request but GET and HEAD, runs the
+read-only checks Enforce makes before writing, and records what Enforce would
+change in `status.plannedChanges`; nothing is written to OpenObserve. Server
+checks that need a POST (a composite's expression, a fleet configuration's YAML)
+run in Enforce only. The org singletons also take `Observe`, which reports
+drift only.
+
+- `Ready` is `False` with reason `DryRun` and a summary such as "would update 3
+  fields; nothing was written", or `PlanFailed` when the plan could not be
+  computed. The plan is computed again every few minutes. A `Config` keeps the
+  `Ready` its connection check gives (dependents need it) and plans `NoChange`.
+- `status.plannedChanges.action` is `Create`, `Update`, `NoChange` or `Unknown`;
+  `changes[]` lists `path`, `server` and `desired` values (at most 100, each
+  cut to 256 characters, `truncated: true` when cut). Credentials are never
+  shown: a changed secret has `secret: true` and no values, as in `o2 diff`.
+- `message` explains an incomplete plan, such as a referenced Alert or
+  Destination that is not on the server yet (it may be in DryRun too), or a
+  name taken without `spec.adopt`. A folder Enforce would create is listed as a
+  change, not created.
+- Flip to `Enforce` to apply: the generation changes and the next reconcile
+  syncs. Switching an Enforce resource to DryRun stops writing at once and keeps
+  its status IDs. Deleting a DryRun resource never deletes anything in
+  OpenObserve; one whose status records an object an earlier Enforce wrote gets
+  a `LeftInOpenObserve` Warning event. An org singleton is released silently,
+  as in Observe.
+
+DryRun guarantees only that nothing is written to OpenObserve.
+`plannedChanges` is a best-effort prediction: it covers the common cases, says
+`Unknown` with Enforce's reason where it cannot tell, and has known limits
+(lagging server lists, values the server returns only through a write,
+duplicate generated alerts, settings where `0` and unset compare equal). The
+guide "Using the operator with AI agents" lists them. Use the plan to review a
+change, not as proof of what Enforce will do.
+
+For agent-authored changes, open the pull request with `managementPolicy:
+DryRun`, let a reviewer read `kubectl get <kind>.openobserve.ai <name> -o
+jsonpath='{.status.plannedChanges}'`, then flip it to `Enforce`.
+
+## Reading condition reasons
+
+Every reason on a condition or event is a constant in `api/v1`, listed with its
+meaning, whether the operator retries on its own, and the fix in
+[references/condition-reasons.md](references/condition-reasons.md) (generated
+from the operator's code, so it is always complete). Branch on `reason`, never
+on `message`; reasons are never renamed or removed.
 
 ## When something fails
 

@@ -44,6 +44,9 @@ func (r *GroupReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	if err := r.Get(ctx, req.NamespacedName, g); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
+	if handled, result, err := dryRunGate(ctx, r.Client, g, groupFinalizer, r.dryRunKind(g)); handled {
+		return result, err
+	}
 	if !g.DeletionTimestamp.IsZero() {
 		return r.finalize(ctx, g)
 	}
@@ -62,14 +65,14 @@ func (r *GroupReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	}
 	roles, err := r.resolveRoles(ctx, g, org)
 	if isRefNotReady(err) {
-		readyCondition(&g.Status.Conditions, g.Generation, metav1.ConditionFalse, "RoleRefNotReady", err.Error())
+		readyCondition(&g.Status.Conditions, g.Generation, metav1.ConditionFalse, o2operator.ReasonRoleRefNotReady, err.Error())
 		return ctrl.Result{RequeueAfter: enterpriseRetry}, r.Status().Update(ctx, g)
 	}
 	if b, ok := err.(*blocked); ok {
 		return identityBlocked(ctx, r.Client, g, b)
 	}
 	if err != nil {
-		return ctrl.Result{}, identityFail(ctx, r.Client, g, "RoleRefInvalid", err)
+		return ctrl.Result{}, identityFail(ctx, r.Client, g, o2operator.ReasonRoleRefInvalid, err)
 	}
 	if g.Status.Organization != "" && g.Status.ObservedGeneration == g.Generation && slices.Equal(g.Status.ResolvedRoles, roles) &&
 		meta.IsStatusConditionTrue(g.Status.Conditions, "Ready") &&
@@ -81,7 +84,7 @@ func (r *GroupReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		return identityBlocked(ctx, r.Client, g, b)
 	}
 	if err != nil {
-		return ctrl.Result{}, identityFail(ctx, r.Client, g, "SyncFailed", err)
+		return ctrl.Result{}, identityFail(ctx, r.Client, g, o2operator.ReasonSyncFailed, err)
 	}
 	g.Status.ObservedGeneration = g.Generation
 	g.Status.LastSyncTime = &metav1.Time{Time: time.Now()}
@@ -129,17 +132,17 @@ func (r *GroupReconciler) write(ctx context.Context, g *o2operator.OpenObserveGr
 	if err != nil {
 		return "", err
 	}
-	action := "Updated"
+	action := o2operator.ReasonUpdated
 	switch {
 	case current != nil && g.Status.Organization == "" && !s.Adopt:
-		return "", &blocked{"GroupExists", fmt.Sprintf("a group named %q already exists; set spec.adopt: true to manage it", s.Name)}
+		return "", &blocked{o2operator.ReasonGroupExists, fmt.Sprintf("a group named %q already exists; set spec.adopt: true to manage it", s.Name)}
 	case current != nil && g.Status.Organization == "":
-		action = "Adopted"
+		action = o2operator.ReasonAdopted
 	case current == nil:
 		if err := o2.CreateFGAGroup(ctx, org, s.Name); err != nil {
 			return "", err
 		}
-		action, current = "Created", &openobserve.FGAGroup{Name: s.Name}
+		action, current = o2operator.ReasonCreated, &openobserve.FGAGroup{Name: s.Name}
 	}
 	g.Status.Organization = org
 	var u openobserve.FGAGroupUpdate

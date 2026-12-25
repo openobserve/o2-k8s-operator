@@ -47,6 +47,9 @@ func (r *SLOReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 	if err := r.Get(ctx, req.NamespacedName, slo); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
+	if handled, result, err := dryRunGate(ctx, r.Client, slo, sloFinalizer, r.dryRunKind(slo)); handled {
+		return result, err
+	}
 	if !slo.DeletionTimestamp.IsZero() {
 		return r.finalize(ctx, slo)
 	}
@@ -66,7 +69,7 @@ func (r *SLOReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 		source = a.AlertID
 		if a.AlertRef != "" {
 			if source, err = alertRefID(ctx, r.Client, slo.Namespace, a.AlertRef, org); err != nil {
-				return ctrl.Result{RequeueAfter: sloRetry}, r.fail(ctx, slo, "AlertNotReady", err)
+				return ctrl.Result{RequeueAfter: sloRetry}, r.fail(ctx, slo, o2operator.ReasonAlertNotReady, err)
 			}
 		}
 	}
@@ -76,11 +79,11 @@ func (r *SLOReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 	}
 	folderID, err := resolveFolderID(o2, org, "alerts", slo.Spec.FolderName, slo.Spec.FolderID)
 	if err != nil {
-		return ctrl.Result{}, r.fail(ctx, slo, "FolderError", err)
+		return ctrl.Result{}, r.fail(ctx, slo, o2operator.ReasonFolderError, err)
 	}
 	body, err := openobserve.SLOFromSpec(&slo.Spec, folderID, source)
 	if err != nil {
-		return ctrl.Result{}, r.fail(ctx, slo, "InvalidSpec", err)
+		return ctrl.Result{}, r.fail(ctx, slo, o2operator.ReasonInvalidSpec, err)
 	}
 
 	id, action, err := r.write(ctx, slo, o2, org, body)
@@ -89,7 +92,7 @@ func (r *SLOReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 		return ctrl.Result{RequeueAfter: 5 * time.Minute}, r.Status().Update(ctx, slo)
 	}
 	if err != nil {
-		return ctrl.Result{}, r.fail(ctx, slo, "SyncFailed", err)
+		return ctrl.Result{}, r.fail(ctx, slo, o2operator.ReasonSyncFailed, err)
 	}
 	slo.Status.SloID, slo.Status.Organization, slo.Status.FolderID, slo.Status.SourceAlertID = id, org, folderID, source
 	slo.Status.SliType = body.SliType
@@ -111,7 +114,7 @@ func (r *SLOReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 
 // write creates, adopts or updates the SLO and returns its ID and the action taken.
 func (r *SLOReconciler) write(ctx context.Context, slo *o2operator.OpenObserveSLO, o2 *openobserve.Client, org string, body *openobserve.SLO) (string, string, error) {
-	id, action, known := slo.Status.SloID, "Updated", slo.Status.FolderID
+	id, action, known := slo.Status.SloID, o2operator.ReasonUpdated, slo.Status.FolderID
 	if id == "" {
 		existing, err := o2.FindSLO(ctx, org, body.FolderID, body.Name)
 		if err != nil {
@@ -119,10 +122,10 @@ func (r *SLOReconciler) write(ctx context.Context, slo *o2operator.OpenObserveSL
 		}
 		if existing != nil {
 			if !slo.Spec.Adopt {
-				return "", "", &blocked{"SLOExists",
+				return "", "", &blocked{o2operator.ReasonSLOExists,
 					fmt.Sprintf("an SLO named %q already exists in the folder; set spec.adopt: true to manage it", body.Name)}
 			}
-			id, action, known = existing.ID, "Adopted", existing.FolderID
+			id, action, known = existing.ID, o2operator.ReasonAdopted, existing.FolderID
 		}
 	}
 	if id != "" {
@@ -141,13 +144,13 @@ func (r *SLOReconciler) write(ctx context.Context, slo *o2operator.OpenObserveSL
 		// An SLO this account could not update or delete afterwards is never created.
 		if ok, err := o2.CanManageSLOs(ctx, org, body.FolderID); err != nil || !ok {
 			if err == nil {
-				err = &blocked{"SLOAccessDenied", "the Config's account may create SLOs but not read, update or delete one " +
+				err = &blocked{o2operator.ReasonSLOAccessDenied, "the Config's account may create SLOs but not read, update or delete one " +
 					"(OpenObserve answers 403 to GET /slos/{id}); grant it alert permissions on the SLO's folder"}
 			}
 			return "", "", err
 		}
 		created, err := o2.CreateSLO(ctx, org, body)
-		return created, "Created", err
+		return created, o2operator.ReasonCreated, err
 	}
 	return id, action, o2.UpdateSLO(ctx, org, id, known, body)
 }

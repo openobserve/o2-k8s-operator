@@ -33,6 +33,11 @@ type OpenObserveConfigSpec struct {
 	// AllowedNamespaces lists the other namespaces whose resources may use this Config; "*" allows every namespace
 	// +optional
 	AllowedNamespaces []string `json:"allowedNamespaces,omitempty"`
+
+	// ManagementPolicy is Enforce, the default, which writes to OpenObserve, or DryRun, which writes nothing and records status.plannedChanges
+	// +kubebuilder:validation:Enum=Enforce;DryRun
+	// +optional
+	ManagementPolicy string `json:"managementPolicy,omitempty"`
 }
 
 // SecretKeySelector selects one key of a Secret in the Config's namespace
@@ -74,6 +79,10 @@ type OpenObserveConfigStatus struct {
 	// ObservedGeneration reflects the generation of the most recently observed config
 	// +optional
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+
+	// PlannedChanges is what Enforce would write, set only while managementPolicy is DryRun
+	// +optional
+	PlannedChanges *PlannedChanges `json:"plannedChanges,omitempty"`
 }
 
 // +kubebuilder:object:root=true
@@ -161,6 +170,7 @@ func (in *OpenObserveConfigSpec) DeepCopy() *OpenObserveConfigSpec {
 
 func (in *OpenObserveConfigStatus) DeepCopyInto(out *OpenObserveConfigStatus) {
 	*out = *in
+	out.PlannedChanges = in.PlannedChanges.DeepCopy()
 	if in.Conditions != nil {
 		in, out := &in.Conditions, &out.Conditions
 		*out = make([]metav1.Condition, len(*in))

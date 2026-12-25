@@ -77,6 +77,7 @@ spec:
 | `spec.configRef.namespace` | string |  |  |  | Namespace of the OpenObserveConfig resource (defaults to the folder's namespace; the Config must grant it). |
 | `spec.description` | string |  |  |  | Description of the folder. |
 | `spec.icon` | string |  |  |  | A Unicode emoji or an OpenObserve icon reference such as o2:redis; "" removes the icon. Unset keeps the folder's icon, so one picked in the UI survives. Needs OpenObserve v1.0.0 or later. |
+| `spec.managementPolicy` | string |  |  | `Enforce`, `DryRun` | Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges. |
 | `spec.name` | string | yes |  |  | The folder's name in OpenObserve; changing it renames the folder and keeps its ID. "default" is the built-in folder and is refused. Constraints: min length 1. |
 | `spec.org` | string |  |  |  | Organization to create the folder in. If not specified, uses the organization from ConfigRef. Constraints: spec.org cannot be changed; create a new Folder instead. |
 | `spec.type` | string | yes |  | `dashboards`, `alerts`, `reports`, `synthetics`, `downtimes` | What the folder holds. synthetics needs synthetics enabled on the server; reports and downtimes need OpenObserve Enterprise. Constraints: spec.type cannot be changed; create a new Folder instead. |
@@ -96,3 +97,14 @@ spec:
 | `status.lastSyncTime` | string |  |  |  |  |
 | `status.observedGeneration` | integer (int64) |  |  |  |  |
 | `status.organization` | string |  |  |  | Organization identifier the folder lives in. |
+| `status.plannedChanges` | object |  |  |  | What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun. |
+| `status.plannedChanges.action` | string | yes |  | `Create`, `Update`, `NoChange`, `Unknown` | Create, Update, NoChange, or Unknown when the plan could not be computed in full. |
+| `status.plannedChanges.changes` | []object |  |  |  | The fields that would change, at most 100. |
+| `status.plannedChanges.changes[].desired` | string |  |  |  | The value the spec sets, as compact JSON cut to 256 characters; empty for a secret. |
+| `status.plannedChanges.changes[].path` | string | yes |  |  | Dotted field path. |
+| `status.plannedChanges.changes[].secret` | boolean |  |  |  | True when the values are credentials and are not shown. |
+| `status.plannedChanges.changes[].server` | string |  |  |  | The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret. |
+| `status.plannedChanges.computedAt` | string |  |  |  | When the plan was computed; a recheck that finds the same plan keeps this time. |
+| `status.plannedChanges.message` | string |  |  |  | Why the plan is incomplete, when it is. |
+| `status.plannedChanges.observedGeneration` | integer (int64) |  |  |  | Generation the plan was computed for. |
+| `status.plannedChanges.truncated` | boolean |  |  |  | True when changes or values were cut to fit. |

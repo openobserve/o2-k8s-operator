@@ -56,6 +56,9 @@ func (r *FunctionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		log.Error(err, "Failed to get Function")
 		return ctrl.Result{}, err
 	}
+	if handled, result, err := dryRunGate(ctx, r.Client, function, functionFinalizer, r.dryRunKind(function)); handled {
+		return result, err
+	}
 
 	// Handle deletion
 	if !function.DeletionTimestamp.IsZero() {
@@ -71,7 +74,7 @@ func (r *FunctionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 						"error", err.Error())
 
 					// The same refusal again is not written, so the retry does not rewrite the resource.
-					if inUseFailure(&function.Status.Conditions, function.Generation, "FunctionInUse", "Function cannot be deleted from OpenObserve: "+err.Error()) {
+					if inUseFailure(&function.Status.Conditions, function.Generation, o2operator.ReasonFunctionInUse, "Function cannot be deleted from OpenObserve: "+err.Error()) {
 						function.Status.LastError = err.Error()
 						if updateErr := r.updateStatusSafely(ctx, function); updateErr != nil {
 							log.Error(updateErr, "Failed to update status")
@@ -116,7 +119,7 @@ func (r *FunctionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	}
 	if err != nil {
 		log.Error(err, "Failed to resolve OpenObserveConfig")
-		r.setCondition(function, "ConfigResolved", metav1.ConditionFalse, "ConfigNotFound", err.Error())
+		r.setCondition(function, "ConfigResolved", metav1.ConditionFalse, o2operator.ReasonConfigNotFound, err.Error())
 		r.setCondition(function, "Ready", metav1.ConditionFalse, configErrorReason(err), "Failed to resolve OpenObserveConfig: "+err.Error())
 		function.Status.LastError = err.Error()
 		if updateErr := r.updateStatusSafely(ctx, function); updateErr != nil {
@@ -125,13 +128,13 @@ func (r *FunctionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		return ctrl.Result{}, err
 	}
 
-	r.setCondition(function, "ConfigResolved", metav1.ConditionTrue, "ConfigFound", fmt.Sprintf("OpenObserveConfig '%s' resolved", config.Name))
+	r.setCondition(function, "ConfigResolved", metav1.ConditionTrue, o2operator.ReasonConfigFound, fmt.Sprintf("OpenObserveConfig '%s' resolved", config.Name))
 
 	// Get credentials from the config's secret
 	o2Client, err := r.createClientFromConfig(ctx, config)
 	if err != nil {
 		log.Error(err, "Failed to create OpenObserve client")
-		r.setCondition(function, "Ready", metav1.ConditionFalse, credentialsReason(err, "ClientError"), err.Error())
+		r.setCondition(function, "Ready", metav1.ConditionFalse, credentialsReason(err, o2operator.ReasonClientError), err.Error())
 		function.Status.LastError = err.Error()
 		if updateErr := r.updateStatusSafely(ctx, function); updateErr != nil {
 			log.Error(updateErr, "Failed to update status")
@@ -152,7 +155,7 @@ func (r *FunctionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	org, err := o2Client.ResolveOrgIdentifier(ctx, orgName)
 	if err != nil {
 		log.Error(err, "Failed to resolve organization", "orgName", orgName)
-		r.setCondition(function, "Ready", metav1.ConditionFalse, "OrgResolveFailed", err.Error())
+		r.setCondition(function, "Ready", metav1.ConditionFalse, o2operator.ReasonOrgResolveFailed, err.Error())
 		function.Status.LastError = err.Error()
 		if updateErr := r.updateStatusSafely(ctx, function); updateErr != nil {
 			log.Error(updateErr, "Failed to update status")
@@ -217,7 +220,7 @@ func (r *FunctionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 				TestedAt: &metav1.Time{Time: metav1.Now().Time},
 				Message:  "not run: the OpenObserve server does not allow function test runs",
 			}
-			r.setCondition(function, "TestPassed", metav1.ConditionUnknown, "TestUnavailable",
+			r.setCondition(function, "TestPassed", metav1.ConditionUnknown, o2operator.ReasonTestUnavailable,
 				"The OpenObserve server does not allow function test runs, so spec.test was skipped")
 		} else if err != nil {
 			log.Error(err, "Function test failed during reconciliation")
@@ -226,8 +229,8 @@ func (r *FunctionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 				TestedAt: &metav1.Time{Time: metav1.Now().Time},
 				Message:  err.Error(),
 			}
-			r.setCondition(function, "TestPassed", metav1.ConditionFalse, "TestFailed", err.Error())
-			r.setCondition(function, "Ready", metav1.ConditionFalse, "TestFailed", "Function test failed")
+			r.setCondition(function, "TestPassed", metav1.ConditionFalse, o2operator.ReasonTestFailed, err.Error())
+			r.setCondition(function, "Ready", metav1.ConditionFalse, o2operator.ReasonTestFailed, "Function test failed")
 			function.Status.LastError = err.Error()
 			if updateErr := r.updateStatusSafely(ctx, function); updateErr != nil {
 				log.Error(updateErr, "Failed to update status")
@@ -241,7 +244,7 @@ func (r *FunctionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 				TestedAt: &metav1.Time{Time: metav1.Now().Time},
 				Message:  testResult,
 			}
-			r.setCondition(function, "TestPassed", metav1.ConditionTrue, "TestSucceeded", "Function test passed successfully")
+			r.setCondition(function, "TestPassed", metav1.ConditionTrue, o2operator.ReasonTestSucceeded, "Function test passed successfully")
 			log.Info("Function test passed during reconciliation", "functionName", function.Spec.Name)
 		}
 	} else if function.Spec.Test != nil && function.Spec.Test.Enabled {
@@ -260,7 +263,7 @@ func (r *FunctionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 			exists, err := functionExists(ctx, o2Client, org, function.Spec.Name)
 			if err != nil {
 				// Only a successful lookup proves the name is free; creating on a failed one can collide with a function it never saw.
-				r.setCondition(function, "Ready", metav1.ConditionFalse, "LookupFailed", err.Error())
+				r.setCondition(function, "Ready", metav1.ConditionFalse, o2operator.ReasonLookupFailed, err.Error())
 				function.Status.LastError = err.Error()
 				if updateErr := r.updateStatusSafely(ctx, function); updateErr != nil {
 					log.Error(updateErr, "Failed to update status")
@@ -271,7 +274,7 @@ func (r *FunctionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 				log.Info("Creating new function", "functionName", function.Spec.Name, "organization", org)
 				if err := o2Client.CreateFunction(ctx, org, function); err != nil {
 					log.Error(err, "Failed to create function in OpenObserve")
-					r.setCondition(function, "Ready", metav1.ConditionFalse, "CreateFailed", err.Error())
+					r.setCondition(function, "Ready", metav1.ConditionFalse, o2operator.ReasonCreateFailed, err.Error())
 					function.Status.LastError = err.Error()
 					if updateErr := r.updateStatusSafely(ctx, function); updateErr != nil {
 						log.Error(updateErr, "Failed to update status")
@@ -279,14 +282,14 @@ func (r *FunctionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 					return ctrl.Result{}, err
 				}
 				function.Status.OpenObserveFunctionID, function.Status.Endpoint = function.Spec.Name, server
-				r.setCondition(function, "Synced", metav1.ConditionTrue, "Created", "Function created in OpenObserve")
+				r.setCondition(function, "Synced", metav1.ConditionTrue, o2operator.ReasonCreated, "Function created in OpenObserve")
 			} else {
 				// Function already exists - adopt it and update
 				log.Info("Found existing function, adopting it", "functionName", function.Spec.Name, "organization", org)
 				// Its name is recorded only once the update is accepted, so deleting the resource meanwhile leaves it alone.
 				if err := o2Client.UpdateFunction(ctx, org, function.Spec.Name, function); err != nil {
 					log.Error(err, "Failed to update function in OpenObserve")
-					r.setCondition(function, "Ready", metav1.ConditionFalse, "UpdateFailed", err.Error())
+					r.setCondition(function, "Ready", metav1.ConditionFalse, o2operator.ReasonUpdateFailed, err.Error())
 					function.Status.LastError = err.Error()
 					if updateErr := r.updateStatusSafely(ctx, function); updateErr != nil {
 						log.Error(updateErr, "Failed to update status")
@@ -294,14 +297,14 @@ func (r *FunctionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 					return ctrl.Result{}, err
 				}
 				function.Status.OpenObserveFunctionID, function.Status.Endpoint = function.Spec.Name, server
-				r.setCondition(function, "Synced", metav1.ConditionTrue, "Updated", "Function updated in OpenObserve")
+				r.setCondition(function, "Synced", metav1.ConditionTrue, o2operator.ReasonUpdated, "Function updated in OpenObserve")
 			}
 		} else {
 			// Update existing function
 			log.Info("Updating function", "functionName", function.Spec.Name, "organization", org)
 			if err := o2Client.UpdateFunction(ctx, org, function.Spec.Name, function); err != nil {
 				log.Error(err, "Failed to update function in OpenObserve")
-				r.setCondition(function, "Ready", metav1.ConditionFalse, "UpdateFailed", err.Error())
+				r.setCondition(function, "Ready", metav1.ConditionFalse, o2operator.ReasonUpdateFailed, err.Error())
 				function.Status.LastError = err.Error()
 				if updateErr := r.updateStatusSafely(ctx, function); updateErr != nil {
 					log.Error(updateErr, "Failed to update status")
@@ -309,7 +312,7 @@ func (r *FunctionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 				return ctrl.Result{}, err
 			}
 			function.Status.Endpoint = server
-			r.setCondition(function, "Synced", metav1.ConditionTrue, "Updated", "Function updated in OpenObserve")
+			r.setCondition(function, "Synced", metav1.ConditionTrue, o2operator.ReasonUpdated, "Function updated in OpenObserve")
 		}
 
 		// Check for function dependencies
@@ -319,17 +322,17 @@ func (r *FunctionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 			// Non-critical error, continue
 		} else if len(deps) > 0 {
 			function.Status.Dependencies = deps
-			r.setCondition(function, "HasDependencies", metav1.ConditionTrue, "DependenciesFound", fmt.Sprintf("Function has %d dependencies", len(deps)))
+			r.setCondition(function, "HasDependencies", metav1.ConditionTrue, o2operator.ReasonDependenciesFound, fmt.Sprintf("Function has %d dependencies", len(deps)))
 		} else {
 			function.Status.Dependencies = nil
-			r.setCondition(function, "HasDependencies", metav1.ConditionFalse, "NoDependencies", "Function has no dependencies")
+			r.setCondition(function, "HasDependencies", metav1.ConditionFalse, o2operator.ReasonNoDependencies, "Function has no dependencies")
 		}
 
 		// Update status
 		function.Status.LastSyncTime = &metav1.Time{Time: metav1.Now().Time}
 		function.Status.ObservedGeneration = function.Generation
 		function.Status.LastError = ""
-		r.setCondition(function, "Ready", metav1.ConditionTrue, "Synced", "Function synced successfully with OpenObserve")
+		r.setCondition(function, "Ready", metav1.ConditionTrue, o2operator.ReasonSynced, "Function synced successfully with OpenObserve")
 
 		if err := r.updateStatusSafely(ctx, function); err != nil {
 			log.Error(err, "Failed to update status")
@@ -340,11 +343,11 @@ func (r *FunctionReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 			return ctrl.Result{}, err
 		}
 	} else if ready := meta.FindStatusCondition(function.Status.Conditions, "Ready"); ready != nil && ready.Status != metav1.ConditionTrue &&
-		(ready.Reason == "ConfigError" || ready.Reason == "ClientError" || ready.Reason == "UnresolvedCredentials" || ready.Reason == "OrgResolveFailed") {
+		(ready.Reason == o2operator.ReasonConfigError || ready.Reason == o2operator.ReasonClientError || ready.Reason == o2operator.ReasonUnresolvedCredentials || ready.Reason == o2operator.ReasonOrgResolveFailed) {
 		// Already in sync, but a transient failure before the sync step (for example the
 		// config was briefly not ready) left Ready=False; clear it now that it succeeded
 		function.Status.LastError = ""
-		r.setCondition(function, "Ready", metav1.ConditionTrue, "InSync", "Function is in sync with OpenObserve")
+		r.setCondition(function, "Ready", metav1.ConditionTrue, o2operator.ReasonInSync, "Function is in sync with OpenObserve")
 		if err := r.updateStatusSafely(ctx, function); err != nil {
 			log.Error(err, "Failed to update status")
 			return ctrl.Result{}, err
@@ -551,5 +554,5 @@ func functionExists(ctx context.Context, c *openobserve.Client, org, name string
 func functionTestPassed(function *o2operator.OpenObserveFunction) bool {
 	c := meta.FindStatusCondition(function.Status.Conditions, "TestPassed")
 	return c != nil && c.ObservedGeneration == function.Generation &&
-		(c.Status == metav1.ConditionTrue || c.Reason == "TestUnavailable")
+		(c.Status == metav1.ConditionTrue || c.Reason == o2operator.ReasonTestUnavailable)
 }

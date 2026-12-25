@@ -24,9 +24,6 @@ import (
 
 const destinationFinalizer = "openobserve.ai/destination-finalizer"
 
-// oldCopyLeftReason is the event reason of a moved destination whose copy in the old organization could not be deleted.
-const oldCopyLeftReason = "OldCopyLeftInOpenObserve"
-
 // DestinationReconciler reconciles a Destination object
 type DestinationReconciler struct {
 	client.Client
@@ -56,6 +53,9 @@ func (r *DestinationReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		log.Error(err, "Failed to get Destination")
 		return ctrl.Result{}, err
 	}
+	if handled, result, err := dryRunGate(ctx, r.Client, destination, destinationFinalizer, r.dryRunKind(destination)); handled {
+		return result, err
+	}
 
 	// Determine and set the destination category
 	category := destination.GetCategory()
@@ -75,7 +75,7 @@ func (r *DestinationReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 						"error", err.Error())
 
 					// The same refusal again is not written, so the retry does not rewrite the resource.
-					if inUseFailure(&destination.Status.Conditions, destination.Generation, "DestinationInUse", "Destination cannot be deleted from OpenObserve: "+err.Error()) {
+					if inUseFailure(&destination.Status.Conditions, destination.Generation, o2operator.ReasonDestinationInUse, "Destination cannot be deleted from OpenObserve: "+err.Error()) {
 						if updateErr := r.Status().Update(ctx, destination); updateErr != nil {
 							log.Error(updateErr, "Failed to update status")
 						}
@@ -122,18 +122,18 @@ func (r *DestinationReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	// Validate destination configuration
 	if err := r.validateDestination(destination); err != nil {
 		log.Error(err, "Destination validation failed")
-		r.setCondition(destination, "Validated", metav1.ConditionFalse, "ValidationFailed", err.Error())
-		r.setCondition(destination, "Ready", metav1.ConditionFalse, "ValidationError", err.Error())
+		r.setCondition(destination, "Validated", metav1.ConditionFalse, o2operator.ReasonValidationFailed, err.Error())
+		r.setCondition(destination, "Ready", metav1.ConditionFalse, o2operator.ReasonValidationError, err.Error())
 		if updateErr := r.Status().Update(ctx, destination); updateErr != nil {
 			log.Error(updateErr, "Failed to update status")
 		}
 		return ctrl.Result{}, err
 	}
-	r.setCondition(destination, "Validated", metav1.ConditionTrue, "ValidationSucceeded", "Destination configuration is valid")
+	r.setCondition(destination, "Validated", metav1.ConditionTrue, o2operator.ReasonValidationSucceeded, "Destination configuration is valid")
 
 	headers, err := r.resolveHeadersFrom(ctx, destination)
 	if err != nil {
-		return r.headersBlocked(ctx, destination, "SecretError", err.Error())
+		return r.headersBlocked(ctx, destination, o2operator.ReasonSecretError, err.Error())
 	}
 	if headers != nil {
 		if b := unresolvedOutbound(nil, headers.sources); b != nil {
@@ -148,7 +148,7 @@ func (r *DestinationReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	}
 	if err != nil {
 		log.Error(err, "Failed to resolve OpenObserveConfig")
-		r.setCondition(destination, "ConfigResolved", metav1.ConditionFalse, "ConfigNotFound", err.Error())
+		r.setCondition(destination, "ConfigResolved", metav1.ConditionFalse, o2operator.ReasonConfigNotFound, err.Error())
 		r.setCondition(destination, "Ready", metav1.ConditionFalse, configErrorReason(err), "Failed to resolve OpenObserveConfig: "+err.Error())
 		if updateErr := r.Status().Update(ctx, destination); updateErr != nil {
 			log.Error(updateErr, "Failed to update status")
@@ -156,13 +156,13 @@ func (r *DestinationReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		return ctrl.Result{}, err
 	}
 
-	r.setCondition(destination, "ConfigResolved", metav1.ConditionTrue, "ConfigFound", fmt.Sprintf("OpenObserveConfig '%s' resolved", config.Name))
+	r.setCondition(destination, "ConfigResolved", metav1.ConditionTrue, o2operator.ReasonConfigFound, fmt.Sprintf("OpenObserveConfig '%s' resolved", config.Name))
 
 	// Get credentials from the config's secret
 	o2Client, err := r.createClientFromConfig(ctx, config)
 	if err != nil {
 		log.Error(err, "Failed to create OpenObserve client")
-		r.setCondition(destination, "Ready", metav1.ConditionFalse, credentialsReason(err, "ClientError"), err.Error())
+		r.setCondition(destination, "Ready", metav1.ConditionFalse, credentialsReason(err, o2operator.ReasonClientError), err.Error())
 		if updateErr := r.Status().Update(ctx, destination); updateErr != nil {
 			log.Error(updateErr, "Failed to update status")
 		}
@@ -183,7 +183,7 @@ func (r *DestinationReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	if err != nil {
 		err = headers.scrub(err)
 		log.Error(err, "Failed to resolve organization", "orgName", orgName)
-		r.setCondition(destination, "Ready", metav1.ConditionFalse, "OrgResolveFailed", err.Error())
+		r.setCondition(destination, "Ready", metav1.ConditionFalse, o2operator.ReasonOrgResolveFailed, err.Error())
 		if updateErr := r.Status().Update(ctx, destination); updateErr != nil {
 			log.Error(updateErr, "Failed to update status")
 		}
@@ -214,17 +214,17 @@ func (r *DestinationReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		// A wrong read is refused before the not-found test, whose text fallback could match the name it quotes.
 		if err == nil {
 			if err := openobserve.CheckDestinationRead(destination.Spec.Name, current); err != nil {
-				return r.syncFailed(ctx, req, destination, "CheckFailed", headers.scrub(err))
+				return r.syncFailed(ctx, req, destination, o2operator.ReasonCheckFailed, headers.scrub(err))
 			}
 		}
 		if err != nil && !openobserve.IsNotFoundError(err) {
-			return r.syncFailed(ctx, req, destination, "CheckFailed", headers.scrub(err))
+			return r.syncFailed(ctx, req, destination, o2operator.ReasonCheckFailed, headers.scrub(err))
 		}
 		needsSync = headers.drifted(current)
 	}
 	if !needsSync {
 		log.Info("Destination already in sync", "destination", destination.Name, "generation", destination.Generation)
-		r.setCondition(destination, "Ready", metav1.ConditionTrue, "InSync", fmt.Sprintf("Destination is in sync as %s destination", category))
+		r.setCondition(destination, "Ready", metav1.ConditionTrue, o2operator.ReasonInSync, fmt.Sprintf("Destination is in sync as %s destination", category))
 		if headers != nil {
 			// A cleared SecretError must not wait for the next recheck to be recorded.
 			if err := writeStatusRetrying(ctx, r.Client, destination, func(fresh client.Object) {
@@ -246,11 +246,11 @@ func (r *DestinationReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		err = openobserve.CheckDestinationRead(destination.Spec.Name, existing)
 	}
 	if err != nil && (stderrors.Is(err, openobserve.ErrNotThisDestination) || !openobserve.IsNotFoundError(err)) {
-		return r.syncFailed(ctx, req, destination, "CheckFailed", headers.scrub(err))
+		return r.syncFailed(ctx, req, destination, o2operator.ReasonCheckFailed, headers.scrub(err))
 	}
-	reason := "CreateFailed"
+	reason := o2operator.ReasonCreateFailed
 	if existing != nil {
-		reason = "UpdateFailed"
+		reason = o2operator.ReasonUpdateFailed
 		log.Info("Updating destination in OpenObserve", "destination", destination.Name, "organization", org, "category", category)
 		err = o2Client.UpdateDestination(ctx, org, destination.Spec.Name, headers.outbound(destination))
 	} else {
@@ -272,7 +272,7 @@ func (r *DestinationReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	}
 	log.Info("Successfully wrote destination to OpenObserve", "destination", destination.Name, "organization", org)
 
-	r.setCondition(destination, "Ready", metav1.ConditionTrue, "Synced", fmt.Sprintf("Destination synced successfully as %s destination", category))
+	r.setCondition(destination, "Ready", metav1.ConditionTrue, o2operator.ReasonSynced, fmt.Sprintf("Destination synced successfully as %s destination", category))
 	destination.Status.Organization, destination.Status.Endpoint = org, server
 	destination.Status.ObservedGeneration = destination.Generation
 	destination.Status.LastSyncTime = &metav1.Time{Time: metav1.Now().Time}
@@ -483,6 +483,6 @@ func oldCopyLeft(ctx context.Context, destination *o2operator.OpenObserveDestina
 		"there; delete it in OpenObserve (%v)", destination.Spec.Name, to, from, err)
 	log.FromContext(ctx).Info("The moved destination's old copy was not deleted", "organization", from, "cause", err.Error())
 	if finalizerEvents != nil {
-		finalizerEvents.Event(destination, "Warning", oldCopyLeftReason, msg)
+		finalizerEvents.Event(destination, "Warning", o2operator.ReasonOldCopyLeftInOpenObserve, msg)
 	}
 }

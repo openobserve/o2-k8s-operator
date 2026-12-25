@@ -46,6 +46,9 @@ func (r *IngestionTokenReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	if err := r.Get(ctx, req.NamespacedName, it); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
+	if handled, result, err := dryRunGate(ctx, r.Client, it, ingestionTokenFinalizer, r.dryRunKind(it)); handled {
+		return result, err
+	}
 	if !it.DeletionTimestamp.IsZero() {
 		return r.finalize(ctx, it)
 	}
@@ -71,7 +74,7 @@ func (r *IngestionTokenReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		return identityBlocked(ctx, r.Client, it, b)
 	}
 	if err != nil {
-		return ctrl.Result{}, identityFail(ctx, r.Client, it, "SyncFailed", err)
+		return ctrl.Result{}, identityFail(ctx, r.Client, it, o2operator.ReasonSyncFailed, err)
 	}
 	it.Status.ObservedGeneration = it.Generation
 	it.Status.LastSyncTime = &metav1.Time{Time: time.Now()}
@@ -100,24 +103,24 @@ func (r *IngestionTokenReconciler) write(ctx context.Context, it *o2operator.Ope
 	}
 	// A token is ours only in the organization the status records, or when our own Secret holds its value after a lost status write.
 	owned := it.Status.Organization == org || (existing != nil && existing.Token != "" && r.secretToken(ctx, it) == existing.Token)
-	action, token := "Updated", ""
+	action, token := o2operator.ReasonUpdated, ""
 	switch {
 	case existing != nil && !owned && existing.IsDefault && !s.Adopt:
-		return "", &blocked{"DefaultToken", fmt.Sprintf("%q is the organization's default ingestion token; set spec.adopt: true to manage it", s.Name)}
+		return "", &blocked{o2operator.ReasonDefaultToken, fmt.Sprintf("%q is the organization's default ingestion token; set spec.adopt: true to manage it", s.Name)}
 	case existing != nil && !owned && !s.Adopt:
-		return "", &blocked{"IngestionTokenExists", fmt.Sprintf("an ingestion token named %q already exists (OpenObserve never deletes a token, so a "+
+		return "", &blocked{o2operator.ReasonIngestionTokenExists, fmt.Sprintf("an ingestion token named %q already exists (OpenObserve never deletes a token, so a "+
 			"disabled one keeps its name); set spec.adopt: true to manage it, or pick a new name", s.Name)}
 	case existing != nil && !owned:
-		action, token = "Adopted", existing.Token
+		action, token = o2operator.ReasonAdopted, existing.Token
 	case existing == nil:
 		created, err := o2.CreateIngestionToken(ctx, org, s.Name, s.Description)
 		if openobserve.IsIngestionTokenExists(err) {
-			return "", &blocked{"IngestionTokenExists", fmt.Sprintf("an ingestion token named %q already exists; set spec.adopt: true to manage it", s.Name)}
+			return "", &blocked{o2operator.ReasonIngestionTokenExists, fmt.Sprintf("an ingestion token named %q already exists; set spec.adopt: true to manage it", s.Name)}
 		}
 		if err != nil {
 			return "", err
 		}
-		existing, action, token = created, "Created", created.Token
+		existing, action, token = created, o2operator.ReasonCreated, created.Token
 		existing.Enabled = true
 	}
 	it.Status.Organization, it.Status.IsDefault = org, existing.IsDefault
@@ -188,10 +191,10 @@ func (r *IngestionTokenReconciler) finalize(ctx context.Context, it *o2operator.
 			return ctrl.Result{}, client.IgnoreNotFound(r.Update(ctx, it))
 		}
 		msg := fmt.Sprintf("ingestion token %q %s; its name stays taken", it.Spec.Name, ingestionTokenNoDelete)
-		eventType, eventReason, condReason := "Normal", "TokenDisabled", "Disabled"
-		if !reached || reason == leftInOpenObserve {
+		eventType, eventReason, condReason := "Normal", o2operator.ReasonTokenDisabled, o2operator.ReasonDisabled
+		if !reached || reason == o2operator.ReasonLeftInOpenObserve {
 			msg = fmt.Sprintf("ingestion token %q was not disabled: its Config or credentials Secret is gone, or its namespace is being deleted; disable it in OpenObserve", it.Spec.Name)
-			eventType, eventReason, condReason = "Warning", "TokenNotDisabled", "NotDisabled"
+			eventType, eventReason, condReason = "Warning", o2operator.ReasonTokenNotDisabled, o2operator.ReasonNotDisabled
 		}
 		if r.Recorder != nil {
 			r.Recorder.Event(it, eventType, eventReason, msg)

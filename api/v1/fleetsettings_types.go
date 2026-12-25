@@ -16,7 +16,7 @@ type OpenObserveFleetSettingsSpec struct {
 	Org string `json:"org,omitempty"`
 
 	// ManagementPolicy is Enforce, which writes the settings, or Observe, which only reads them and reports drift
-	// +kubebuilder:validation:Enum=Enforce;Observe
+	// +kubebuilder:validation:Enum=Enforce;Observe;DryRun
 	// +kubebuilder:default=Enforce
 	// +optional
 	ManagementPolicy string `json:"managementPolicy,omitempty"`

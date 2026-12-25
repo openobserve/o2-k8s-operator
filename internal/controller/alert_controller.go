@@ -62,6 +62,9 @@ func (r *AlertReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		log.Error(err, "Failed to get Alert")
 		return ctrl.Result{}, err
 	}
+	if handled, result, err := dryRunGate(ctx, r.Client, alert, alertFinalizer, r.dryRunKind(alert)); handled {
+		return result, err
+	}
 
 	// Handle deletion
 	if !alert.DeletionTimestamp.IsZero() {
@@ -77,7 +80,7 @@ func (r *AlertReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 						"error", err.Error())
 
 					// The same refusal again is not written, so the retry does not rewrite the resource.
-					if inUseFailure(&alert.Status.Conditions, alert.Generation, "AlertInUse", "Alert cannot be deleted from OpenObserve: "+err.Error()) {
+					if inUseFailure(&alert.Status.Conditions, alert.Generation, o2operator.ReasonAlertInUse, "Alert cannot be deleted from OpenObserve: "+err.Error()) {
 						if updateErr := r.Status().Update(ctx, alert); updateErr != nil {
 							log.Error(updateErr, "Failed to update status")
 						}
@@ -117,7 +120,7 @@ func (r *AlertReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	config, err := r.resolveConfig(ctx, alert)
 	if err != nil {
 		log.Error(err, "Failed to resolve OpenObserveConfig")
-		r.setCondition(alert, "ConfigResolved", metav1.ConditionFalse, "ConfigNotFound", err.Error())
+		r.setCondition(alert, "ConfigResolved", metav1.ConditionFalse, o2operator.ReasonConfigNotFound, err.Error())
 		r.setCondition(alert, "Ready", metav1.ConditionFalse, configErrorReason(err), "Failed to resolve OpenObserveConfig: "+err.Error())
 		if updateErr := r.Status().Update(ctx, alert); updateErr != nil {
 			log.Error(updateErr, "Failed to update status")
@@ -125,13 +128,13 @@ func (r *AlertReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		return ctrl.Result{}, err
 	}
 
-	r.setCondition(alert, "ConfigResolved", metav1.ConditionTrue, "ConfigFound", fmt.Sprintf("OpenObserveConfig '%s' resolved", config.Name))
+	r.setCondition(alert, "ConfigResolved", metav1.ConditionTrue, o2operator.ReasonConfigFound, fmt.Sprintf("OpenObserveConfig '%s' resolved", config.Name))
 
 	// Get credentials from the config's secret
 	o2Client, err := r.createClientFromConfig(ctx, config)
 	if err != nil {
 		log.Error(err, "Failed to create OpenObserve client")
-		r.setCondition(alert, "Ready", metav1.ConditionFalse, credentialsReason(err, "ClientError"), err.Error())
+		r.setCondition(alert, "Ready", metav1.ConditionFalse, credentialsReason(err, o2operator.ReasonClientError), err.Error())
 		if updateErr := r.Status().Update(ctx, alert); updateErr != nil {
 			log.Error(updateErr, "Failed to update status")
 		}
@@ -152,7 +155,7 @@ func (r *AlertReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	org, err := o2Client.ResolveOrgIdentifier(ctx, orgName)
 	if err != nil {
 		log.Error(err, "Failed to resolve organization", "orgName", orgName)
-		r.setCondition(alert, "Ready", metav1.ConditionFalse, "OrgResolveFailed", err.Error())
+		r.setCondition(alert, "Ready", metav1.ConditionFalse, o2operator.ReasonOrgResolveFailed, err.Error())
 		if updateErr := r.Status().Update(ctx, alert); updateErr != nil {
 			log.Error(updateErr, "Failed to update status")
 		}
@@ -200,9 +203,9 @@ func (r *AlertReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 
 	sloID, err := r.resolveSloRef(ctx, alert, org)
 	if err != nil {
-		reason := "SloRefFailed"
+		reason := o2operator.ReasonSloRefFailed
 		if isRefNotReady(err) {
-			reason = "SloNotReady"
+			reason = o2operator.ReasonSloNotReady
 		}
 		r.setCondition(alert, "Ready", metav1.ConditionFalse, reason, err.Error())
 		if updateErr := r.Status().Update(ctx, alert); updateErr != nil && !errors.IsConflict(updateErr) {
@@ -232,33 +235,33 @@ func (r *AlertReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 			// Adopt only a same-name alert in the target folder; another folder's alert is unrelated.
 			folderID, err := o2Client.ResolveAlertFolderID(org, alert)
 			if err != nil {
-				return r.failSync(ctx, alert, "FolderError", err)
+				return r.failSync(ctx, alert, o2operator.ReasonFolderError, err)
 			}
 			log.Info("Checking for existing alert", "alertName", alert.Spec.Name, "organization", org, "folderID", folderID)
 			existing, err := o2Client.FindAlertByNameInFolder(org, folderID, alert.Spec.Name)
 			if err != nil {
 				// Only a successful lookup proves the name is free; creating on a failed one can duplicate the alert.
-				return r.failSync(ctx, alert, "LookupFailed", err)
+				return r.failSync(ctx, alert, o2operator.ReasonLookupFailed, err)
 			}
 
 			if existing != nil {
 				log.Info("Found existing alert, adopting it", "alertID", existing.AlertID, "alertName", alert.Spec.Name)
 				if err := o2Client.UpdateAlert(ctx, org, existing.AlertID, alert); err != nil {
 					// Its ID is recorded only once the update is accepted, so deleting the resource meanwhile leaves it alone.
-					return r.failSync(ctx, alert, "UpdateFailed", err)
+					return r.failSync(ctx, alert, o2operator.ReasonUpdateFailed, err)
 				}
 				alert.Status.OpenObserveID, alert.Status.FolderID, alert.Status.Endpoint = existing.AlertID, folderID, server
 				alert.Status.LastSyncTime = &metav1.Time{Time: metav1.Now().Time}
 				alert.Status.ObservedGeneration = alert.Generation
-				r.setCondition(alert, "Ready", metav1.ConditionTrue, "Synced", "Adopted existing alert in OpenObserve")
-				r.setCondition(alert, "Synced", metav1.ConditionTrue, "Adopted", fmt.Sprintf("Adopted alert with ID: %s", existing.AlertID))
+				r.setCondition(alert, "Ready", metav1.ConditionTrue, o2operator.ReasonSynced, "Adopted existing alert in OpenObserve")
+				r.setCondition(alert, "Synced", metav1.ConditionTrue, o2operator.ReasonAdopted, fmt.Sprintf("Adopted alert with ID: %s", existing.AlertID))
 			} else {
 				// Create new alert
 				log.Info("Creating alert in OpenObserve", "alert", alert.Name, "organization", org)
 				resp, err := o2Client.CreateAlert(ctx, org, alert)
 				if err != nil {
 					log.Error(err, "Failed to create alert in OpenObserve")
-					r.setCondition(alert, "Ready", metav1.ConditionFalse, "CreateFailed", err.Error())
+					r.setCondition(alert, "Ready", metav1.ConditionFalse, o2operator.ReasonCreateFailed, err.Error())
 					alert.Status.LastSyncTime = &metav1.Time{Time: metav1.Now().Time}
 
 					// Fetch fresh resource before updating status
@@ -280,15 +283,15 @@ func (r *AlertReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 				alert.Status.OpenObserveID, alert.Status.FolderID, alert.Status.Endpoint = alertID, folderID, server
 				alert.Status.LastSyncTime = &metav1.Time{Time: metav1.Now().Time}
 				alert.Status.ObservedGeneration = alert.Generation
-				r.setCondition(alert, "Ready", metav1.ConditionTrue, "Synced", "Alert created successfully in OpenObserve")
-				r.setCondition(alert, "Synced", metav1.ConditionTrue, "Created", fmt.Sprintf("Alert created with ID: %s", alertID))
+				r.setCondition(alert, "Ready", metav1.ConditionTrue, o2operator.ReasonSynced, "Alert created successfully in OpenObserve")
+				r.setCondition(alert, "Synced", metav1.ConditionTrue, o2operator.ReasonCreated, fmt.Sprintf("Alert created with ID: %s", alertID))
 
 				log.Info("Alert created successfully", "alertID", alertID)
 			}
 		} else {
 			folderID, err := r.moveIfFolderChanged(ctx, o2Client, org, alert)
 			if err != nil {
-				return r.failSync(ctx, alert, "MoveFailed", err)
+				return r.failSync(ctx, alert, o2operator.ReasonMoveFailed, err)
 			}
 			alert.Status.FolderID = folderID
 
@@ -310,7 +313,7 @@ func (r *AlertReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 					resp, createErr := o2Client.CreateAlert(ctx, org, alert)
 					if createErr != nil {
 						log.Error(createErr, "Failed to recreate alert in OpenObserve")
-						r.setCondition(alert, "Ready", metav1.ConditionFalse, "RecreateFailed", createErr.Error())
+						r.setCondition(alert, "Ready", metav1.ConditionFalse, o2operator.ReasonRecreateFailed, createErr.Error())
 						alert.Status.LastSyncTime = &metav1.Time{Time: metav1.Now().Time}
 
 						// Update status
@@ -332,14 +335,14 @@ func (r *AlertReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 					alert.Status.OpenObserveID, alert.Status.Endpoint = alertID, server
 					alert.Status.LastSyncTime = &metav1.Time{Time: metav1.Now().Time}
 					alert.Status.ObservedGeneration = alert.Generation
-					r.setCondition(alert, "Ready", metav1.ConditionTrue, "Synced", "Alert recreated successfully in OpenObserve")
-					r.setCondition(alert, "Synced", metav1.ConditionTrue, "Recreated", fmt.Sprintf("Alert recreated with ID: %s", alertID))
+					r.setCondition(alert, "Ready", metav1.ConditionTrue, o2operator.ReasonSynced, "Alert recreated successfully in OpenObserve")
+					r.setCondition(alert, "Synced", metav1.ConditionTrue, o2operator.ReasonRecreated, fmt.Sprintf("Alert recreated with ID: %s", alertID))
 
 					log.Info("Alert recreated successfully after external deletion", "alertID", alertID)
 				} else {
 					// Other error - not a 404
 					log.Error(err, "Failed to update alert in OpenObserve")
-					r.setCondition(alert, "Ready", metav1.ConditionFalse, "UpdateFailed", err.Error())
+					r.setCondition(alert, "Ready", metav1.ConditionFalse, o2operator.ReasonUpdateFailed, err.Error())
 					alert.Status.LastSyncTime = &metav1.Time{Time: metav1.Now().Time}
 
 					// Fetch fresh resource before updating status
@@ -357,8 +360,8 @@ func (r *AlertReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 				alert.Status.Endpoint = server
 				alert.Status.LastSyncTime = &metav1.Time{Time: metav1.Now().Time}
 				alert.Status.ObservedGeneration = alert.Generation
-				r.setCondition(alert, "Ready", metav1.ConditionTrue, "Synced", "Alert updated successfully in OpenObserve")
-				r.setCondition(alert, "Synced", metav1.ConditionTrue, "Updated", "Alert synchronized with OpenObserve")
+				r.setCondition(alert, "Ready", metav1.ConditionTrue, o2operator.ReasonSynced, "Alert updated successfully in OpenObserve")
+				r.setCondition(alert, "Synced", metav1.ConditionTrue, o2operator.ReasonUpdated, "Alert synchronized with OpenObserve")
 
 				log.Info("Alert updated successfully")
 			}
@@ -449,14 +452,14 @@ func (r *AlertReconciler) checkDroppedFields(ctx context.Context, o2Client *open
 		return
 	}
 	if len(dropped) == 0 {
-		r.setCondition(alert, "FieldsDropped", metav1.ConditionFalse, "AllFieldsStored", "OpenObserve stored every setting the spec sets")
+		r.setCondition(alert, "FieldsDropped", metav1.ConditionFalse, o2operator.ReasonAllFieldsStored, "OpenObserve stored every setting the spec sets")
 		return
 	}
 	msg := fmt.Sprintf("OpenObserve accepted the alert but did not store %s; the server is probably older than these settings",
 		strings.Join(dropped, ", "))
-	r.setCondition(alert, "FieldsDropped", metav1.ConditionTrue, "FieldsDropped", msg)
+	r.setCondition(alert, "FieldsDropped", metav1.ConditionTrue, o2operator.ReasonFieldsDropped, msg)
 	if r.Recorder != nil {
-		r.Recorder.Event(alert, corev1.EventTypeWarning, "FieldsDropped", msg)
+		r.Recorder.Event(alert, corev1.EventTypeWarning, o2operator.ReasonFieldsDropped, msg)
 	}
 }
 

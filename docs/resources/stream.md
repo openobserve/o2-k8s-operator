@@ -118,6 +118,7 @@ spec:
 | `spec.indexAllValues` | boolean |  |  |  | Index every field value, not only indexFields. |
 | `spec.indexFields` | []string |  |  |  | Fields with a secondary index for fast filtering, managed as a whole list. Newer servers also keep every bloom filter field here; those are never removed from it. |
 | `spec.indexOriginalData` | boolean |  |  |  | Include the original document in the full-text index. |
+| `spec.managementPolicy` | string |  |  | `Enforce`, `DryRun` | Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges. |
 | `spec.maxQueryRange` | integer (int64) |  |  |  | The longest time range one query may cover, in hours. 0 is unlimited. Constraints: minimum 0. |
 | `spec.name` | string | yes |  |  | The stream's name. Only letters, digits, _ and :, the characters OpenObserve keeps, so the stored name is the one written here. Constraints: min length 1; spec.name cannot be changed; create a new Stream instead. |
 | `spec.org` | string |  |  |  | Organization the stream lives in. If not specified, uses the organization from ConfigRef. Constraints: spec.org cannot be changed; create a new Stream instead. |
@@ -145,3 +146,14 @@ spec:
 | `status.lastSyncTime` | string |  |  |  |  |
 | `status.observedGeneration` | integer (int64) |  |  |  |  |
 | `status.organization` | string |  |  |  | Organization identifier the stream lives in. |
+| `status.plannedChanges` | object |  |  |  | What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun. |
+| `status.plannedChanges.action` | string | yes |  | `Create`, `Update`, `NoChange`, `Unknown` | Create, Update, NoChange, or Unknown when the plan could not be computed in full. |
+| `status.plannedChanges.changes` | []object |  |  |  | The fields that would change, at most 100. |
+| `status.plannedChanges.changes[].desired` | string |  |  |  | The value the spec sets, as compact JSON cut to 256 characters; empty for a secret. |
+| `status.plannedChanges.changes[].path` | string | yes |  |  | Dotted field path. |
+| `status.plannedChanges.changes[].secret` | boolean |  |  |  | True when the values are credentials and are not shown. |
+| `status.plannedChanges.changes[].server` | string |  |  |  | The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret. |
+| `status.plannedChanges.computedAt` | string |  |  |  | When the plan was computed; a recheck that finds the same plan keeps this time. |
+| `status.plannedChanges.message` | string |  |  |  | Why the plan is incomplete, when it is. |
+| `status.plannedChanges.observedGeneration` | integer (int64) |  |  |  | Generation the plan was computed for. |
+| `status.plannedChanges.truncated` | boolean |  |  |  | True when changes or values were cut to fit. |

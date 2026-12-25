@@ -52,6 +52,11 @@ type PrometheusRuleBindingSpec struct {
 	// Overrides tune alerts by Prometheus alert name; the first match wins
 	// +optional
 	Overrides []PrometheusRuleOverride `json:"overrides,omitempty"`
+
+	// ManagementPolicy is Enforce, the default, which writes to OpenObserve, or DryRun, which writes nothing and records status.plannedChanges
+	// +kubebuilder:validation:Enum=Enforce;DryRun
+	// +optional
+	ManagementPolicy string `json:"managementPolicy,omitempty"`
 }
 
 // PrometheusRuleDefaults are binding-wide settings.
@@ -165,6 +170,10 @@ type PrometheusRuleBindingStatus struct {
 	// Failures are the most recent translation or apply errors, capped at 20
 	// +optional
 	Failures []PrometheusRuleFailure `json:"failures,omitempty"`
+
+	// PlannedChanges is what Enforce would write, set only while managementPolicy is DryRun
+	// +optional
+	PlannedChanges *PlannedChanges `json:"plannedChanges,omitempty"`
 }
 
 // PrometheusRuleFailure names one rule that could not be applied.
@@ -252,6 +261,7 @@ func (in *PrometheusRuleOverride) DeepCopyInto(out *PrometheusRuleOverride) {
 // DeepCopyInto copies the receiver into out.
 func (in *PrometheusRuleBindingStatus) DeepCopyInto(out *PrometheusRuleBindingStatus) {
 	*out = *in
+	out.PlannedChanges = in.PlannedChanges.DeepCopy()
 	if in.Conditions != nil {
 		out.Conditions = make([]metav1.Condition, len(in.Conditions))
 		for i := range in.Conditions {

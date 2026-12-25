@@ -38,6 +38,11 @@ type OpenObserveStatusPageDomainSpec struct {
 	// +kubebuilder:default=false
 	// +optional
 	Adopt bool `json:"adopt,omitempty"`
+
+	// ManagementPolicy is Enforce, the default, which writes to OpenObserve, or DryRun, which writes nothing and records status.plannedChanges
+	// +kubebuilder:validation:Enum=Enforce;DryRun
+	// +optional
+	ManagementPolicy string `json:"managementPolicy,omitempty"`
 }
 
 // OpenObserveStatusPageDomainStatus defines the observed state of a status page custom domain
@@ -105,6 +110,10 @@ type OpenObserveStatusPageDomainStatus struct {
 	// ObservedGeneration is the generation last synced
 	// +optional
 	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+
+	// PlannedChanges is what Enforce would write, set only while managementPolicy is DryRun
+	// +optional
+	PlannedChanges *PlannedChanges `json:"plannedChanges,omitempty"`
 }
 
 // StatusPageDNSRecord is a DNS record to publish
@@ -157,6 +166,7 @@ func (in *OpenObserveStatusPageDomainSpec) DeepCopy() *OpenObserveStatusPageDoma
 
 func (in *OpenObserveStatusPageDomainStatus) DeepCopyInto(out *OpenObserveStatusPageDomainStatus) {
 	*out = *in
+	out.PlannedChanges = in.PlannedChanges.DeepCopy()
 	out.Conditions = copyConditions(in.Conditions)
 	out.DNSRecord = copyPtr(in.DNSRecord)
 	out.LastCheckedAt = in.LastCheckedAt.DeepCopy()

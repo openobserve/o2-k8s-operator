@@ -45,6 +45,9 @@ func (r *StreamReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 	if err := r.Get(ctx, req.NamespacedName, stream); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
+	if handled, result, err := dryRunGate(ctx, r.Client, stream, streamFinalizer, r.dryRunKind(stream)); handled {
+		return result, err
+	}
 	if !stream.DeletionTimestamp.IsZero() {
 		return r.finalize(ctx, stream)
 	}
@@ -70,11 +73,11 @@ func (r *StreamReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 
 	current, err := c.GetStreamDetails(ctx, org, s.StreamType, s.Name)
 	if err != nil {
-		return ctrl.Result{}, r.fail(ctx, stream, "LookupFailed", err)
+		return ctrl.Result{}, r.fail(ctx, stream, o2operator.ReasonLookupFailed, err)
 	}
 	if current != nil && !managed && !s.Adopt {
 		msg := fmt.Sprintf("a %s stream named %q already exists in OpenObserve; set spec.adopt: true to manage its settings", s.StreamType, s.Name)
-		r.setCondition(stream, metav1.ConditionFalse, "StreamExists", msg)
+		r.setCondition(stream, metav1.ConditionFalse, o2operator.ReasonStreamExists, msg)
 		return ctrl.Result{RequeueAfter: 5 * streamRetry}, r.Status().Update(ctx, stream)
 	}
 	// The status keeps naming the previous target until this one is taken, so its finalizer never reaches another stream.
@@ -85,10 +88,10 @@ func (r *StreamReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 		switch {
 		case err == nil:
 		case !openobserve.IsStreamExistsError(err):
-			return ctrl.Result{}, r.fail(ctx, stream, "CreateFailed", err)
+			return ctrl.Result{}, r.fail(ctx, stream, o2operator.ReasonCreateFailed, err)
 		case !managed && !s.Adopt:
 			msg := fmt.Sprintf("a %s stream named %q appeared in OpenObserve before the operator created it; set spec.adopt: true to manage its settings", s.StreamType, s.Name)
-			r.setCondition(stream, metav1.ConditionFalse, "StreamExists", msg)
+			r.setCondition(stream, metav1.ConditionFalse, o2operator.ReasonStreamExists, msg)
 			return ctrl.Result{RequeueAfter: 5 * streamRetry}, r.Status().Update(ctx, stream)
 		case !managed:
 			adopted = true
@@ -101,13 +104,13 @@ func (r *StreamReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 			if err == nil {
 				err = fmt.Errorf("stream %s was created but cannot be read back yet", s.Name)
 			}
-			return ctrl.Result{}, r.fail(ctx, stream, "LookupFailed", err)
+			return ctrl.Result{}, r.fail(ctx, stream, o2operator.ReasonLookupFailed, err)
 		}
 	}
 	update, changed := openobserve.StreamSettingsDelta(&stream.Spec, &current.Settings)
 	if len(changed) > 0 {
 		if err := c.UpdateStreamSettings(ctx, org, s.StreamType, s.Name, update); err != nil {
-			return ctrl.Result{}, r.fail(ctx, stream, "SettingsFailed", err)
+			return ctrl.Result{}, r.fail(ctx, stream, o2operator.ReasonSettingsFailed, err)
 		}
 	}
 	// An adopted stream becomes this resource's only once its settings write is accepted.
@@ -119,7 +122,7 @@ func (r *StreamReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 	if len(changed) > 0 {
 		msg = fmt.Sprintf("%s stream %q synced; updated %s", s.StreamType, current.Name, strings.Join(changed, ", "))
 	}
-	r.setCondition(stream, metav1.ConditionTrue, "Synced", msg)
+	r.setCondition(stream, metav1.ConditionTrue, o2operator.ReasonSynced, msg)
 	if err := writeStatusRetrying(ctx, r.Client, stream, func(fresh client.Object) {
 		fresh.(*o2operator.OpenObserveStream).Status = stream.Status
 	}); err != nil {
@@ -169,7 +172,7 @@ func (r *StreamReconciler) connect(ctx context.Context, stream *o2operator.OpenO
 	}
 	c, err := newClientFromConfig(ctx, r.Client, config)
 	if err != nil {
-		return nil, "", "", credentialsReason(err, "ClientError"), err
+		return nil, "", "", credentialsReason(err, o2operator.ReasonClientError), err
 	}
 	orgName := stream.Spec.Org
 	if orgName == "" {
@@ -177,7 +180,7 @@ func (r *StreamReconciler) connect(ctx context.Context, stream *o2operator.OpenO
 	}
 	org, err := c.ResolveOrgIdentifier(ctx, orgName)
 	if err != nil {
-		return nil, "", "", "OrgResolveFailed", err
+		return nil, "", "", o2operator.ReasonOrgResolveFailed, err
 	}
 	return c, org, serverOf(config), "", nil
 }

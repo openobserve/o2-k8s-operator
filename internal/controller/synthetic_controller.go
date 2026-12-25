@@ -47,6 +47,9 @@ func (r *SyntheticReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	if err := r.Get(ctx, req.NamespacedName, syn); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
+	if handled, result, err := dryRunGate(ctx, r.Client, syn, syntheticFinalizer, r.dryRunKind(syn)); handled {
+		return result, err
+	}
 	if !syn.DeletionTimestamp.IsZero() {
 		return r.finalize(ctx, syn)
 	}
@@ -73,7 +76,7 @@ func (r *SyntheticReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	}
 	body, sources, err := r.check(ctx, syn)
 	if err != nil {
-		return ctrl.Result{RequeueAfter: syntheticRetry}, r.fail(ctx, syn, "SecretError", err)
+		return ctrl.Result{RequeueAfter: syntheticRetry}, r.fail(ctx, syn, o2operator.ReasonSecretError, err)
 	}
 	// The spec check above cannot see Secret values, so the resolved body is checked before anything is created, moved or written.
 	if b := unresolvedOutbound(body, sources); b != nil {
@@ -85,7 +88,7 @@ func (r *SyntheticReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	}
 	folderID, err := resolveFolderID(o2, org, "synthetics", syn.Spec.FolderName, syn.Spec.FolderID)
 	if err != nil {
-		return ctrl.Result{}, r.fail(ctx, syn, syntheticReason(err, "FolderError"), err)
+		return ctrl.Result{}, r.fail(ctx, syn, syntheticReason(err, o2operator.ReasonFolderError), err)
 	}
 
 	id, action, err := r.write(ctx, syn, o2, org, folderID, body)
@@ -94,7 +97,7 @@ func (r *SyntheticReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 		return ctrl.Result{RequeueAfter: 5 * time.Minute}, r.Status().Update(ctx, syn)
 	}
 	if err != nil {
-		return ctrl.Result{}, r.fail(ctx, syn, syntheticReason(err, "SyncFailed"), err)
+		return ctrl.Result{}, r.fail(ctx, syn, syntheticReason(err, o2operator.ReasonSyncFailed), err)
 	}
 	syn.Status.SyntheticID, syn.Status.Organization, syn.Status.FolderID = id, org, folderID
 	syn.Status.ObservedGeneration = syn.Generation
@@ -112,7 +115,7 @@ func (r *SyntheticReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 
 // write creates, adopts, moves or updates the check and returns its ID and the action taken.
 func (r *SyntheticReconciler) write(ctx context.Context, syn *o2operator.OpenObserveSynthetic, o2 *openobserve.Client, org, folderID string, body *openobserve.Synthetic) (string, string, error) {
-	id, action := syn.Status.SyntheticID, "Updated"
+	id, action := syn.Status.SyntheticID, o2operator.ReasonUpdated
 	if id == "" {
 		existing, err := o2.FindSynthetics(ctx, org, body.Name)
 		if err != nil {
@@ -120,12 +123,12 @@ func (r *SyntheticReconciler) write(ctx context.Context, syn *o2operator.OpenObs
 		}
 		switch {
 		case len(existing) > 0 && !syn.Spec.Adopt:
-			return "", "", &blocked{"SyntheticExists",
+			return "", "", &blocked{o2operator.ReasonSyntheticExists,
 				fmt.Sprintf("a synthetic named %q already exists; set spec.adopt: true to manage it", body.Name)}
 		case len(existing) > 1:
 			return "", "", fmt.Errorf("%d synthetics are named %q; adopt needs exactly one", len(existing), body.Name)
 		case len(existing) == 1:
-			id, action = existing[0].ID, "Adopted"
+			id, action = existing[0].ID, o2operator.ReasonAdopted
 		}
 	}
 	if id != "" {
@@ -143,7 +146,7 @@ func (r *SyntheticReconciler) write(ctx context.Context, syn *o2operator.OpenObs
 	}
 	if id == "" {
 		created, err := o2.CreateSynthetic(ctx, org, folderID, body)
-		return created, "Created", err
+		return created, o2operator.ReasonCreated, err
 	}
 	return id, action, o2.UpdateSynthetic(ctx, org, id, folderID, body)
 }
@@ -265,7 +268,7 @@ func (r *SyntheticReconciler) fail(ctx context.Context, syn *o2operator.OpenObse
 			log.FromContext(ctx).Error(updateErr, "Failed to update status")
 		}
 	}
-	if reason == "SecretError" || deleteKept(reason) || reason == "SyntheticsDisabled" {
+	if reason == o2operator.ReasonSecretError || deleteKept(reason) || reason == o2operator.ReasonSyntheticsDisabled {
 		return nil
 	}
 	return err
@@ -286,7 +289,7 @@ func (r *SyntheticReconciler) SetupWithManager(mgr ctrl.Manager) error {
 // syntheticReason is SyntheticsDisabled when the server has synthetics switched off, else fallback.
 func syntheticReason(err error, fallback string) string {
 	if openobserve.IsSyntheticsDisabled(err) || strings.Contains(err.Error(), "no locations are registered") {
-		return "SyntheticsDisabled"
+		return o2operator.ReasonSyntheticsDisabled
 	}
 	return fallback
 }

@@ -94,6 +94,9 @@ type bindingSync struct {
 	pruneFailed int
 	// pruneSafe is false when any selected object could not be read, so absence proves nothing.
 	pruneSafe bool
+	// planOnly resolves the folder without creating it, for a DryRun plan; folderMissing names a folder Enforce would create
+	planOnly      bool
+	folderMissing string
 }
 
 // +kubebuilder:rbac:groups=openobserve.ai,resources=prometheusrulebindings,verbs=get;list;watch;update;patch
@@ -109,6 +112,9 @@ func (r *PrometheusRuleBindingReconciler) Reconcile(ctx context.Context, req ctr
 	if err := r.Get(ctx, req.NamespacedName, binding); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
+	if handled, result, err := dryRunGate(ctx, r.Client, binding, alertFinalizer, r.dryRunKind(binding)); handled {
+		return result, err
+	}
 
 	if !binding.DeletionTimestamp.IsZero() {
 		return r.finalize(ctx, binding)
@@ -123,54 +129,54 @@ func (r *PrometheusRuleBindingReconciler) Reconcile(ctx context.Context, req ctr
 	previousOrg := binding.Status.Organization
 	s, err := r.connect(ctx, binding)
 	if err != nil {
-		r.setReady(binding, metav1.ConditionFalse, credentialsReason(err, "ConnectFailed"), err.Error())
+		r.setReady(binding, metav1.ConditionFalse, credentialsReason(err, o2operator.ReasonConnectFailed), err.Error())
 		return r.finish(ctx, binding, nil, err)
 	}
 	served, err := PrometheusRulesServed(r.Discovery)
 	if err != nil {
-		r.setReady(binding, metav1.ConditionFalse, "DiscoveryFailed", err.Error())
+		r.setReady(binding, metav1.ConditionFalse, o2operator.ReasonDiscoveryFailed, err.Error())
 		return r.finish(ctx, binding, nil, err)
 	}
 	if !served {
-		r.setReady(binding, metav1.ConditionFalse, "PrometheusRuleCRDMissing",
+		r.setReady(binding, metav1.ConditionFalse, o2operator.ReasonPrometheusRuleCRDMissing,
 			"the PrometheusRule CRD (monitoring.coreos.com/v1) is not installed; nothing is changed in OpenObserve")
 		return r.finish(ctx, binding, nil, nil)
 	}
 	opts, err := promrule.OptionsFromBinding(&binding.Spec)
 	if err != nil {
-		r.setReady(binding, metav1.ConditionFalse, "InvalidSpec", err.Error())
+		r.setReady(binding, metav1.ConditionFalse, o2operator.ReasonInvalidSpec, err.Error())
 		return r.finish(ctx, binding, nil, nil)
 	}
 	if err := r.collectDesired(ctx, s, opts); err != nil {
 		if stderrors.Is(err, errCrossNamespace) {
 			// Nothing is applied, so alerts already created from other namespaces are kept, not pruned.
-			r.setReady(binding, metav1.ConditionFalse, "CrossNamespaceNotAllowed", err.Error())
+			r.setReady(binding, metav1.ConditionFalse, o2operator.ReasonCrossNamespaceNotAllowed, err.Error())
 			return r.finish(ctx, binding, nil, nil)
 		}
-		r.setReady(binding, metav1.ConditionFalse, "RulesUnavailable", err.Error())
+		r.setReady(binding, metav1.ConditionFalse, o2operator.ReasonRulesUnavailable, err.Error())
 		return r.finish(ctx, binding, nil, err)
 	}
 	// The old organization's alerts go only once the new one's desired set is known, so a failed read changes nothing.
 	if previousOrg != "" && previousOrg != s.org {
 		if !s.pruneSafe || len(s.failures) > 0 {
 			// A zero selection or an untranslated rule would lose its alert, so the move waits and the old organization stays.
-			r.setReady(binding, metav1.ConditionFalse, "OrgChangeWaiting", fmt.Sprintf("the organization changed from %s to %s, "+
+			r.setReady(binding, metav1.ConditionFalse, o2operator.ReasonOrgChangeWaiting, fmt.Sprintf("the organization changed from %s to %s, "+
 				"but %d PrometheusRule objects are selected and %d rules failed to translate for %s; the alerts in %s are kept "+
 				"until the selection is non-empty and every rule translates", previousOrg, s.org, s.selected, len(s.failures), s.org, previousOrg))
 			return r.finish(ctx, binding, nil, nil)
 		}
 		if err := r.deleteOwned(ctx, s.o2, previousOrg, binding); err != nil {
-			r.setReady(binding, metav1.ConditionFalse, "OrgChangeFailed", err.Error())
+			r.setReady(binding, metav1.ConditionFalse, o2operator.ReasonOrgChangeFailed, err.Error())
 			return r.finish(ctx, binding, nil, err)
 		}
 	}
 	binding.Status.Organization = s.org
 	if err := r.apply(ctx, s); err != nil {
 		if stderrors.Is(err, errServerUnsupported) {
-			r.setReady(binding, metav1.ConditionFalse, "ServerUnsupported", err.Error())
+			r.setReady(binding, metav1.ConditionFalse, o2operator.ReasonServerUnsupported, err.Error())
 			return r.finish(ctx, binding, s, nil)
 		}
-		r.setReady(binding, metav1.ConditionFalse, "ApplyFailed", err.Error())
+		r.setReady(binding, metav1.ConditionFalse, o2operator.ReasonApplyFailed, err.Error())
 		return r.finish(ctx, binding, s, err)
 	}
 	if len(s.failures) > 0 {
@@ -178,9 +184,9 @@ func (r *PrometheusRuleBindingReconciler) Reconcile(ctx context.Context, req ctr
 		if s.pruneFailed > 0 {
 			msg += fmt.Sprintf("; %d alerts of removed rules could not be deleted", s.pruneFailed)
 		}
-		r.setReady(binding, metav1.ConditionFalse, "PartiallySynced", msg)
+		r.setReady(binding, metav1.ConditionFalse, o2operator.ReasonPartiallySynced, msg)
 	} else {
-		r.setReady(binding, metav1.ConditionTrue, "Synced", fmt.Sprintf("%d alerting rules synced", s.alerting))
+		r.setReady(binding, metav1.ConditionTrue, o2operator.ReasonSynced, fmt.Sprintf("%d alerting rules synced", s.alerting))
 	}
 	return r.finish(ctx, binding, s, nil)
 }
@@ -320,7 +326,7 @@ func (r *PrometheusRuleBindingReconciler) collectDesired(ctx context.Context, s 
 	if s.selected == 0 {
 		// A selector typo must not delete every alert; deleting the binding is the way to remove them all.
 		s.pruneSafe = false
-		r.Recorder.Event(s.binding, corev1.EventTypeWarning, "NoRulesSelected",
+		r.Recorder.Event(s.binding, corev1.EventTypeWarning, o2operator.ReasonNoRulesSelected,
 			"ruleSelector matches no PrometheusRule; existing alerts are kept. Delete the binding to remove them")
 	}
 
@@ -328,7 +334,11 @@ func (r *PrometheusRuleBindingReconciler) collectDesired(ctx context.Context, s 
 	if folder == "" {
 		folder = "default"
 	}
-	if s.folderID, err = s.o2.GetOrCreateFolder(s.org, "alerts", folder); err != nil {
+	if s.planOnly {
+		if err := s.planFolder(ctx, folder); err != nil {
+			return err
+		}
+	} else if s.folderID, err = s.o2.GetOrCreateFolder(s.org, "alerts", folder); err != nil {
 		return fmt.Errorf("resolve folder %q: %w", folder, err)
 	}
 	streams, err := s.o2.ListMetricStreamNames(ctx, s.org)
@@ -349,7 +359,7 @@ func (r *PrometheusRuleBindingReconciler) translateObject(obj *unstructured.Unst
 		issue := promrule.Issue{Source: src, Message: err.Error()}
 		s.failures = append(s.failures, issue)
 		s.pruneSafe = false
-		r.Recorder.Event(obj, corev1.EventTypeWarning, "TranslationFailed", issue.String())
+		r.Recorder.Event(obj, corev1.EventTypeWarning, o2operator.ReasonTranslationFailed, issue.String())
 		return
 	}
 	res := promrule.Translate(src, groups, opts)
@@ -359,11 +369,11 @@ func (r *PrometheusRuleBindingReconciler) translateObject(obj *unstructured.Unst
 		s.live[k] = true
 	}
 	for _, w := range res.Warnings {
-		r.Recorder.Event(obj, corev1.EventTypeWarning, "TranslationWarning", w.String())
+		r.Recorder.Event(obj, corev1.EventTypeWarning, o2operator.ReasonTranslationWarning, w.String())
 	}
 	for _, f := range res.Failures {
 		s.failures = append(s.failures, f)
-		r.Recorder.Event(obj, corev1.EventTypeWarning, "TranslationFailed", f.String())
+		r.Recorder.Event(obj, corev1.EventTypeWarning, o2operator.ReasonTranslationFailed, f.String())
 	}
 	for i := range res.Alerts {
 		d := res.Alerts[i]
@@ -515,7 +525,7 @@ func (r *PrometheusRuleBindingReconciler) ownedAlerts(ctx context.Context, o2 *o
 		if !promrule.IsManagedCopy(a.Name, a.Tags) {
 			why = "was renamed or cloned"
 		}
-		r.Recorder.Eventf(b, corev1.EventTypeWarning, "CloneIgnored",
+		r.Recorder.Eventf(b, corev1.EventTypeWarning, o2operator.ReasonCloneIgnored,
 			"Alert %q carries this binding's tags but %s; it is left untouched. Remove its %s tag to detach it",
 			a.Name, why, promrule.TagManagedBy)
 	}
@@ -534,7 +544,7 @@ func (r *PrometheusRuleBindingReconciler) deleteOwned(ctx context.Context, o2 *o
 	}
 	for _, a := range owned {
 		if perKey[promrule.TagValue(a.Tags, promrule.TagRulePrefix)] > 1 {
-			r.Recorder.Eventf(b, corev1.EventTypeWarning, "DuplicateIgnored", "Alert %s (%q) has a same-name copy and is left in place", a.AlertID, a.Name)
+			r.Recorder.Eventf(b, corev1.EventTypeWarning, o2operator.ReasonDuplicateIgnored, "Alert %s (%q) has a same-name copy and is left in place", a.AlertID, a.Name)
 			continue
 		}
 		if err := o2.DeleteAlertWithFolder(ctx, org, a.AlertID, a.FolderID); err != nil {
@@ -573,7 +583,7 @@ func (r *PrometheusRuleBindingReconciler) converge(ctx context.Context, s *bindi
 		if err := r.verifyServer(ctx, s, resp.ID); err != nil {
 			return err
 		}
-		r.Recorder.Eventf(s.binding, corev1.EventTypeNormal, "AlertCreated", "Created alert %q from %s", d.Payload.Name, d.Source)
+		r.Recorder.Eventf(s.binding, corev1.EventTypeNormal, o2operator.ReasonAlertCreated, "Created alert %q from %s", d.Payload.Name, d.Source)
 		return nil
 	}
 
@@ -598,7 +608,7 @@ func (r *PrometheusRuleBindingReconciler) converge(ctx context.Context, s *bindi
 	if err := s.o2.UpdateAlertRaw(ctx, s.org, current.AlertID, s.folderID, body); err != nil {
 		return fmt.Errorf("update: %w", err)
 	}
-	r.Recorder.Eventf(s.binding, corev1.EventTypeNormal, "AlertUpdated", "Updated alert %q from %s", d.Payload.Name, d.Source)
+	r.Recorder.Eventf(s.binding, corev1.EventTypeNormal, o2operator.ReasonAlertUpdated, "Updated alert %q from %s", d.Payload.Name, d.Source)
 	return nil
 }
 
@@ -620,7 +630,7 @@ func (r *PrometheusRuleBindingReconciler) reportDuplicates(s *bindingSync, d *pr
 	}
 	msg := fmt.Sprintf("%d alerts carry this rule's ownership tags (%s); none is changed until all but one are deleted or have their %s tag removed",
 		len(copies), strings.Join(ids, ", "), promrule.TagManagedBy)
-	r.Recorder.Event(s.binding, corev1.EventTypeWarning, "DuplicateIgnored", msg)
+	r.Recorder.Event(s.binding, corev1.EventTypeWarning, o2operator.ReasonDuplicateIgnored, msg)
 	s.failures = append(s.failures, promrule.Issue{Source: d.Source, Group: d.Group, Alert: d.Alert, Key: d.Key, Message: msg})
 	s.managed += len(copies)
 }
@@ -632,10 +642,10 @@ func (r *PrometheusRuleBindingReconciler) deleteAlerts(ctx context.Context, s *b
 		if err := s.o2.DeleteAlertWithFolder(ctx, s.org, a.AlertID, a.FolderID); err != nil {
 			s.managed++
 			failed = append(failed, a)
-			r.Recorder.Eventf(s.binding, corev1.EventTypeWarning, "DeleteFailed", "Failed to delete alert %q (%s): %v", a.Name, why, err)
+			r.Recorder.Eventf(s.binding, corev1.EventTypeWarning, o2operator.ReasonDeleteFailed, "Failed to delete alert %q (%s): %v", a.Name, why, err)
 			continue
 		}
-		r.Recorder.Eventf(s.binding, corev1.EventTypeNormal, "AlertDeleted", "Deleted alert %q (%s)", a.Name, why)
+		r.Recorder.Eventf(s.binding, corev1.EventTypeNormal, o2operator.ReasonAlertDeleted, "Deleted alert %q (%s)", a.Name, why)
 	}
 	return failed
 }
@@ -695,7 +705,7 @@ func (r *PrometheusRuleBindingReconciler) finish(ctx context.Context, binding *o
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	if reconcileErr != nil {
-		r.Recorder.Event(binding, corev1.EventTypeWarning, "SyncFailed", reconcileErr.Error())
+		r.Recorder.Event(binding, corev1.EventTypeWarning, o2operator.ReasonSyncFailed, reconcileErr.Error())
 	}
 	interval := r.ReconcileInterval
 	if interval <= 0 {

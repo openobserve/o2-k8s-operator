@@ -44,6 +44,9 @@ func (r *StreamPatternAssociationReconciler) Reconcile(ctx context.Context, req 
 	if err := r.Get(ctx, req.NamespacedName, a); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
+	if handled, result, err := dryRunGate(ctx, r.Client, a, patternAssociationFinalizer, r.dryRunKind(a)); handled {
+		return result, err
+	}
 	if !a.DeletionTimestamp.IsZero() {
 		return r.finalize(ctx, a)
 	}
@@ -64,7 +67,7 @@ func (r *StreamPatternAssociationReconciler) Reconcile(ctx context.Context, req 
 		return ctrl.Result{RequeueAfter: 5 * time.Minute}, r.Status().Update(ctx, a)
 	}
 	if err != nil {
-		return ctrl.Result{RequeueAfter: enterpriseRetry}, r.fail(ctx, a, "PatternNotReady", err)
+		return ctrl.Result{RequeueAfter: enterpriseRetry}, r.fail(ctx, a, o2operator.ReasonPatternNotReady, err)
 	}
 	if a.Status.PatternID == patternID && a.Status.ObservedGeneration == a.Generation && !resyncDue(a.Status.LastSyncTime, r.ResyncInterval) {
 		return resyncResult(r.ResyncInterval), nil
@@ -76,10 +79,10 @@ func (r *StreamPatternAssociationReconciler) Reconcile(ctx context.Context, req 
 		return ctrl.Result{RequeueAfter: 5 * time.Minute}, r.Status().Update(ctx, a)
 	}
 	if isRefNotReady(err) {
-		return ctrl.Result{RequeueAfter: enterpriseRetry}, r.fail(ctx, a, "StreamNotFound", err)
+		return ctrl.Result{RequeueAfter: enterpriseRetry}, r.fail(ctx, a, o2operator.ReasonStreamNotFound, err)
 	}
 	if err != nil {
-		return ctrl.Result{}, r.fail(ctx, a, "SyncFailed", err)
+		return ctrl.Result{}, r.fail(ctx, a, o2operator.ReasonSyncFailed, err)
 	}
 	s := &a.Status
 	s.Organization, s.StreamName, s.StreamType, s.Field, s.PatternID, s.PatternName = org, a.Spec.StreamName, streamTypeOf(a), a.Spec.Field, patternID, name
@@ -128,7 +131,7 @@ func (r *StreamPatternAssociationReconciler) write(ctx context.Context, a *o2ope
 		return "", "", err
 	}
 	if pattern == nil {
-		return "", "", &blocked{"PatternNotFound", fmt.Sprintf("regex pattern %s does not exist in organization %s", patternID, org)}
+		return "", "", &blocked{o2operator.ReasonPatternNotFound, fmt.Sprintf("regex pattern %s does not exist in organization %s", patternID, org)}
 	}
 	s := a.Status
 	if s.PatternID != "" && (s.PatternID != patternID || s.StreamName != a.Spec.StreamName || s.StreamType != streamTypeOf(a) || s.Field != a.Spec.Field) {
@@ -147,22 +150,22 @@ func (r *StreamPatternAssociationReconciler) write(ctx context.Context, a *o2ope
 	want := openobserve.PatternAssociation{Field: a.Spec.Field, PatternName: pattern.Name, Description: pattern.Description,
 		Pattern: pattern.Pattern, PatternID: patternID, Policy: a.Spec.Policy, ApplyAt: orDefault(a.Spec.ApplyAt, "AtIngestion")}
 	existing := findAssociation(list, a.Spec.Field, patternID)
-	action := "Updated"
+	action := o2operator.ReasonUpdated
 	switch {
 	case existing == nil:
-		action = "Created"
+		action = o2operator.ReasonCreated
 		err = o2.UpdateStreamPatternAssociations(ctx, org, streamTypeOf(a), a.Spec.StreamName, patternID, []openobserve.PatternAssociation{want}, nil)
 	case a.Status.PatternID == "" && !a.Spec.Adopt:
-		return "", "", &blocked{"AssociationExists", fmt.Sprintf("pattern %s is already applied to field %q of %s stream %q; set spec.adopt: true to manage it",
+		return "", "", &blocked{o2operator.ReasonAssociationExists, fmt.Sprintf("pattern %s is already applied to field %q of %s stream %q; set spec.adopt: true to manage it",
 			patternID, a.Spec.Field, streamTypeOf(a), a.Spec.StreamName)}
 	case existing.Policy != want.Policy || existing.ApplyAt != want.ApplyAt:
 		if a.Status.PatternID == "" {
-			action = "Adopted"
+			action = o2operator.ReasonAdopted
 		}
 		// The server tells an edit from a duplicate by a remove of the old association with the add of the new one.
 		err = o2.UpdateStreamPatternAssociations(ctx, org, streamTypeOf(a), a.Spec.StreamName, patternID, []openobserve.PatternAssociation{want}, []openobserve.PatternAssociation{*existing})
 	case a.Status.PatternID == "":
-		action = "Adopted"
+		action = o2operator.ReasonAdopted
 	}
 	return pattern.Name, action, err
 }

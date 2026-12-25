@@ -269,7 +269,7 @@ func TestEveryKindReleasesItsFinalizerWhenItsSecretIsDeleted(t *testing.T) {
 			if finalizerKept(t, k8s, obj) || o2.count("DELETE", kind.deletePath) != 0 {
 				t.Fatal("a credentials Secret deleted for good releases the finalizer without a delete")
 			}
-			if e := <-events.Events; !strings.Contains(e, "Warning "+leftInOpenObserve) || !strings.Contains(e, "is left there") {
+			if e := <-events.Events; !strings.Contains(e, "Warning "+o2operator.ReasonLeftInOpenObserve) || !strings.Contains(e, "is left there") {
 				t.Fatalf("a Warning names what is left in OpenObserve: %s", e)
 			}
 		})
@@ -443,7 +443,7 @@ func TestEveryKindReleasesItsFinalizerWhenItsSecretIsDeletedAndTheConfigRevalida
 			if finalizerKept(t, k8s, obj) || o2.count("DELETE", kind.deletePath) != 0 {
 				t.Fatal("a credentials Secret deleted for good releases the finalizer, whatever the Config's Ready says")
 			}
-			if e := <-events.Events; !strings.Contains(e, "Warning "+leftInOpenObserve) {
+			if e := <-events.Events; !strings.Contains(e, "Warning "+o2operator.ReasonLeftInOpenObserve) {
 				t.Fatalf("a Warning names what is left in OpenObserve: %s", e)
 			}
 		})
@@ -548,7 +548,7 @@ func TestFolderDeleteFailureFollowsTheFinalizerRule(t *testing.T) {
 	if got, _ = reconcileFolder(t, k8s); len(got.Finalizers) != 0 {
 		t.Fatal("a refused folder delete in a namespace being deleted releases the finalizer")
 	}
-	if e := <-events.Events; !strings.Contains(e, "Warning "+leftInOpenObserve) {
+	if e := <-events.Events; !strings.Contains(e, "Warning "+o2operator.ReasonLeftInOpenObserve) {
 		t.Fatalf("a Warning names the folder left in OpenObserve: %s", e)
 	}
 }
@@ -604,7 +604,7 @@ func TestStatusPageLeftInADeletedNamespaceNamesNoRedirectTarget(t *testing.T) {
 	base, _ := driftFixture(t, h, page)
 	k8s := interceptor.NewClient(base.(client.WithWatch), namespaceBeingDeleted)
 	_, _, _ = reconcileStatusPage(t, k8s)
-	if e := <-events.Events; strings.Contains(e, "SECRET") || strings.Contains(e, "elsewhere") || !strings.Contains(e, leftInOpenObserve) {
+	if e := <-events.Events; strings.Contains(e, "SECRET") || strings.Contains(e, "elsewhere") || !strings.Contains(e, o2operator.ReasonLeftInOpenObserve) {
 		t.Fatalf("the Warning says the page is left without the redirect target: %s", e)
 	}
 }
@@ -623,7 +623,7 @@ func TestAnObjectLeftInADeletedNamespaceNamesNoRedirectTarget(t *testing.T) {
 	}
 	k8s := interceptor.NewClient(base.(client.WithWatch), namespaceBeingDeleted)
 	_, _ = kind.reconciler(k8s).Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(obj)})
-	if e := <-events.Events; strings.Contains(e, "SECRET") || strings.Contains(e, "elsewhere") || !strings.Contains(e, leftInOpenObserve) {
+	if e := <-events.Events; strings.Contains(e, "SECRET") || strings.Contains(e, "elsewhere") || !strings.Contains(e, o2operator.ReasonLeftInOpenObserve) {
 		t.Fatalf("the Warning names what is left without the redirect target: %s", e)
 	}
 }

@@ -57,6 +57,9 @@ func (r *PipelineReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		log.Error(err, "Failed to get Pipeline")
 		return ctrl.Result{}, err
 	}
+	if handled, result, err := dryRunGate(ctx, r.Client, pipeline, pipelineFinalizer, r.dryRunKind(pipeline)); handled {
+		return result, err
+	}
 
 	// Handle deletion
 	if !pipeline.DeletionTimestamp.IsZero() {
@@ -72,7 +75,7 @@ func (r *PipelineReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 						"error", err.Error())
 
 					// The same refusal again is not written, so the retry does not rewrite the resource.
-					if inUseFailure(&pipeline.Status.Conditions, pipeline.Generation, "PipelineInUse", "Pipeline cannot be deleted from OpenObserve: "+err.Error()) {
+					if inUseFailure(&pipeline.Status.Conditions, pipeline.Generation, o2operator.ReasonPipelineInUse, "Pipeline cannot be deleted from OpenObserve: "+err.Error()) {
 						if updateErr := r.Status().Update(ctx, pipeline); updateErr != nil {
 							log.Error(updateErr, "Failed to update status")
 						}
@@ -112,7 +115,7 @@ func (r *PipelineReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	config, err := r.resolveConfig(ctx, pipeline)
 	if err != nil {
 		log.Error(err, "Failed to resolve OpenObserveConfig")
-		r.setCondition(pipeline, "ConfigResolved", metav1.ConditionFalse, "ConfigNotFound", err.Error())
+		r.setCondition(pipeline, "ConfigResolved", metav1.ConditionFalse, o2operator.ReasonConfigNotFound, err.Error())
 		r.setCondition(pipeline, "Ready", metav1.ConditionFalse, configErrorReason(err), "Failed to resolve OpenObserveConfig: "+err.Error())
 		if updateErr := r.Status().Update(ctx, pipeline); updateErr != nil {
 			log.Error(updateErr, "Failed to update status")
@@ -120,13 +123,13 @@ func (r *PipelineReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		return ctrl.Result{}, err
 	}
 
-	r.setCondition(pipeline, "ConfigResolved", metav1.ConditionTrue, "ConfigFound", fmt.Sprintf("OpenObserveConfig '%s' resolved", config.Name))
+	r.setCondition(pipeline, "ConfigResolved", metav1.ConditionTrue, o2operator.ReasonConfigFound, fmt.Sprintf("OpenObserveConfig '%s' resolved", config.Name))
 
 	// Get credentials from the config's secret
 	o2Client, err := r.createClientFromConfig(ctx, config)
 	if err != nil {
 		log.Error(err, "Failed to create OpenObserve client")
-		r.setCondition(pipeline, "Ready", metav1.ConditionFalse, credentialsReason(err, "ClientError"), err.Error())
+		r.setCondition(pipeline, "Ready", metav1.ConditionFalse, credentialsReason(err, o2operator.ReasonClientError), err.Error())
 		if updateErr := r.Status().Update(ctx, pipeline); updateErr != nil {
 			log.Error(updateErr, "Failed to update status")
 		}
@@ -147,7 +150,7 @@ func (r *PipelineReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 	org, err := o2Client.ResolveOrgIdentifier(ctx, orgName)
 	if err != nil {
 		log.Error(err, "Failed to resolve organization", "orgName", orgName)
-		r.setCondition(pipeline, "Ready", metav1.ConditionFalse, "OrgResolveFailed", err.Error())
+		r.setCondition(pipeline, "Ready", metav1.ConditionFalse, o2operator.ReasonOrgResolveFailed, err.Error())
 		pipeline.Status.LastError = err.Error()
 		if updateErr := r.Status().Update(ctx, pipeline); updateErr != nil {
 			log.Error(updateErr, "Failed to update status")
@@ -208,7 +211,7 @@ func (r *PipelineReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		listResp, err := o2Client.ListPipelines(ctx, org)
 		if err != nil {
 			log.Error(err, "Failed to list pipelines from OpenObserve")
-			r.setCondition(pipeline, "Ready", metav1.ConditionFalse, "ListFailed", err.Error())
+			r.setCondition(pipeline, "Ready", metav1.ConditionFalse, o2operator.ReasonListFailed, err.Error())
 			pipeline.Status.LastError = err.Error()
 			if updateErr := r.Status().Update(ctx, pipeline); updateErr != nil {
 				log.Error(updateErr, "Failed to update status")
@@ -219,7 +222,7 @@ func (r *PipelineReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		existing, ambiguous := pipelineToSync(listResp.List, pipeline.Status.OpenObservePipelineID, pipeline.Spec.Name)
 		if ambiguous > 0 {
 			msg := fmt.Sprintf("%d pipelines in OpenObserve are named %q and none is recorded as this resource's; delete or rename all but one", ambiguous, pipeline.Spec.Name)
-			r.setCondition(pipeline, "Ready", metav1.ConditionFalse, "AmbiguousName", msg)
+			r.setCondition(pipeline, "Ready", metav1.ConditionFalse, o2operator.ReasonAmbiguousName, msg)
 			if updateErr := r.Status().Update(ctx, pipeline); updateErr != nil && !errors.IsConflict(updateErr) {
 				log.Error(updateErr, "Failed to update status")
 			}
@@ -241,8 +244,8 @@ func (r *PipelineReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 			err = o2Client.UpdatePipeline(ctx, org, existingPipelineID, existingVersion, pipeline)
 			if err != nil {
 				log.Error(err, "Failed to update pipeline in OpenObserve")
-				r.Recorder.Event(pipeline, corev1.EventTypeWarning, "UpdateFailed", fmt.Sprintf("Failed to update pipeline: %v", err))
-				r.setCondition(pipeline, "Ready", metav1.ConditionFalse, "UpdateFailed", err.Error())
+				r.Recorder.Event(pipeline, corev1.EventTypeWarning, o2operator.ReasonUpdateFailed, fmt.Sprintf("Failed to update pipeline: %v", err))
+				r.setCondition(pipeline, "Ready", metav1.ConditionFalse, o2operator.ReasonUpdateFailed, err.Error())
 				pipeline.Status.LastSyncTime = &metav1.Time{Time: metav1.Now().Time}
 				pipeline.Status.LastError = err.Error()
 
@@ -263,8 +266,8 @@ func (r *PipelineReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 			resp, err = o2Client.CreatePipeline(ctx, org, pipeline)
 			if err != nil {
 				log.Error(err, "Failed to create pipeline in OpenObserve")
-				r.Recorder.Event(pipeline, corev1.EventTypeWarning, "CreateFailed", fmt.Sprintf("Failed to create pipeline: %v", err))
-				r.setCondition(pipeline, "Ready", metav1.ConditionFalse, "CreateFailed", err.Error())
+				r.Recorder.Event(pipeline, corev1.EventTypeWarning, o2operator.ReasonCreateFailed, fmt.Sprintf("Failed to create pipeline: %v", err))
+				r.setCondition(pipeline, "Ready", metav1.ConditionFalse, o2operator.ReasonCreateFailed, err.Error())
 				pipeline.Status.LastSyncTime = &metav1.Time{Time: metav1.Now().Time}
 				pipeline.Status.LastError = err.Error()
 
@@ -302,13 +305,13 @@ func (r *PipelineReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 
 		// Set event and conditions based on whether we updated or created
 		if existingPipelineID != "" {
-			r.Recorder.Event(pipeline, corev1.EventTypeNormal, "Updated", fmt.Sprintf("Pipeline '%s' updated successfully", pipeline.Spec.Name))
-			r.setCondition(pipeline, "Ready", metav1.ConditionTrue, "Updated", "Pipeline updated successfully in OpenObserve")
-			r.setCondition(pipeline, "Synced", metav1.ConditionTrue, "Updated", fmt.Sprintf("Pipeline '%s' updated", pipeline.Spec.Name))
+			r.Recorder.Event(pipeline, corev1.EventTypeNormal, o2operator.ReasonUpdated, fmt.Sprintf("Pipeline '%s' updated successfully", pipeline.Spec.Name))
+			r.setCondition(pipeline, "Ready", metav1.ConditionTrue, o2operator.ReasonUpdated, "Pipeline updated successfully in OpenObserve")
+			r.setCondition(pipeline, "Synced", metav1.ConditionTrue, o2operator.ReasonUpdated, fmt.Sprintf("Pipeline '%s' updated", pipeline.Spec.Name))
 		} else {
-			r.Recorder.Event(pipeline, corev1.EventTypeNormal, "Created", fmt.Sprintf("Pipeline '%s' created successfully", pipeline.Spec.Name))
-			r.setCondition(pipeline, "Ready", metav1.ConditionTrue, "Created", "Pipeline created successfully in OpenObserve")
-			r.setCondition(pipeline, "Synced", metav1.ConditionTrue, "Created", fmt.Sprintf("Pipeline '%s' created", pipeline.Spec.Name))
+			r.Recorder.Event(pipeline, corev1.EventTypeNormal, o2operator.ReasonCreated, fmt.Sprintf("Pipeline '%s' created successfully", pipeline.Spec.Name))
+			r.setCondition(pipeline, "Ready", metav1.ConditionTrue, o2operator.ReasonCreated, "Pipeline created successfully in OpenObserve")
+			r.setCondition(pipeline, "Synced", metav1.ConditionTrue, o2operator.ReasonCreated, fmt.Sprintf("Pipeline '%s' created", pipeline.Spec.Name))
 		}
 
 		// Fetch fresh resource before updating status to avoid conflicts

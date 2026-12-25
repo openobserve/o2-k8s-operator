@@ -140,6 +140,7 @@ spec:
 | `spec.configRef.name` | string | yes |  |  | Name of the OpenObserveConfig resource. Constraints: pattern `^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`; max length 253. |
 | `spec.configRef.namespace` | string |  |  |  | Namespace of the OpenObserveConfig resource (defaults to the domain's namespace; the Config must grant it). |
 | `spec.domain` | string | yes |  |  | The hostname to serve the page on, such as status.example.com. Lowercase, with at least one dot and no trailing dot; each label is letters, digits and inner hyphens. Constraints: pattern `^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\.)+[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`; min length 3; max length 253; spec.domain cannot be changed; create a new StatusPageDomain instead. |
+| `spec.managementPolicy` | string |  |  | `Enforce`, `DryRun` | Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges. |
 | `spec.org` | string |  |  |  | Organization the page lives in. If not specified, uses the organization from ConfigRef. Constraints: spec.org cannot be changed; create a new StatusPageDomain instead. |
 | `spec.statusPageId` | string |  |  |  | The ID of a status page the operator does not manage, as OpenObserve shows it (printable ASCII, no spaces, not . or ..). Constraints: pattern `^([!-\-/-~]\|[!-\-/-~][!-~]\|\.[!-\-/-~]\|[!-~]{3,})$`; min length 1; spec.statusPageId cannot be changed; a claim cannot move, so create a new StatusPageDomain. |
 | `spec.statusPageRef` | string |  |  |  | A StatusPage resource in this namespace whose page the hostname serves. Constraints: pattern `^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`; min length 1; max length 253; spec.statusPageRef cannot be changed; a claim cannot move, so create a new StatusPageDomain. |
@@ -169,6 +170,17 @@ spec:
 | `status.lastVerifyTime` | string |  |  |  | When the operator last asked OpenObserve to verify the claim; it does so every 15 minutes until the claim is verified. |
 | `status.observedGeneration` | integer (int64) |  |  |  |  |
 | `status.organization` | string |  |  |  | Organization identifier the claim lives in. |
+| `status.plannedChanges` | object |  |  |  | What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun. |
+| `status.plannedChanges.action` | string | yes |  | `Create`, `Update`, `NoChange`, `Unknown` | Create, Update, NoChange, or Unknown when the plan could not be computed in full. |
+| `status.plannedChanges.changes` | []object |  |  |  | The fields that would change, at most 100. |
+| `status.plannedChanges.changes[].desired` | string |  |  |  | The value the spec sets, as compact JSON cut to 256 characters; empty for a secret. |
+| `status.plannedChanges.changes[].path` | string | yes |  |  | Dotted field path. |
+| `status.plannedChanges.changes[].secret` | boolean |  |  |  | True when the values are credentials and are not shown. |
+| `status.plannedChanges.changes[].server` | string |  |  |  | The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret. |
+| `status.plannedChanges.computedAt` | string |  |  |  | When the plan was computed; a recheck that finds the same plan keeps this time. |
+| `status.plannedChanges.message` | string |  |  |  | Why the plan is incomplete, when it is. |
+| `status.plannedChanges.observedGeneration` | integer (int64) |  |  |  | Generation the plan was computed for. |
+| `status.plannedChanges.truncated` | boolean |  |  |  | True when changes or values were cut to fit. |
 | `status.servingState` | string |  |  |  | Where serving the page on the hostname stands, such as pending, waiting_for_dns, setting_up, serving or expired. |
 | `status.statusPageId` | string |  |  |  | Page the claim serves. |
 | `status.verificationState` | string |  |  |  | pending, verified or failed. |

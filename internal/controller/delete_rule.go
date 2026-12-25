@@ -18,12 +18,10 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
+	o2operator "github.com/openobserve/o2-k8s-operator/v2/api/v1"
 	"github.com/openobserve/o2-k8s-operator/v2/internal/configref"
 	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
 )
-
-// leftInOpenObserve is the event reason, and remoteCleanup's reason, of a finalizer released without its delete.
-const leftInOpenObserve = "LeftInOpenObserve"
 
 // deleteTemporaryRetry is how often a delete that failed for a reason that may pass is tried again.
 const deleteTemporaryRetry = 30 * time.Second
@@ -108,7 +106,7 @@ func leftBehind(ctx context.Context, obj client.Object, left, cause string) {
 	msg := fmt.Sprintf("%s was not deleted from OpenObserve and is left there; delete it in OpenObserve if it is not wanted (%s)", left, cause)
 	log.FromContext(ctx).Info("Removing the finalizer without deleting the object", "object", left, "cause", cause)
 	if finalizerEvents != nil {
-		finalizerEvents.Event(obj, "Warning", leftInOpenObserve, msg)
+		finalizerEvents.Event(obj, "Warning", o2operator.ReasonLeftInOpenObserve, msg)
 	}
 }
 
@@ -159,9 +157,9 @@ func transientRead(err error) bool {
 // deleteReason is the Ready reason of a delete that failed: DeleteFailed while it may pass, DeleteRefused otherwise.
 func deleteReason(err error) string {
 	if temporary(err) {
-		return "DeleteFailed"
+		return o2operator.ReasonDeleteFailed
 	}
-	return "DeleteRefused"
+	return o2operator.ReasonDeleteRefused
 }
 
 // deleteFailure sets Ready to the failed delete err and reports whether that changed it, so the same failure is not
@@ -197,7 +195,7 @@ func inUseFailure(conds *[]metav1.Condition, generation int64, reason, msg strin
 
 // deleteKept reports a reason under which a kept finalizer is retried on keptResult's schedule rather than the error backoff.
 func deleteKept(reason string) bool {
-	return reason == "DeleteFailed" || reason == "DeleteRefused"
+	return reason == o2operator.ReasonDeleteFailed || reason == o2operator.ReasonDeleteRefused
 }
 
 // keptResult is the result of a reconcile that kept a finalizer for err with reason: an in-use refusal is tried again
@@ -206,7 +204,7 @@ func keptResult(reason string, err error, retry time.Duration) ctrl.Result {
 	switch {
 	case inUse(err):
 		return ctrl.Result{RequeueAfter: min(retry, inUseRetry)}
-	case reason == "DeleteRefused":
+	case reason == o2operator.ReasonDeleteRefused:
 		return ctrl.Result{RequeueAfter: deleteRefusedRetry}
 	}
 	return ctrl.Result{RequeueAfter: retry}

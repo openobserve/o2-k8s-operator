@@ -409,6 +409,12 @@ set_identity_kinds all
 check "re-enabled: the object is cleaned up" "$(gone "$dres" 45 && echo yes || echo no)" yes
 check "server clean: the token is disabled" "$(token_field "$oss_port" e2e_tok_dormant '.[0].enabled')" false
 
+# The skill's identity examples pass the CRD schema and the webhook; a server dry run writes nothing, token included.
+for f in "${root}"/skills/openobserve-k8s-operator/examples/identity/*.yaml; do
+  out=$(yq eval 'select(.kind != "Config" and .kind != "Secret") | .metadata.namespace = "'"$ns"'" | .spec.configRef.name = "identity-ent"' "$f" |
+    kubectl apply --dry-run=server -f - 2>&1) && echo "ok      skill example ${f##*/} accepted" || bad "skill example ${f##*/} refused: ${out}"
+done
+
 kubectl -n "$ns" delete config/identity-oss config/identity-ent --wait=true --timeout=60s >/dev/null || bad "delete identity Configs"
 if ((rc)); then echo "identity: FAILED"; else echo "identity: all checks passed"; fi
 exit "$rc"

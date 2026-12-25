@@ -133,6 +133,7 @@ spec:
 | `spec.expression` | string | yes |  |  | Boolean expression over the children's keys, for example "{errors} && ({latency} \|\| {saturation})". Operands are brace-wrapped keys; the operators are && (and), \|\| (or) and ! (not), with ! binding tighter than && and && tighter than \|\|. Every child is used exactly once. The operator replaces each key with the child's alert ID, so the server stores a fully parenthesized form over IDs (status.expression). Constraints: min length 1; max length 4096. |
 | `spec.folderId` | string |  |  |  | ID of the alerts folder to keep the composite in. Ignored when folderName is set; neither keeps it in the default folder. |
 | `spec.folderName` | string |  |  |  | Name of the alerts folder to keep the composite in, created when missing (manage it with a Folder resource to control its lifecycle). Changing it moves the composite and keeps its ID. |
+| `spec.managementPolicy` | string |  |  | `Enforce`, `DryRun` | Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges. |
 | `spec.name` | string | yes |  |  | The composite's name, unique within its folder among alerts and composites. Changing it renames the composite and keeps its ID. Constraints: pattern `^[a-zA-Z0-9_-]+$`. |
 | `spec.org` | string |  |  |  | Organization to create the composite in. If not specified, uses the organization from ConfigRef. Every child must be in the same organization. Constraints: spec.org cannot be changed; create a new CompositeAlert instead. |
 | `spec.pendingPeriodSec` | integer (int64) |  |  |  | Seconds the expression must stay true before the composite fires; 0 fires at once. Constraints: minimum 0. |
@@ -165,3 +166,14 @@ spec:
 | `status.lastSyncTime` | string |  |  |  |  |
 | `status.observedGeneration` | integer (int64) |  |  |  |  |
 | `status.organization` | string |  |  |  | Organization identifier the composite lives in. |
+| `status.plannedChanges` | object |  |  |  | What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun. |
+| `status.plannedChanges.action` | string | yes |  | `Create`, `Update`, `NoChange`, `Unknown` | Create, Update, NoChange, or Unknown when the plan could not be computed in full. |
+| `status.plannedChanges.changes` | []object |  |  |  | The fields that would change, at most 100. |
+| `status.plannedChanges.changes[].desired` | string |  |  |  | The value the spec sets, as compact JSON cut to 256 characters; empty for a secret. |
+| `status.plannedChanges.changes[].path` | string | yes |  |  | Dotted field path. |
+| `status.plannedChanges.changes[].secret` | boolean |  |  |  | True when the values are credentials and are not shown. |
+| `status.plannedChanges.changes[].server` | string |  |  |  | The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret. |
+| `status.plannedChanges.computedAt` | string |  |  |  | When the plan was computed; a recheck that finds the same plan keeps this time. |
+| `status.plannedChanges.message` | string |  |  |  | Why the plan is incomplete, when it is. |
+| `status.plannedChanges.observedGeneration` | integer (int64) |  |  |  | Generation the plan was computed for. |
+| `status.plannedChanges.truncated` | boolean |  |  |  | True when changes or values were cut to fit. |

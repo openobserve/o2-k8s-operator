@@ -7,9 +7,18 @@
 
 Manage [OpenObserve](https://openobserve.ai) configuration as Kubernetes
 resources. The operator reconciles custom resources into OpenObserve alerts,
-alert templates, destinations, functions, pipelines and dashboards, and turns
-Prometheus Operator `PrometheusRule` objects into OpenObserve alerts. Use it for
-GitOps with Argo CD or Flux.
+alert templates, destinations, composite and anomaly alerts, SLOs and
+downtimes; functions, pipelines, streams and redaction patterns; dashboards,
+folders and saved views; synthetic checks and status pages; on-call teams and
+incident integrations; and, opt-in, organization settings, fleets, ingestion
+tokens, service accounts, roles and groups. It also turns Prometheus Operator
+`PrometheusRule` objects into OpenObserve alerts. Use it for GitOps with Argo CD
+or Flux.
+
+**Working with an AI agent?** Install the operator's agent skill, let the agent
+propose changes with `managementPolicy: DryRun`, and review
+`status.plannedChanges` before anything is written: see
+[Using the operator with AI agents](docs/guides/ai-agents.md).
 
 The operator manages configuration only; it does not install OpenObserve. It
 works with the open-source edition, OpenObserve Enterprise and OpenObserve

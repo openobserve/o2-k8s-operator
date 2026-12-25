@@ -60,6 +60,9 @@ func (r *StatusPageDomainReconciler) Reconcile(ctx context.Context, req ctrl.Req
 	if err := r.Get(ctx, req.NamespacedName, d); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
+	if handled, result, err := dryRunGate(ctx, r.Client, d, statusPageDomainFinalizer, r.dryRunKind(d)); handled {
+		return result, err
+	}
 	if !d.DeletionTimestamp.IsZero() {
 		return r.finalize(ctx, d)
 	}
@@ -77,7 +80,7 @@ func (r *StatusPageDomainReconciler) Reconcile(ctx context.Context, req ctrl.Req
 	server := openobserve.CanonicalEndpoint(o2.BaseURL)
 	if s := d.Status; s.DomainID != "" && (!sameServer(s.Endpoint, server) || s.Organization != org) {
 		// Claiming the hostname here would abandon the recorded claim, which then could never be released.
-		return r.block(ctx, d, &blocked{"ServerChanged", fmt.Sprintf("claim %s is recorded on %s in organization %s, but the Config now points "+
+		return r.block(ctx, d, &blocked{o2operator.ReasonServerChanged, fmt.Sprintf("claim %s is recorded on %s in organization %s, but the Config now points "+
 			"at %s in organization %s; point the Config back, or delete this resource while it points there, so the claim is not left behind",
 			s.DomainID, openobserve.CanonicalEndpoint(s.Endpoint), s.Organization, server, org)})
 	}
@@ -87,27 +90,27 @@ func (r *StatusPageDomainReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		return r.block(ctx, d, b)
 	}
 	if isRefNotReady(err) {
-		unverified(d, "ChildNotReady", err)
-		return ctrl.Result{RequeueAfter: enterpriseRetry}, r.fail(ctx, d, "ChildNotReady", err)
+		unverified(d, o2operator.ReasonChildNotReady, err)
+		return ctrl.Result{RequeueAfter: enterpriseRetry}, r.fail(ctx, d, o2operator.ReasonChildNotReady, err)
 	}
 	if err != nil {
-		unverified(d, "InvalidReference", err)
-		return ctrl.Result{}, r.fail(ctx, d, "InvalidReference", err)
+		unverified(d, o2operator.ReasonInvalidReference, err)
+		return ctrl.Result{}, r.fail(ctx, d, o2operator.ReasonInvalidReference, err)
 	}
 	if d.Status.DomainID != "" && d.Status.StatusPageID != "" && d.Status.StatusPageID != pageID {
 		if !pageSynced {
 			err := &refNotReady{fmt.Sprintf("StatusPage %s now records page %s, but its last sync failed; claim %s on page %s is kept until it syncs",
 				d.Spec.StatusPageRef, pageID, d.Status.DomainID, d.Status.StatusPageID)}
 			// Replacing or deleting the old page can release the claim, so what was verified is no longer known.
-			unverified(d, "ChildNotReady", err)
-			return ctrl.Result{RequeueAfter: enterpriseRetry}, r.fail(ctx, d, "ChildNotReady", err)
+			unverified(d, o2operator.ReasonChildNotReady, err)
+			return ctrl.Result{RequeueAfter: enterpriseRetry}, r.fail(ctx, d, o2operator.ReasonChildNotReady, err)
 		}
 		// The referenced page was replaced; a claim cannot move, so the old one is released and the new page claims the hostname.
 		if err := releaseOwnClaim(ctx, o2, d); err != nil {
 			if b, ok := enterpriseBlocked(err).(*blocked); ok {
 				return r.block(ctx, d, b)
 			}
-			return ctrl.Result{}, r.fail(ctx, d, "SyncFailed", err)
+			return ctrl.Result{}, r.fail(ctx, d, o2operator.ReasonSyncFailed, err)
 		}
 		r.reclaimed(ctx, d, fmt.Sprintf("the page of claim %s on %s was replaced by page %s, so the claim was released; %s",
 			d.Status.DomainID, d.Spec.Domain, pageID, reclaimHint))
@@ -121,10 +124,10 @@ func (r *StatusPageDomainReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		return r.block(ctx, d, b)
 	}
 	if isRefNotReady(err) {
-		return ctrl.Result{RequeueAfter: enterpriseRetry}, r.fail(ctx, d, "ChildNotReady", err)
+		return ctrl.Result{RequeueAfter: enterpriseRetry}, r.fail(ctx, d, o2operator.ReasonChildNotReady, err)
 	}
 	if err != nil {
-		return ctrl.Result{}, r.fail(ctx, d, "SyncFailed", err)
+		return ctrl.Result{}, r.fail(ctx, d, o2operator.ReasonSyncFailed, err)
 	}
 	r.record(d, claim, action)
 	if err := writeStatusRetrying(ctx, r.Client, d, func(fresh client.Object) {
@@ -181,10 +184,10 @@ func (r *StatusPageDomainReconciler) sync(ctx context.Context, d *o2operator.Ope
 		for i := range claims {
 			if c := claims[i]; c.Live() && strings.EqualFold(c.Domain, d.Spec.Domain) {
 				if !d.Spec.Adopt {
-					return nil, "", &blocked{"DomainExists", fmt.Sprintf("status page %s already claims %s (it may be a claim this resource made but "+
+					return nil, "", &blocked{o2operator.ReasonDomainExists, fmt.Sprintf("status page %s already claims %s (it may be a claim this resource made but "+
 						"could not record); set spec.adopt: true to manage that claim", pageID, d.Spec.Domain)}
 				}
-				claim, action = &c, "Adopted"
+				claim, action = &c, o2operator.ReasonAdopted
 				break
 			}
 		}
@@ -192,7 +195,7 @@ func (r *StatusPageDomainReconciler) sync(ctx context.Context, d *o2operator.Ope
 	if claim == nil {
 		created, err := o2.CreateStatusPageDomain(ctx, org, pageID, d.Spec.Domain)
 		if openobserve.IsStatusPageDomainTaken(err) {
-			return nil, "", &blocked{"DomainExists", fmt.Sprintf("another status page of this organization claims %s", d.Spec.Domain)}
+			return nil, "", &blocked{o2operator.ReasonDomainExists, fmt.Sprintf("another status page of this organization claims %s", d.Spec.Domain)}
 		}
 		if err != nil {
 			return nil, "", err
@@ -201,13 +204,13 @@ func (r *StatusPageDomainReconciler) sync(ctx context.Context, d *o2operator.Ope
 		if slices.ContainsFunc(claims, func(c openobserve.StatusPageDomain) bool { return c.ID == created.ID }) {
 			return nil, "", fmt.Errorf("OpenObserve answered the claim of %s with the ID of a claim the page already had; nothing is recorded", d.Spec.Domain)
 		}
-		claim, action = created, orDefault(action, "Claimed")
+		claim, action = created, orDefault(action, o2operator.ReasonClaimed)
 		// The claim exists from this moment, so it is recorded before anything else can fail and claim the hostname twice.
 		d.Status.DomainID, d.Status.StatusPageID, d.Status.Organization, d.Status.Endpoint = claim.ID, pageID, org, server
 		d.Status.DNSRecord, d.Status.LastVerifyTime = dnsRecord(*claim), nil
 		msg := fmt.Sprintf("%s is claimed as %s and is being verified; publish %s", d.Spec.Domain, claim.ID, recordText(d.Status.DNSRecord))
-		readyCondition(&d.Status.Conditions, d.Generation, metav1.ConditionFalse, "Claimed", msg)
-		setDomainCondition(d, "Verified", metav1.ConditionFalse, "AwaitingDNS", msg)
+		readyCondition(&d.Status.Conditions, d.Generation, metav1.ConditionFalse, o2operator.ReasonClaimed, msg)
+		setDomainCondition(d, "Verified", metav1.ConditionFalse, o2operator.ReasonAwaitingDNS, msg)
 		if err := writeStatusRetrying(ctx, r.Client, d, func(fresh client.Object) {
 			fresh.(*o2operator.OpenObserveStatusPageDomain).Status = d.Status
 		}); err != nil {
@@ -281,23 +284,23 @@ func (r *StatusPageDomainReconciler) find(ctx context.Context, d *o2operator.Ope
 			// That read was a verification of this live claim, so sync does not verify it a second time.
 			d.Status.LastVerifyTime = &metav1.Time{Time: time.Now()}
 		}
-		return claim, "Updated", nil
+		return claim, o2operator.ReasonUpdated, nil
 	}
 	r.reclaimed(ctx, d, fmt.Sprintf("the claim %s on %s is gone (expired, released, or its page was deleted); %s", id, d.Spec.Domain, reclaimHint))
-	return nil, "Reclaimed", nil
+	return nil, o2operator.ReasonReclaimed, nil
 }
 
 // reclaimed announces that the hostname is claimed again and forgets the recorded claim, its record and its verification.
 func (r *StatusPageDomainReconciler) reclaimed(ctx context.Context, d *o2operator.OpenObserveStatusPageDomain, msg string) {
 	log.FromContext(ctx).Info(msg)
 	if r.Recorder != nil {
-		r.Recorder.Event(d, "Warning", "DomainReclaimed", msg)
+		r.Recorder.Event(d, "Warning", o2operator.ReasonDomainReclaimed, msg)
 	}
 	d.Status = o2operator.OpenObserveStatusPageDomainStatus{Conditions: d.Status.Conditions}
 	// Ready and Synced described the claim that is gone, so a status written before the next claim is recorded says so.
-	readyCondition(&d.Status.Conditions, d.Generation, metav1.ConditionFalse, "ClaimReleased", msg)
+	readyCondition(&d.Status.Conditions, d.Generation, metav1.ConditionFalse, o2operator.ReasonClaimReleased, msg)
 	meta.SetStatusCondition(&d.Status.Conditions, metav1.Condition{Type: "Verified", Status: metav1.ConditionFalse,
-		ObservedGeneration: d.Generation, LastTransitionTime: metav1.Now(), Reason: "ClaimReleased", Message: msg})
+		ObservedGeneration: d.Generation, LastTransitionTime: metav1.Now(), Reason: o2operator.ReasonClaimReleased, Message: msg})
 }
 
 // record copies the claim into the status and sets Synced, Verified and Ready.
@@ -308,10 +311,10 @@ func (r *StatusPageDomainReconciler) record(d *o2operator.OpenObserveStatusPageD
 	s.LastSyncTime = &metav1.Time{Time: time.Now()}
 	setDomainCondition(d, "Synced", metav1.ConditionTrue, action, fmt.Sprintf("%s is claimed as %s", d.Spec.Domain, c.ID))
 	if verified {
-		setDomainCondition(d, "Ready", metav1.ConditionTrue, "Verified", msg)
+		setDomainCondition(d, "Ready", metav1.ConditionTrue, o2operator.ReasonVerified, msg)
 		return
 	}
-	setDomainCondition(d, "Ready", metav1.ConditionFalse, "AwaitingDNS", msg)
+	setDomainCondition(d, "Ready", metav1.ConditionFalse, o2operator.ReasonAwaitingDNS, msg)
 }
 
 // observe copies what OpenObserve reports about the claim into the status and sets Verified, returning it and its message.
@@ -328,7 +331,7 @@ func (r *StatusPageDomainReconciler) observe(d *o2operator.OpenObserveStatusPage
 		if domainSettled(*s) {
 			msg = fmt.Sprintf("%s is verified and serves the status page (serving state %s)", d.Spec.Domain, c.ServingState)
 		}
-		setDomainCondition(d, "Verified", metav1.ConditionTrue, "Verified", msg)
+		setDomainCondition(d, "Verified", metav1.ConditionTrue, o2operator.ReasonVerified, msg)
 		return true, msg
 	}
 	msg := fmt.Sprintf("waiting for DNS: publish %s; verification is %s", recordText(s.DNSRecord), c.VerificationState)
@@ -338,7 +341,7 @@ func (r *StatusPageDomainReconciler) observe(d *o2operator.OpenObserveStatusPage
 	if c.VerificationState == "verified" {
 		msg = fmt.Sprintf("%s is verified, but another organization holds the hostname", d.Spec.Domain)
 	}
-	setDomainCondition(d, "Verified", metav1.ConditionFalse, "AwaitingDNS", msg)
+	setDomainCondition(d, "Verified", metav1.ConditionFalse, o2operator.ReasonAwaitingDNS, msg)
 	return false, msg
 }
 
@@ -392,7 +395,7 @@ func (r *StatusPageDomainReconciler) fail(ctx context.Context, d *o2operator.Ope
 			log.FromContext(ctx).Error(updateErr, "Failed to update status")
 		}
 	}
-	if deleteKept(reason) || reason == "ChildNotReady" {
+	if deleteKept(reason) || reason == o2operator.ReasonChildNotReady {
 		return nil
 	}
 	return err

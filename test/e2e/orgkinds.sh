@@ -207,6 +207,12 @@ spec:
 YAML
 ok "consent annotation on the Configs; a second Config for the OSS server in ${other_ns}"
 
+echo "--- 2b. the skill's org-kinds examples pass the CRD schema and the webhook (server dry run, nothing is written)"
+for f in "${root}"/skills/openobserve-k8s-operator/examples/org-kinds/*.yaml; do
+  out=$(yq eval 'select(.kind != "Config" and .kind != "Secret") | .metadata.namespace = "'"$ns"'" | .spec.configRef.name = "openobserve-enterprise"' "$f" |
+    kubectl apply --dry-run=server -f - 2>&1) && ok "skill example ${f##*/} accepted" || bad "skill example ${f##*/} refused: ${out}"
+done
+
 echo "--- 3. OrgSettings on OSS and Enterprise"
 for target in "oss|${oss_port}|openobserve-account" "ent|${ent_port}|openobserve-enterprise"; do
   IFS='|' read -r label port config <<<"$target"

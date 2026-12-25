@@ -69,6 +69,7 @@ spec:
 | `spec.expiresInDays` | integer (int64) |  |  |  | How many days after its creation the token stops enrolling collectors; unset never expires. Constraints: minimum 1; maximum 3650. |
 | `spec.fleetId` | string |  |  |  | The ID of the fleet the token enrolls into; with neither fleetRef nor fleetId it is the default fleet. |
 | `spec.fleetRef` | string |  |  |  | The name of a Fleet in the same namespace the token enrolls into. |
+| `spec.managementPolicy` | string |  |  | `Enforce`, `DryRun` | Enforce (the default when unset) writes to OpenObserve; DryRun reads the server, writes nothing, and records what Enforce would change in status.plannedChanges. |
 | `spec.maxUses` | integer (int64) |  |  |  | How many collectors may enroll with the token; unset is no limit. Constraints: minimum 1. |
 | `spec.name` | string | yes |  |  | The token's name; a rotated token gets the suffix -r<rotateToken>, since a revoked token keeps its name. Constraints: min length 1; max length 240; spec.name cannot be changed; OpenObserve cannot change a token, so create a new FleetToken. |
 | `spec.org` | string |  |  |  | The organization the token lives in; defaults to the Config's organization. Constraints: spec.org cannot be changed; create a new FleetToken instead. |
@@ -93,6 +94,17 @@ spec:
 | `status.lastSyncTime` | string |  |  |  | When the token was last checked against OpenObserve. |
 | `status.observedGeneration` | integer (int64) |  |  |  | The generation last synced. |
 | `status.organization` | string |  |  |  | The organization identifier the token lives in. |
+| `status.plannedChanges` | object |  |  |  | What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun. |
+| `status.plannedChanges.action` | string | yes |  | `Create`, `Update`, `NoChange`, `Unknown` | Create, Update, NoChange, or Unknown when the plan could not be computed in full. |
+| `status.plannedChanges.changes` | []object |  |  |  | The fields that would change, at most 100. |
+| `status.plannedChanges.changes[].desired` | string |  |  |  | The value the spec sets, as compact JSON cut to 256 characters; empty for a secret. |
+| `status.plannedChanges.changes[].path` | string | yes |  |  | Dotted field path. |
+| `status.plannedChanges.changes[].secret` | boolean |  |  |  | True when the values are credentials and are not shown. |
+| `status.plannedChanges.changes[].server` | string |  |  |  | The value OpenObserve holds, as compact JSON cut to 256 characters; empty for a secret. |
+| `status.plannedChanges.computedAt` | string |  |  |  | When the plan was computed; a recheck that finds the same plan keeps this time. |
+| `status.plannedChanges.message` | string |  |  |  | Why the plan is incomplete, when it is. |
+| `status.plannedChanges.observedGeneration` | integer (int64) |  |  |  | Generation the plan was computed for. |
+| `status.plannedChanges.truncated` | boolean |  |  |  | True when changes or values were cut to fit. |
 | `status.prefix` | string |  |  |  | The token's first characters, shown while the secret stays masked. |
 | `status.tokenId` | string |  |  |  | The ID OpenObserve assigned to the current token. |
 | `status.tokenName` | string |  |  |  | The current token's name on the server. |

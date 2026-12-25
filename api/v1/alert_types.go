@@ -147,6 +147,11 @@ type OpenObserveAlertSpec struct {
 	// OncallTeam is the on-call team ID this alert pages; "" returns to ownership discovery (Enterprise)
 	// +optional
 	OncallTeam *string `json:"oncallTeam,omitempty"`
+
+	// ManagementPolicy is Enforce, the default, which writes to OpenObserve, or DryRun, which writes nothing and records status.plannedChanges
+	// +kubebuilder:validation:Enum=Enforce;DryRun
+	// +optional
+	ManagementPolicy string `json:"managementPolicy,omitempty"`
 }
 
 // ConfigReference references an OpenObserveConfig
@@ -442,6 +447,10 @@ type OpenObserveAlertStatus struct {
 	// DeletionRetryCount counts the delete failures recorded on Ready, in-use refusals aside; the same failure again is not counted
 	// +optional
 	DeletionRetryCount int `json:"deletionRetryCount,omitempty"`
+
+	// PlannedChanges is what Enforce would write, set only while managementPolicy is DryRun
+	// +optional
+	PlannedChanges *PlannedChanges `json:"plannedChanges,omitempty"`
 }
 
 // +kubebuilder:object:root=true
@@ -699,6 +708,7 @@ func (in *OpenObserveAlertSpec) DeepCopy() *OpenObserveAlertSpec {
 
 func (in *OpenObserveAlertStatus) DeepCopyInto(out *OpenObserveAlertStatus) {
 	*out = *in
+	out.PlannedChanges = in.PlannedChanges.DeepCopy()
 	if in.Conditions != nil {
 		in, out := &in.Conditions, &out.Conditions
 		*out = make([]metav1.Condition, len(*in))
