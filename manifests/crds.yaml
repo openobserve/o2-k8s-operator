@@ -654,6 +654,31 @@ spec:
                 deletionRetryCount:
                   type: integer
                   description: Counts the delete failures recorded on Ready, in-use refusals aside; the same failure again is not counted.
+                lastTriggeredAt:
+                  type: integer
+                  format: int64
+                  description: When the alert last fired, in Unix microseconds as the server reports it; set by status read-back.
+                lastSatisfiedAt:
+                  type: integer
+                  format: int64
+                  description: When the alert's condition was last met, in Unix microseconds as the server reports it; set by status read-back.
+                lastTriggeredTime:
+                  type: string
+                  format: date-time
+                  description: lastTriggeredAt as a time.
+                lastSatisfiedTime:
+                  type: string
+                  format: date-time
+                  description: lastSatisfiedAt as a time.
+                state:
+                  type: string
+                  enum:
+                    - firing
+                    - ok
+                    - error
+                    - disabled
+                    - silenced
+                  description: The alert's live state from its last evaluation, firing, ok, error, disabled or silenced; set by status read-back.
       subresources:
         status: {}
       additionalPrinterColumns:
@@ -666,6 +691,12 @@ spec:
         - name: Ready
           type: string
           jsonPath: .status.conditions[?(@.type=="Ready")].status
+        - name: State
+          type: string
+          jsonPath: .status.state
+        - name: Last Triggered
+          type: date
+          jsonPath: .status.lastTriggeredTime
         - name: Age
           type: date
           jsonPath: .metadata.creationTimestamp
@@ -7362,6 +7393,19 @@ spec:
                 observedGeneration:
                   type: integer
                   format: int64
+                attainment:
+                  type: string
+                  description: Measured SLI over the window in percent, 0 to 100, rounded to three decimals; set by status read-back.
+                errorBudgetRemaining:
+                  type: string
+                  description: Unspent error budget in percent, negative once overspent, rounded to three decimals; set by status read-back.
+                burnRate:
+                  type: string
+                  description: Current burn rate in multiples of the budget-neutral rate, rounded to three decimals; set by status read-back.
+                measuredAt:
+                  type: string
+                  format: date-time
+                  description: When the server last measured the SLO; set by status read-back.
       subresources:
         status: {}
       additionalPrinterColumns:
@@ -7380,6 +7424,12 @@ spec:
         - name: Ready
           type: string
           jsonPath: .status.conditions[?(@.type=="Ready")].status
+        - name: Attainment
+          type: string
+          jsonPath: .status.attainment
+        - name: Budget Left
+          type: string
+          jsonPath: .status.errorBudgetRemaining
         - name: Age
           type: date
           jsonPath: .metadata.creationTimestamp
@@ -8464,6 +8514,22 @@ spec:
                 observedGeneration:
                   type: integer
                   format: int64
+                docCount:
+                  type: integer
+                  format: int64
+                  description: How many records the stream's persisted files hold; set by status read-back.
+                storageSizeBytes:
+                  type: integer
+                  format: int64
+                  description: Uncompressed size in bytes, converted from the MiB the server reports and rounded to a byte; set by status read-back.
+                compressedSizeBytes:
+                  type: integer
+                  format: int64
+                  description: Stored size in bytes, converted from the MiB the server reports and rounded to a byte; set by status read-back.
+                lastIngestedTime:
+                  type: string
+                  format: date-time
+                  description: Newest record time in the persisted files, so it lags ingestion until the server writes them; set by status read-back.
       subresources:
         status: {}
       additionalPrinterColumns:
@@ -8479,6 +8545,12 @@ spec:
         - name: Ready
           type: string
           jsonPath: .status.conditions[?(@.type=="Ready")].status
+        - name: Docs
+          type: integer
+          jsonPath: .status.docCount
+        - name: Size
+          type: integer
+          jsonPath: .status.storageSizeBytes
         - name: Age
           type: date
           jsonPath: .metadata.creationTimestamp

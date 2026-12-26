@@ -241,6 +241,22 @@ type OpenObserveSLOStatus struct {
 	// PlannedChanges is what Enforce would write, set only while managementPolicy is DryRun
 	// +optional
 	PlannedChanges *PlannedChanges `json:"plannedChanges,omitempty"`
+
+	// Attainment is the measured SLI over the window in percent, 0 to 100, rounded to three decimals; set by status read-back
+	// +optional
+	Attainment string `json:"attainment,omitempty"`
+
+	// ErrorBudgetRemaining is the unspent error budget in percent, negative once overspent, rounded to three decimals
+	// +optional
+	ErrorBudgetRemaining string `json:"errorBudgetRemaining,omitempty"`
+
+	// BurnRate is the current burn rate in multiples of the budget-neutral rate, rounded to three decimals
+	// +optional
+	BurnRate string `json:"burnRate,omitempty"`
+
+	// MeasuredAt is when the server last measured the SLO
+	// +optional
+	MeasuredAt *metav1.Time `json:"measuredAt,omitempty"`
 }
 
 // +kubebuilder:object:root=true
@@ -315,6 +331,7 @@ func (in *OpenObserveSLOStatus) DeepCopyInto(out *OpenObserveSLOStatus) {
 	if in.LastSyncTime != nil {
 		out.LastSyncTime = in.LastSyncTime.DeepCopy()
 	}
+	out.MeasuredAt = in.MeasuredAt.DeepCopy()
 }
 
 func (in *OpenObserveSLOStatus) DeepCopy() *OpenObserveSLOStatus {

@@ -61,3 +61,9 @@ Short names: {{ range $i, $n := .ShortNames }}{{ if $i }}, {{ end }}`{{ $n }}`{{
 ## Status
 
 {{ status }}
+
+After a successful sync the operator reads the stream's record count, sizes
+(converted from the MiB OpenObserve reports to bytes, rounded to a byte) and
+newest record time into status, and sets `Healthy=True` while the stream holds
+data from the last 24 hours. The figures come from persisted files, so they lag
+ingestion. See [Live status and query validation](../guides/live-status.md).

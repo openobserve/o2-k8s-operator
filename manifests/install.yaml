@@ -664,6 +664,31 @@ spec:
                 deletionRetryCount:
                   type: integer
                   description: Counts the delete failures recorded on Ready, in-use refusals aside; the same failure again is not counted.
+                lastTriggeredAt:
+                  type: integer
+                  format: int64
+                  description: When the alert last fired, in Unix microseconds as the server reports it; set by status read-back.
+                lastSatisfiedAt:
+                  type: integer
+                  format: int64
+                  description: When the alert's condition was last met, in Unix microseconds as the server reports it; set by status read-back.
+                lastTriggeredTime:
+                  type: string
+                  format: date-time
+                  description: lastTriggeredAt as a time.
+                lastSatisfiedTime:
+                  type: string
+                  format: date-time
+                  description: lastSatisfiedAt as a time.
+                state:
+                  type: string
+                  enum:
+                    - firing
+                    - ok
+                    - error
+                    - disabled
+                    - silenced
+                  description: The alert's live state from its last evaluation, firing, ok, error, disabled or silenced; set by status read-back.
       subresources:
         status: {}
       additionalPrinterColumns:
@@ -676,6 +701,12 @@ spec:
         - name: Ready
           type: string
           jsonPath: .status.conditions[?(@.type=="Ready")].status
+        - name: State
+          type: string
+          jsonPath: .status.state
+        - name: Last Triggered
+          type: date
+          jsonPath: .status.lastTriggeredTime
         - name: Age
           type: date
           jsonPath: .metadata.creationTimestamp
@@ -7372,6 +7403,19 @@ spec:
                 observedGeneration:
                   type: integer
                   format: int64
+                attainment:
+                  type: string
+                  description: Measured SLI over the window in percent, 0 to 100, rounded to three decimals; set by status read-back.
+                errorBudgetRemaining:
+                  type: string
+                  description: Unspent error budget in percent, negative once overspent, rounded to three decimals; set by status read-back.
+                burnRate:
+                  type: string
+                  description: Current burn rate in multiples of the budget-neutral rate, rounded to three decimals; set by status read-back.
+                measuredAt:
+                  type: string
+                  format: date-time
+                  description: When the server last measured the SLO; set by status read-back.
       subresources:
         status: {}
       additionalPrinterColumns:
@@ -7390,6 +7434,12 @@ spec:
         - name: Ready
           type: string
           jsonPath: .status.conditions[?(@.type=="Ready")].status
+        - name: Attainment
+          type: string
+          jsonPath: .status.attainment
+        - name: Budget Left
+          type: string
+          jsonPath: .status.errorBudgetRemaining
         - name: Age
           type: date
           jsonPath: .metadata.creationTimestamp
@@ -8474,6 +8524,22 @@ spec:
                 observedGeneration:
                   type: integer
                   format: int64
+                docCount:
+                  type: integer
+                  format: int64
+                  description: How many records the stream's persisted files hold; set by status read-back.
+                storageSizeBytes:
+                  type: integer
+                  format: int64
+                  description: Uncompressed size in bytes, converted from the MiB the server reports and rounded to a byte; set by status read-back.
+                compressedSizeBytes:
+                  type: integer
+                  format: int64
+                  description: Stored size in bytes, converted from the MiB the server reports and rounded to a byte; set by status read-back.
+                lastIngestedTime:
+                  type: string
+                  format: date-time
+                  description: Newest record time in the persisted files, so it lags ingestion until the server writes them; set by status read-back.
       subresources:
         status: {}
       additionalPrinterColumns:
@@ -8489,6 +8555,12 @@ spec:
         - name: Ready
           type: string
           jsonPath: .status.conditions[?(@.type=="Ready")].status
+        - name: Docs
+          type: integer
+          jsonPath: .status.docCount
+        - name: Size
+          type: integer
+          jsonPath: .status.storageSizeBytes
         - name: Age
           type: date
           jsonPath: .metadata.creationTimestamp
@@ -9264,6 +9336,13 @@ data:
   # Drift correction: every synced object is written to OpenObserve again this often, undoing changes made
   # outside Kubernetes (Default: 600 = 10 minutes; 0 turns it off). Each write costs one or two API calls.
   RESYNC_INTERVAL_SECONDS: "600"
+  # Status read-back: after a successful sync, Alerts, SLOs and Streams read their live state from OpenObserve into
+  # status and the Healthy condition, with list calls only and never a write; Ready is not affected. "false" turns it
+  # off and removes those fields; the annotation openobserve.ai/status-readback: "false" does the same for one resource.
+  STATUS_READBACK_ENABLED: "true"
+  # Each resource reads at most this often (Default: 300; 0 reads on every successful sync); may be shorter than
+  # RESYNC_INTERVAL_SECONDS.
+  STATUS_READBACK_INTERVAL_SECONDS: "300"
   # API Rate Limiting
   # Controls how fast we make requests to OpenObserve API
   O2_RATE_LIMIT_RPS: "10" # Requests per second (Default: 10, Max recommended: 100)
@@ -9280,6 +9359,12 @@ data:
   # Optional: Skip stream validation in webhook
   # SKIP_STREAM_VALIDATION: "false"
 
+  # Query validation at admission: Alert and SLO SQL and PromQL are checked with OpenObserve's parse-only endpoints,
+  # which run no search. The check refuses only when the server says the query is invalid; a check that cannot reach
+  # the server, or that the server refuses, only warns. The Alert webhook's earlier organization and destination checks
+  # still need the server, so while OpenObserve is down an Alert is refused before its query is checked. "false" turns
+  # the query check off.
+  VALIDATE_QUERIES: "true"
   # Endpoint policy (security). O2_ALLOWED_ENDPOINTS MUST be set: while it is empty every Config is
   # refused (Ready=False, reason EndpointRefused) and no credentials are read or sent.
   # Comma-separated URL prefixes a Config endpoint must match (scheme, host and port exactly, path as a

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -32,6 +33,8 @@ type SLOReconciler struct {
 	Scheme         *runtime.Scheme
 	Concurrency    int
 	ResyncInterval time.Duration
+	// Readback reads the SLO's measurement into status after a successful sync; nil reads nothing
+	Readback *Readback
 }
 
 // +kubebuilder:rbac:groups=openobserve.ai,resources=slos,verbs=get;list;watch;update
@@ -46,6 +49,9 @@ func (r *SLOReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 	slo := &o2operator.OpenObserveSLO{}
 	if err := r.Get(ctx, req.NamespacedName, slo); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
+	}
+	if failed, result, err := r.Readback.clearStopped(ctx, r.Client, slo, sloLive(r.Readback, slo, slo.Status.Organization)); failed {
+		return result, err
 	}
 	if handled, result, err := dryRunGate(ctx, r.Client, slo, sloFinalizer, r.dryRunKind(slo)); handled {
 		return result, err
@@ -73,9 +79,10 @@ func (r *SLOReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 			}
 		}
 	}
+	// Ready is required too, so an SLO whose last reconcile failed syncs again once its Config recovers.
 	if slo.Status.SloID != "" && slo.Status.ObservedGeneration == slo.Generation && slo.Status.SourceAlertID == source &&
-		!resyncDue(slo.Status.LastSyncTime, r.ResyncInterval) {
-		return resyncResult(r.ResyncInterval), nil
+		meta.IsStatusConditionTrue(slo.Status.Conditions, "Ready") && !resyncDue(slo.Status.LastSyncTime, r.ResyncInterval) {
+		return r.Readback.readBack(ctx, r.Client, slo, o2, sloLive(r.Readback, slo, org), resyncFrom(slo.Status.LastSyncTime, r.ResyncInterval))
 	}
 	folderID, err := resolveFolderID(o2, org, "alerts", slo.Spec.FolderName, slo.Spec.FolderID)
 	if err != nil {
@@ -109,7 +116,7 @@ func (r *SLOReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 		return ctrl.Result{}, err
 	}
 	log.FromContext(ctx).Info("SLO synced", "name", slo.Spec.Name, "sloID", id, "action", action)
-	return resyncResult(r.ResyncInterval), nil
+	return r.Readback.readBack(ctx, r.Client, slo, o2, sloLive(r.Readback, slo, org), resyncResult(r.ResyncInterval))
 }
 
 // write creates, adopts or updates the SLO and returns its ID and the action taken.

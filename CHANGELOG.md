@@ -7,6 +7,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.5.0] - 2026-12-26
+
+### Added
+
+- **Live status read-back** (#30): after a successful `Enforce` sync, `Alert`, `SLO` and `Stream` read their live state
+  from OpenObserve into status and a new `Healthy` condition, at most every `STATUS_READBACK_INTERVAL_SECONDS`
+  (default 300; `0` reads on every successful sync). One list call per kind and organization serves every resource
+  for 30 seconds (`GET /api/v2/{org}/alerts`, `GET /api/{org}/slos`, `GET /api/{org}/streams?type=`), through the
+  read-only client, so the read-back never writes to OpenObserve, never changes `Ready`, and a failed read sets only
+  `Healthy=Unknown` (`ReadbackFailed`). Status is written only when a live field or `Healthy` changed. No resource is
+  judged by a list older than its own last sync (it waits for the next pass, which one list serves); a failed read, or one that does not find the resource, is retried
+  after a minute; and `Healthy` and the live fields are removed once read-back stops (DryRun, a failed sync, or opt-out).
+  - `Alert`: `status.state` (`firing`, `ok`, `error`, `disabled`, `silenced`), `status.lastTriggeredAt` and
+    `status.lastSatisfiedAt` (now filled, in Unix microseconds as the server reports them; their schema was missing
+    from the CRD), and `status.lastTriggeredTime` / `status.lastSatisfiedTime`. A firing alert is `Healthy=False`
+    (`Firing`); printer columns `State` and `Last Triggered`.
+  - `SLO`: `status.attainment`, `status.errorBudgetRemaining`, `status.burnRate` (strings rounded to three decimals)
+    and `status.measuredAt`; `Healthy=False` (`BudgetExhausted`) at a budget of 0 or less; printer columns
+    `Attainment` and `Budget Left`.
+  - `Stream`: `status.docCount`, `status.storageSizeBytes`, `status.compressedSizeBytes` (bytes, from the server's
+    MiB) and `status.lastIngestedTime`; `Healthy=True` with persisted data from the last 24 hours; printer columns
+    `Docs` and `Size`.
+  - `STATUS_READBACK_ENABLED=false` (Helm `config.statusReadback.enabled`), or the annotation
+    `openobserve.ai/status-readback: "false"` on one resource, turns it off and removes `Healthy` and the live fields.
+  - New condition reasons: `BudgetExhausted`, `DataRecent`, `EvaluationFailed`, `Firing`, `NoData`, `NoRecentData`,
+    `NotEvaluated`, `NotFiring`, `NotMeasured`, `ReadbackFailed`, `Silenced`, `StatusUnavailable`, `WithinBudget`;
+    `Disabled` also marks a disabled alert.
+- **Query validation at admission** (#30): the `Alert` webhook checks `queryCondition.sql` with
+  `POST /api/{org}/result_schema` and `queryCondition.promql` with `POST /api/{org}/prometheus/api/v1/parse_tree`, and
+  the `SLO` webhook checks `dualQuery` SQL and `promql` expressions the same way. Both endpoints only parse; no search
+  runs. A change is refused only on the server's `400`, quoted under the field path
+  (`spec.queryCondition.sql: <message>`); a timeout, connection error, `5xx`, `401`, `403`, `404`, or SQL over a stream
+  the spec names with no schema yet is accepted with an admission warning. All checks of one review share a 4-second
+  budget. An update that keeps a query, on the same `configRef` and `org`, does not check it again.
+  `VALIDATE_QUERIES=false` (Helm `webhook.validateQueries`) turns it off.
+- `pkg/openobserve`: `ListAlertLiveStates`, `ListSLOLiveStates`, `CheckSQL`, `CheckPromQL` and `IsQueryRejected`.
+- A guide, [Live status and query validation](docs/guides/live-status.md), with an Argo CD health check that uses
+  `Healthy`.
+
 ## [2.4.0] - 2026-12-25
 
 ### Added

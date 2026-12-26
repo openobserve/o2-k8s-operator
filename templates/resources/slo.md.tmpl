@@ -68,3 +68,10 @@ The other indicators: `examples/slos/count-dual-query.yaml`,
 ## Status
 
 {{ status }}
+
+After a successful sync the operator reads the SLO's measurement into
+`status.attainment`, `status.errorBudgetRemaining`, `status.burnRate` (percent
+and multiples, as strings rounded to three decimals) and `status.measuredAt`,
+and sets `Healthy=False` with reason `BudgetExhausted` once the budget is spent.
+The webhook checks `dualQuery` SQL and `promql` expressions with OpenObserve's
+parse-only endpoints. See [Live status and query validation](../guides/live-status.md).

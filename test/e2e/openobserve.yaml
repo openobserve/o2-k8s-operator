@@ -23,6 +23,10 @@ spec:
         - {name: ZO_SMTP_ENABLED, value: "true"}
         - {name: ZO_SMTP_HOST, value: localhost}
         - {name: ZO_SMTP_FROM_EMAIL, value: alerts@example.com}
+        # Ingested data is persisted within seconds, so livestatus.sh sees a stream's record count without a long wait.
+        - {name: ZO_MAX_FILE_RETENTION_TIME, value: "10"}
+        # Stream statistics refresh every max(10s, this) from the file list and every max(60s, this) in the cache (default 600).
+        - {name: ZO_CALCULATE_STATS_INTERVAL, value: "10"}
         ports:
         - containerPort: 5080
         readinessProbe:
