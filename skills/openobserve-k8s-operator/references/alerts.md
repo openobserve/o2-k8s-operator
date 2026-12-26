@@ -132,3 +132,16 @@ an SLO that already exists in OpenObserve.
 - On create, an alert with the same name in the target folder is adopted.
 - Changing `spec.org` deletes from the old organization and creates in the new.
 - An alert deleted by hand in OpenObserve is recreated on the next spec change.
+- The webhook asks OpenObserve to parse `sql` (`result_schema`) or `promql`
+  (`parse_tree`) without running a search and refuses only a `400`, quoted as
+  `spec.queryCondition.sql: <server message>`. A query check that cannot
+  reach the server, or a stream with no schema yet, only adds a warning; but
+  while OpenObserve is down an Alert is refused before its query is checked,
+  since the webhook resolves the organization and lists the destinations first.
+- Live status (after a successful sync, at most every 5 minutes by default):
+  `status.state` is `firing`, `ok`, `error`, `disabled` or `silenced`, from the
+  last evaluation; `lastTriggeredAt` and `lastSatisfiedAt` are Unix
+  microseconds, `lastTriggeredTime` and `lastSatisfiedTime` the same as
+  timestamps. `Healthy` is `False` while firing (`Firing`) or failing
+  (`EvaluationFailed`), `True` when ok, disabled or silenced, `Unknown` before
+  the first run. It never changes `Ready`.

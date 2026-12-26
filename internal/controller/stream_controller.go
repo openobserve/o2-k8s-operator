@@ -31,6 +31,8 @@ type StreamReconciler struct {
 	Scheme         *runtime.Scheme
 	Concurrency    int
 	ResyncInterval time.Duration
+	// Readback reads the stream's size and freshness into status after a successful sync; nil reads nothing
+	Readback *Readback
 }
 
 // +kubebuilder:rbac:groups=openobserve.ai,resources=streams,verbs=get;list;watch;update
@@ -44,6 +46,9 @@ func (r *StreamReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 	stream := &o2operator.OpenObserveStream{}
 	if err := r.Get(ctx, req.NamespacedName, stream); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
+	}
+	if failed, result, err := r.Readback.clearStopped(ctx, r.Client, stream, streamLive(r.Readback, stream, stream.Status.Organization)); failed {
+		return result, err
 	}
 	if handled, result, err := dryRunGate(ctx, r.Client, stream, streamFinalizer, r.dryRunKind(stream)); handled {
 		return result, err
@@ -68,7 +73,7 @@ func (r *StreamReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 	// A status from before endpoints were recorded is synced once so its server is recorded.
 	if managed && stream.Status.Endpoint != "" && meta.IsStatusConditionTrue(stream.Status.Conditions, "Ready") &&
 		stream.Status.ObservedGeneration == stream.Generation && !resyncDue(stream.Status.LastSyncTime, r.ResyncInterval) {
-		return resyncResult(r.ResyncInterval), nil
+		return r.Readback.readBack(ctx, r.Client, stream, c, streamLive(r.Readback, stream, org), resyncFrom(stream.Status.LastSyncTime, r.ResyncInterval))
 	}
 
 	current, err := c.GetStreamDetails(ctx, org, s.StreamType, s.Name)
@@ -99,6 +104,7 @@ func (r *StreamReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 		if err == nil {
 			// Recorded at once so a failure below cannot make the operator's own stream look like a foreign one.
 			stream.Status.EffectiveName, stream.Status.Organization, stream.Status.Endpoint, stream.Status.Adopted = s.Name, org, server, adopted
+			r.Readback.streamCreated(stream)
 		}
 		if current, err = c.GetStreamDetails(ctx, org, s.StreamType, s.Name); err != nil || current == nil {
 			if err == nil {
@@ -129,7 +135,7 @@ func (r *StreamReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 		return ctrl.Result{}, err
 	}
 	log.FromContext(ctx).Info("Stream synced", "type", s.StreamType, "name", current.Name, "changed", changed)
-	return resyncResult(r.ResyncInterval), nil
+	return r.Readback.readBack(ctx, r.Client, stream, c, streamLive(r.Readback, stream, org), resyncResult(r.ResyncInterval))
 }
 
 // finalize deletes the stream and its data only with deletionPolicy Delete; Retain leaves it in OpenObserve.

@@ -38,9 +38,12 @@ func (v *SLOValidator) Handle(ctx context.Context, req admission.Request) admiss
 	if !slo.DeletionTimestamp.IsZero() {
 		return admission.Allowed("")
 	}
+	var old *o2operator.OpenObserveSLO
 	if req.Operation == "UPDATE" {
-		old := &o2operator.OpenObserveSLO{}
-		if err := v.decoder.DecodeRaw(req.OldObject, old); err == nil && equality.Semantic.DeepEqual(old.Spec, slo.Spec) {
+		old = &o2operator.OpenObserveSLO{}
+		if err := v.decoder.DecodeRaw(req.OldObject, old); err != nil {
+			old = nil
+		} else if equality.Semantic.DeepEqual(old.Spec, slo.Spec) {
 			return admission.Allowed("")
 		}
 	}
@@ -54,7 +57,43 @@ func (v *SLOValidator) Handle(ctx context.Context, req admission.Request) admiss
 	if _, err := configref.ReadCredentials(ctx, v.Client, config); err != nil {
 		return admission.Denied(fmt.Sprintf("OpenObserveConfig error: %v", err))
 	}
-	return admission.Allowed("")
+	errs, warnings := v.queryIssues(ctx, slo, old, config)
+	if len(errs) > 0 {
+		return admission.Denied("Validation failed:\n" + strings.Join(errs, "\n")).WithWarnings(warnings...)
+	}
+	return admission.Allowed("").WithWarnings(warnings...)
+}
+
+// queryIssues checks the SLO's new or changed queries with the server; a client or organization failure only warns.
+func (v *SLOValidator) queryIssues(ctx context.Context, slo, old *o2operator.OpenObserveSLO, config *o2operator.OpenObserveConfig) ([]string, []string) {
+	var baseline, queries []serverQuery
+	if old != nil {
+		baseline = queryBaseline(sloQueries(old), old.Spec.ConfigRef, slo.Spec.ConfigRef, old.Spec.Org, slo.Spec.Org)
+	}
+	for _, q := range sloQueries(slo) {
+		if !containsQuery(baseline, q) {
+			queries = append(queries, q)
+		}
+	}
+	if len(queries) == 0 || !queryValidationOn() {
+		return nil, nil
+	}
+	c, err := configref.NewClient(ctx, v.Client, config)
+	if err != nil {
+		return nil, []string{"the SLO's queries were not checked with OpenObserve and are accepted as is: " + err.Error()}
+	}
+	// The organization lookup shares the query checks' budget, so the whole validation ends within it.
+	ctx, cancel := context.WithTimeout(ctx, queryValidationBudget)
+	defer cancel()
+	orgName := slo.Spec.Org
+	if orgName == "" {
+		orgName = config.Spec.Organization
+	}
+	org, err := c.ResolveOrgIdentifier(ctx, orgName)
+	if err != nil {
+		return nil, []string{"the SLO's queries were not checked with OpenObserve and are accepted as is: " + err.Error()}
+	}
+	return checkQueries(ctx, c, org, queries, nil)
 }
 
 // sloSpecErrors returns what OpenObserve refuses in an SLO spec, checked the way the server's validate_slo does.

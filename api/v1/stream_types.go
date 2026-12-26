@@ -149,6 +149,22 @@ type OpenObserveStreamStatus struct {
 	// PlannedChanges is what Enforce would write, set only while managementPolicy is DryRun
 	// +optional
 	PlannedChanges *PlannedChanges `json:"plannedChanges,omitempty"`
+
+	// DocCount is how many records the stream's persisted files hold; set by status read-back
+	// +optional
+	DocCount *int64 `json:"docCount,omitempty"`
+
+	// StorageSizeBytes is the stream's uncompressed size in bytes, converted from the MiB the server reports and rounded to a byte
+	// +optional
+	StorageSizeBytes *int64 `json:"storageSizeBytes,omitempty"`
+
+	// CompressedSizeBytes is the stream's stored size in bytes, converted from the MiB the server reports and rounded to a byte
+	// +optional
+	CompressedSizeBytes *int64 `json:"compressedSizeBytes,omitempty"`
+
+	// LastIngestedTime is the newest record time in the persisted files, so it lags ingestion until the server writes them
+	// +optional
+	LastIngestedTime *metav1.Time `json:"lastIngestedTime,omitempty"`
 }
 
 // +kubebuilder:object:root=true
@@ -234,6 +250,10 @@ func (in *OpenObserveStreamStatus) DeepCopyInto(out *OpenObserveStreamStatus) {
 	if in.LastSyncTime != nil {
 		out.LastSyncTime = in.LastSyncTime.DeepCopy()
 	}
+	out.DocCount = copyPtr(in.DocCount)
+	out.StorageSizeBytes = copyPtr(in.StorageSizeBytes)
+	out.CompressedSizeBytes = copyPtr(in.CompressedSizeBytes)
+	out.LastIngestedTime = in.LastIngestedTime.DeepCopy()
 }
 
 func (in *OpenObserveStreamStatus) DeepCopy() *OpenObserveStreamStatus {

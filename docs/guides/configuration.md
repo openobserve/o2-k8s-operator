@@ -74,6 +74,8 @@ Each controller processes this many resources in parallel.
 | `config.reconcileIntervalSeconds` | `RECONCILE_INTERVAL_SECONDS` | 60 | How often each `Alert` is requeued |
 | `config.promruleReconcileIntervalSeconds` | `PROMRULE_RECONCILE_INTERVAL_SECONDS` | 60 | How often each `PrometheusRuleBinding` resyncs |
 | `config.resyncIntervalSeconds` | `RESYNC_INTERVAL_SECONDS` | 600 | Drift correction: how often a synced object is written again; 0 turns it off |
+| `config.statusReadback.enabled` | `STATUS_READBACK_ENABLED` | `true` | Alerts, SLOs and Streams read their live state into status and `Healthy`; `false` turns it off and removes those fields |
+| `config.statusReadback.intervalSeconds` | `STATUS_READBACK_INTERVAL_SECONDS` | 300 | Each resource reads its live state at most this often; 0 reads on every successful sync |
 | `config.orgCacheTTL` | `O2_ORG_CACHE_TTL` | `5m` | How long a resolved organization identifier is reused; `0` turns the cache off |
 
 ### Drift correction
@@ -104,6 +106,15 @@ headers within 5 minutes of its last successful sync whatever
 also undoes header changes made on the server; a failed sync retries with
 backoff. A `PrometheusRuleBinding` resyncs on its own interval.
 
+### Status read-back
+
+After a successful sync, each `Alert`, `SLO` and `Stream` reads its live state
+from OpenObserve, at most every `STATUS_READBACK_INTERVAL_SECONDS`, into its
+status and the `Healthy` condition. It lists each kind once per organization
+and pass instead of reading each object, never writes to OpenObserve and never
+changes `Ready`. The annotation `openobserve.ai/status-readback: "false"` turns
+it off for one resource. See [Live status and query validation](live-status.md).
+
 ### Organization lookups
 
 Webhooks and controllers turn an organization name into its identifier by
@@ -129,6 +140,7 @@ for `O2_ORG_CACHE_TTL`, because OpenObserve Cloud rate-limits that endpoint
 |------------|----------|---------|---------|
 | `config.logLevel` | `O2OPERATOR_LOG_LEVEL` | `info` | See [Logging](#logging) |
 | `config.skipStreamValidation` | `SKIP_STREAM_VALIDATION` | unset | `true` stops the alert webhook from checking that the stream exists |
+| `webhook.validateQueries` | `VALIDATE_QUERIES` | `true` | The Alert and SLO webhooks check SQL and PromQL with OpenObserve's parse-only endpoints and refuse only what the server says is invalid; `false` turns it off. See [Query validation](live-status.md#query-validation-at-admission) |
 | `config.skipApiValidation` | `SKIP_API_VALIDATION` | unset | `true` stops the pipeline webhook from checking against OpenObserve; only the duplicate-stream check across pipelines in the cluster runs |
 | `config.clusterName` | `CLUSTER_NAME` | `kube-system` namespace UID | Cluster identity in the ownership tags of alerts created by `PrometheusRuleBinding`s; set it when several clusters bind rules into one organization |
 | `config.extraEnv` | any | | Extra variables, as a `NAME: value` map |

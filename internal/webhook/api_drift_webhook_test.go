@@ -51,7 +51,8 @@ func newCustomAlert(conditions string) *v1.OpenObserveAlert {
 
 func validateAlert(t *testing.T, alert *v1.OpenObserveAlert) []string {
 	t.Helper()
-	return (&AlertValidator{}).performComprehensiveValidation(context.Background(), alert, newAlertServer(t), "default")
+	var warnings []string
+	return (&AlertValidator{}).performComprehensiveValidation(context.Background(), alert, nil, newAlertServer(t), "default", &warnings)
 }
 
 func TestAlertWebhookWorksWithoutEditionCheck(t *testing.T) {

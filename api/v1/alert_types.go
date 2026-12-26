@@ -432,13 +432,26 @@ type OpenObserveAlertStatus struct {
 	// +optional
 	LastSyncTime *metav1.Time `json:"lastSyncTime,omitempty"`
 
-	// LastTriggeredAt is when the alert was last triggered (Unix timestamp)
+	// LastTriggeredAt is when the alert last fired, in Unix microseconds as the server reports it; set by status read-back
 	// +optional
 	LastTriggeredAt *int64 `json:"lastTriggeredAt,omitempty"`
 
-	// LastSatisfiedAt is when the condition was last satisfied (Unix timestamp)
+	// LastSatisfiedAt is when the alert's condition was last met, in Unix microseconds as the server reports it; set by status read-back
 	// +optional
 	LastSatisfiedAt *int64 `json:"lastSatisfiedAt,omitempty"`
+
+	// LastTriggeredTime is lastTriggeredAt as a time
+	// +optional
+	LastTriggeredTime *metav1.Time `json:"lastTriggeredTime,omitempty"`
+
+	// LastSatisfiedTime is lastSatisfiedAt as a time
+	// +optional
+	LastSatisfiedTime *metav1.Time `json:"lastSatisfiedTime,omitempty"`
+
+	// State is the alert's live state from its last evaluation: firing, ok, error, disabled or silenced; set by status read-back
+	// +kubebuilder:validation:Enum=firing;ok;error;disabled;silenced
+	// +optional
+	State string `json:"state,omitempty"`
 
 	// ObservedGeneration reflects the generation of the most recently observed alert
 	// +optional
@@ -459,6 +472,8 @@ type OpenObserveAlertStatus struct {
 // +kubebuilder:printcolumn:name="Stream",type=string,JSONPath=`.spec.streamName`
 // +kubebuilder:printcolumn:name="Enabled",type=boolean,JSONPath=`.spec.enabled`
 // +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].status`
+// +kubebuilder:printcolumn:name="State",type=string,JSONPath=`.status.state`
+// +kubebuilder:printcolumn:name="Last Triggered",type=date,JSONPath=`.status.lastTriggeredTime`
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 // +kubebuilder:webhook:path=/validate-openobserve-ai-v1alpha1-openobservealert,mutating=false,failurePolicy=fail,sideEffects=None,groups=openobserve.ai,resources=alerts,verbs=create;update,versions=v1alpha1,name=valert.kb.io,admissionReviewVersions=v1
 
@@ -730,6 +745,8 @@ func (in *OpenObserveAlertStatus) DeepCopyInto(out *OpenObserveAlertStatus) {
 		*out = new(int64)
 		**out = **in
 	}
+	out.LastTriggeredTime = in.LastTriggeredTime.DeepCopy()
+	out.LastSatisfiedTime = in.LastSatisfiedTime.DeepCopy()
 }
 
 func (in *OpenObserveAlertStatus) DeepCopy() *OpenObserveAlertStatus {
