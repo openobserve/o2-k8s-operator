@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -971,5 +972,30 @@ func TestReadbackReadsItsFreshCopyPastTheCache(t *testing.T) {
 	_ = k8s.Get(ctx, key, got)
 	if got.Status.State != o2operator.AlertStateFiring || got.Status.SloID != "s1" {
 		t.Fatalf("read-back must write onto a copy read past the cache: state %q sloId %q", got.Status.State, got.Status.SloID)
+	}
+}
+
+func TestListKeySeparatesAccountsWithoutHashingCredentials(t *testing.T) {
+	rb := NewReadback(true, 0)
+	base := openobserve.NewClient("https://o2.example.com", "u@example.com", "secret-1", "", true)
+	otherPassword := openobserve.NewClient("https://o2.example.com", "u@example.com", "secret-2", "", true)
+	withToken := openobserve.NewClient("https://o2.example.com", "u@example.com", "secret-1", "tok", true)
+	same := openobserve.NewClient("https://o2.example.com/", "u@example.com", "secret-1", "", true)
+	k := rb.listKey(base, "default", "alerts")
+	if k2 := rb.listKey(same, "default", "alerts"); k2 != k {
+		t.Fatalf("the same account must share its lists: %q vs %q", k, k2)
+	}
+	for name, c := range map[string]*openobserve.Client{"password": otherPassword, "token": withToken} {
+		if rb.listKey(c, "default", "alerts") == k {
+			t.Fatalf("accounts differing only in %s must not share a list", name)
+		}
+	}
+	if rb.listKey(base, "other", "alerts") == k || rb.listKey(base, "default", "slos") == k {
+		t.Fatal("another organization or kind must not share a list")
+	}
+	for _, secret := range []string{"secret-1", "secret-2", "tok", "u@example.com"} {
+		if strings.Contains(k, secret) || strings.Contains(rb.listKey(otherPassword, "default", "alerts"), secret) {
+			t.Fatalf("a list key must not carry a credential: %q", k)
+		}
 	}
 }

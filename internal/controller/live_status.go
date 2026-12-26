@@ -54,7 +54,7 @@ func alertLive(rb *Readback, a *o2operator.OpenObserveAlert, org string) liveKin
 		read: func(ctx context.Context, ro *openobserve.Client) (bool, error) {
 			// The organization the alert was synced into, which a changed Config may no longer name.
 			org := orDefault(st.Organization, org)
-			list, err := cachedList(rb, listKey(ro, org, "alerts"), listNotBefore(st.LastSyncTime), func() (*openobserve.AlertLiveList, error) {
+			list, err := cachedList(rb, rb.listKey(ro, org, "alerts"), listNotBefore(st.LastSyncTime), func() (*openobserve.AlertLiveList, error) {
 				return ro.ListAlertLiveStates(ctx, org)
 			})
 			if err != nil {
@@ -140,7 +140,7 @@ func sloLive(rb *Readback, s *o2operator.OpenObserveSLO, org string) liveKind {
 		read: func(ctx context.Context, ro *openobserve.Client) (bool, error) {
 			// The organization the SLO was synced into, which a changed Config may no longer name.
 			org := orDefault(st.Organization, org)
-			list, err := cachedList(rb, listKey(ro, org, "slos"), listNotBefore(st.LastSyncTime), func() ([]openobserve.SLOLiveState, error) {
+			list, err := cachedList(rb, rb.listKey(ro, org, "slos"), listNotBefore(st.LastSyncTime), func() ([]openobserve.SLOLiveState, error) {
 				return ro.ListSLOLiveStates(ctx, org)
 			})
 			if err != nil {
@@ -210,7 +210,7 @@ func streamLive(rb *Readback, s *o2operator.OpenObserveStream, org string) liveK
 		read: func(ctx context.Context, ro *openobserve.Client) (bool, error) {
 			// The organization the stream was synced into, which a changed Config may no longer name.
 			org := orDefault(st.Organization, org)
-			list, err := cachedList(rb, listKey(ro, org, "streams/"+s.Spec.StreamType), listNotBefore(st.LastSyncTime), func() ([]openobserve.StreamListItem, error) {
+			list, err := cachedList(rb, rb.listKey(ro, org, "streams/"+s.Spec.StreamType), listNotBefore(st.LastSyncTime), func() ([]openobserve.StreamListItem, error) {
 				return ro.ListStreamDetails(ctx, org, s.Spec.StreamType)
 			})
 			if err != nil {

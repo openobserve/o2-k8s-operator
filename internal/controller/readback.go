@@ -2,9 +2,8 @@ package controller
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -46,6 +45,8 @@ type Readback struct {
 	lists map[string]*readbackList
 	// targets is the server object each resource's live fields describe, to clear them when it changes
 	targets map[string]string
+	// accounts numbers each endpoint and credential seen, so lists are cached per account
+	accounts map[readbackAccount]int
 }
 
 // NewReadback is the read-back every controller that has one shares.
@@ -217,6 +218,11 @@ func (rb *Readback) readBack(ctx context.Context, c client.Client, obj liveObjec
 	return writeLiveStatus(ctx, c, rb, obj, k, uid, rb.requeue(res, uid))
 }
 
+// readbackAccount is the endpoint and credentials one OpenObserve client uses.
+type readbackAccount struct {
+	endpoint, username, password, token string
+}
+
 // readbackList is one cached list call; its lock makes concurrent reconciles share a single request.
 type readbackList struct {
 	mu  sync.Mutex
@@ -311,10 +317,21 @@ func listNotBefore(lastSync *metav1.Time) time.Time {
 	return lastSync.Add(time.Second)
 }
 
-// listKey names one kind's list in one organization as one account sees it; the credentials are hashed, never kept.
-func listKey(c *openobserve.Client, org, kind string) string {
-	sum := sha256.Sum256([]byte(strings.Join([]string{openobserve.CanonicalEndpoint(c.BaseURL), c.Username, c.Password, c.Token}, "\x00")))
-	return hex.EncodeToString(sum[:12]) + "/" + org + "/" + kind
+// listKey names one kind's list in one organization as one account sees it, by an opaque number given to the account
+// on first use, so different accounts never share a list and nothing is derived from the credentials.
+func (rb *Readback) listKey(c *openobserve.Client, org, kind string) string {
+	account := readbackAccount{openobserve.CanonicalEndpoint(c.BaseURL), c.Username, c.Password, c.Token}
+	rb.mu.Lock()
+	defer rb.mu.Unlock()
+	if rb.accounts == nil {
+		rb.accounts = map[readbackAccount]int{}
+	}
+	id, ok := rb.accounts[account]
+	if !ok {
+		id = len(rb.accounts) + 1
+		rb.accounts[account] = id
+	}
+	return strconv.Itoa(id) + "/" + org + "/" + kind
 }
 
 // writeLiveStatus writes only the live fields and Healthy onto a fresh read of the resource, so a stale copy in
