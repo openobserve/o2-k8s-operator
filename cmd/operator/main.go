@@ -66,6 +66,16 @@ func getEnvAsNonNegativeInt(name string, defaultVal int) int {
 	return defaultVal
 }
 
+// getEnvAsBool reads a true/false setting; anything else, or unset, is defaultVal.
+func getEnvAsBool(name string, defaultVal bool) bool {
+	if value, exists := os.LookupEnv(name); exists {
+		if b, err := strconv.ParseBool(strings.TrimSpace(value)); err == nil {
+			return b
+		}
+	}
+	return defaultVal
+}
+
 func main() {
 	var enableLeaderElection bool
 	var metricsAddr string
@@ -158,6 +168,10 @@ func main() {
 	reconcileInterval := time.Duration(reconcileIntervalSeconds) * time.Second
 	// Drift correction: synced objects are written again this often; 0 turns it off.
 	resyncInterval := time.Duration(getEnvAsNonNegativeInt("RESYNC_INTERVAL_SECONDS", 600)) * time.Second
+	// One read-back shared by the Alert, SLO and Stream controllers, so their list calls are cached per organization.
+	readback := o2controller.NewReadback(getEnvAsBool("STATUS_READBACK_ENABLED", true),
+		time.Duration(getEnvAsNonNegativeInt("STATUS_READBACK_INTERVAL_SECONDS", 300))*time.Second)
+	readback.Reader = mgr.GetAPIReader()
 	folderConcurrency := getEnvAsInt("FOLDER_CONTROLLER_CONCURRENCY", 1)
 	streamConcurrency := getEnvAsInt("STREAM_CONTROLLER_CONCURRENCY", 1)
 	savedViewConcurrency := getEnvAsInt("SAVEDVIEW_CONTROLLER_CONCURRENCY", 1)
@@ -200,6 +214,8 @@ func main() {
 		"statusPageDomain", statusPageDomainConcurrency,
 		"reconcileInterval", reconcileInterval.String(),
 		"resyncInterval", resyncInterval.String(),
+		"statusReadback", readback.Enabled,
+		"statusReadbackInterval", readback.Interval.String(),
 	)
 
 	// Register OpenObserveConfig controller
@@ -220,6 +236,7 @@ func main() {
 		ReconcileInterval: reconcileInterval,
 		ResyncInterval:    resyncInterval,
 		Recorder:          mgr.GetEventRecorderFor("openobservealert-controller"), //nolint:staticcheck // controllers use the record.EventRecorder interface
+		Readback:          readback,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "Alert")
 		os.Exit(1)
@@ -296,6 +313,7 @@ func main() {
 		Scheme:         mgr.GetScheme(),
 		Concurrency:    streamConcurrency,
 		ResyncInterval: resyncInterval,
+		Readback:       readback,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "Stream")
 		os.Exit(1)
@@ -326,6 +344,7 @@ func main() {
 		Scheme:         mgr.GetScheme(),
 		Concurrency:    sloConcurrency,
 		ResyncInterval: resyncInterval,
+		Readback:       readback,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "SLO")
 		os.Exit(1)

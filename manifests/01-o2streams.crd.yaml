@@ -260,6 +260,22 @@ spec:
               observedGeneration:
                 type: integer
                 format: int64
+              docCount:
+                type: integer
+                format: int64
+                description: How many records the stream's persisted files hold; set by status read-back.
+              storageSizeBytes:
+                type: integer
+                format: int64
+                description: Uncompressed size in bytes, converted from the MiB the server reports and rounded to a byte; set by status read-back.
+              compressedSizeBytes:
+                type: integer
+                format: int64
+                description: Stored size in bytes, converted from the MiB the server reports and rounded to a byte; set by status read-back.
+              lastIngestedTime:
+                type: string
+                format: date-time
+                description: Newest record time in the persisted files, so it lags ingestion until the server writes them; set by status read-back.
     subresources:
       status: {}
     additionalPrinterColumns:
@@ -275,6 +291,12 @@ spec:
     - name: Ready
       type: string
       jsonPath: .status.conditions[?(@.type=="Ready")].status
+    - name: Docs
+      type: integer
+      jsonPath: .status.docCount
+    - name: Size
+      type: integer
+      jsonPath: .status.storageSizeBytes
     - name: Age
       type: date
       jsonPath: .metadata.creationTimestamp

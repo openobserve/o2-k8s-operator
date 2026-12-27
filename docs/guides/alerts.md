@@ -288,6 +288,7 @@ the query returns. `vrlFunction` is sent base64-encoded, as the server expects.
 #                        Alert Type: SQL (scheduled alert)
 #                        Works for all streamType
 # ============================================================================
+# Needs a logs stream "default" whose records carry host, service and response_time, or the webhook refuses the SQL.
 
 
 apiVersion: openobserve.ai/v1alpha1
@@ -345,7 +346,7 @@ spec:
         service,
         COUNT(*) as error_count,
         MAX(response_time) as max_response_time
-      FROM stream
+      FROM "default"
       WHERE
         level = 'ERROR'
         AND _timestamp >= now() - INTERVAL '1 hour'

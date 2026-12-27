@@ -39,6 +39,15 @@
    refusal; and changes a template and a stream's retention in OpenObserve and
    waits for the resync to undo both (the suite runs the operator with
    `RESYNC_INTERVAL_SECONDS=60`).
+   `livestatus.sh` ingests into a managed `Stream` and waits for its
+   `status.docCount` and `Healthy`, waits for an `Alert` over that data to read
+   back a fired `status.state`, its trigger time in microseconds and
+   `Healthy=False` with `Ready` untouched, checks the
+   `openobserve.ai/status-readback: "false"` annotation removes them, and that
+   an `Alert` whose SQL names a missing column is refused at admission with the
+   server's message under `spec.queryCondition.sql` (the suite runs the operator
+   with `STATUS_READBACK_INTERVAL_SECONDS=20` and OpenObserve with
+   `ZO_MAX_FILE_RETENTION_TIME=10` and `ZO_CALCULATE_STATS_INTERVAL=10`).
    `objectives.sh` checks the `CompositeAlert` example (expression over the
    children's IDs, `Validated`, an edit and rename that keep the ID, the
    webhook refusing an unknown key, `CompositeAlertExists`, and a child being

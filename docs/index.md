@@ -128,6 +128,7 @@ spec:
 - [Configuration](guides/configuration.md): every operator setting, logging, metrics, rate limits
 - [Security](guides/security.md): endpoint allowlist, namespaces, TLS and private CAs, RBAC hardening
 - [Alerts](guides/alerts.md): real-time, SQL, PromQL and custom alerts; templates and destinations
+- [Live status and query validation](guides/live-status.md): the `Healthy` condition, live fields of alerts, SLOs and streams, an Argo CD health check, query checks at admission
 - [Dashboards](guides/dashboards.md): dashboard JSON, panels and variables
 - [Pipelines](guides/pipelines.md): sources, nodes, edges and functions
 - [Prometheus rules](guides/prometheus-rules.md): `PrometheusRuleBinding`

@@ -30,6 +30,7 @@ Short names: `o2alert`. Scope: Namespaced.
 #                        Alert Type: SQL (scheduled alert)
 #                        Works for all streamType
 # ============================================================================
+# Needs a logs stream "default" whose records carry host, service and response_time, or the webhook refuses the SQL.
 
 
 apiVersion: openobserve.ai/v1alpha1
@@ -87,7 +88,7 @@ spec:
         service,
         COUNT(*) as error_count,
         MAX(response_time) as max_response_time
-      FROM stream
+      FROM "default"
       WHERE
         level = 'ERROR'
         AND _timestamp >= now() - INTERVAL '1 hour'
@@ -542,7 +543,11 @@ spec:
 | `status.deletionRetryCount` | integer |  |  |  | Counts the delete failures recorded on Ready, in-use refusals aside; the same failure again is not counted. |
 | `status.endpoint` | string |  |  |  | Normalized Config endpoint of the server the alert was written to; deletion never reaches another server. |
 | `status.folderId` | string |  |  |  | Folder ID the alert was last synced into. |
+| `status.lastSatisfiedAt` | integer (int64) |  |  |  | When the alert's condition was last met, in Unix microseconds as the server reports it; set by status read-back. |
+| `status.lastSatisfiedTime` | string |  |  |  | lastSatisfiedAt as a time. |
 | `status.lastSyncTime` | string |  |  |  |  |
+| `status.lastTriggeredAt` | integer (int64) |  |  |  | When the alert last fired, in Unix microseconds as the server reports it; set by status read-back. |
+| `status.lastTriggeredTime` | string |  |  |  | lastTriggeredAt as a time. |
 | `status.observedGeneration` | integer (int64) |  |  |  |  |
 | `status.openobserveId` | string |  |  |  |  |
 | `status.organization` | string |  |  |  | Organization where the alert was created. |
@@ -558,6 +563,13 @@ spec:
 | `status.plannedChanges.observedGeneration` | integer (int64) |  |  |  | Generation the plan was computed for. |
 | `status.plannedChanges.truncated` | boolean |  |  |  | True when changes or values were cut to fit. |
 | `status.sloId` | string |  |  |  | Objective queryCondition.sloCondition.sloRef resolved to at the last sync. |
+| `status.state` | string |  |  | `firing`, `ok`, `error`, `disabled`, `silenced` | The alert's live state from its last evaluation, firing, ok, error, disabled or silenced; set by status read-back. |
+
+After a successful sync the operator reads the alert's live state from
+OpenObserve into `status.state`, `status.lastTriggeredAt` and
+`status.lastSatisfiedAt` (Unix microseconds), their timestamp forms, and the
+`Healthy` condition: a firing alert is `Healthy=False`. It never changes
+`Ready`. See [Live status and query validation](../guides/live-status.md).
 
 ## Behaviour
 
@@ -567,6 +579,13 @@ spec:
   that the server did not keep is reported as condition `FieldsDropped=True`
   and a `Warning` event, without failing the sync.
 - Changing `folderName` or `folderId` moves the alert; it is not recreated.
+- The webhook asks OpenObserve to parse `queryCondition.sql` or
+  `queryCondition.promql` without running it, and refuses the change only when
+  the server answers that the query is invalid; a query check that cannot
+  reach the server only warns. The webhook's earlier checks still need
+  OpenObserve: it resolves the organization and lists the destinations, so
+  while OpenObserve is down an Alert is refused before its query is checked.
+  See [Query validation](../guides/live-status.md#query-validation-at-admission).
 - On create, an alert with the same name in the target folder is adopted. Its
   ID is recorded only once the update is accepted, so deleting the resource
   after a rejected adoption leaves the alert alone.

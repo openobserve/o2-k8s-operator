@@ -88,6 +88,8 @@ func (v *AlertValidator) Handle(ctx context.Context, req admission.Request) admi
 		log.Error(err, "Failed to create OpenObserve client")
 		return admission.Denied(fmt.Sprintf("Failed to connect to OpenObserve: %v", err))
 	}
+	// Calls that take no context then end with the review's budget instead of the 30s HTTP timeout.
+	o2Client = o2Client.WithContext(ctx)
 
 	// Get organization from alert spec or config
 	org := alert.Spec.Org
@@ -98,9 +100,17 @@ func (v *AlertValidator) Handle(ctx context.Context, req admission.Request) admi
 		org = "default"
 	}
 
+	var old *o2operator.OpenObserveAlert
+	if req.Operation == "UPDATE" {
+		old = &o2operator.OpenObserveAlert{}
+		if err := v.decoder.DecodeRaw(req.OldObject, old); err != nil {
+			old = nil
+		}
+	}
+
 	// Perform all validations
-	validationErrors := v.performComprehensiveValidation(ctx, alert, o2Client, org)
 	warnings := alertWarnings(alert)
+	validationErrors := v.performComprehensiveValidation(ctx, alert, old, o2Client, org, &warnings)
 
 	if len(validationErrors) > 0 {
 		errMsg := fmt.Sprintf("Validation failed:\n%s", strings.Join(validationErrors, "\n"))
@@ -141,8 +151,8 @@ func (v *AlertValidator) createClientFromConfig(ctx context.Context, config *o2o
 	return configref.NewClient(ctx, v.Client, config)
 }
 
-// performComprehensiveValidation performs all validations on the alert
-func (v *AlertValidator) performComprehensiveValidation(ctx context.Context, alert *o2operator.OpenObserveAlert, o2Client *openobserve.Client, org string) []string {
+// performComprehensiveValidation validates the alert; old is the stored alert on an update, whose unchanged queries are not checked again
+func (v *AlertValidator) performComprehensiveValidation(ctx context.Context, alert, old *o2operator.OpenObserveAlert, o2Client *openobserve.Client, org string, warnings *[]string) []string {
 	var errors []string
 	validator := &ValidationUtils{}
 	apiValidator := &APIValidator{}
@@ -376,7 +386,7 @@ func (v *AlertValidator) performComprehensiveValidation(ctx context.Context, ale
 		// - promql should be null or ""
 		// - promqlCondition should be null or ""
 
-		if alert.Spec.QueryCondition.SQL == "" {
+		if strings.TrimSpace(alert.Spec.QueryCondition.SQL) == "" {
 			errors = append(errors, "For SQL query type, 'sql' field cannot be empty")
 		}
 		if alert.Spec.QueryCondition.PromQL != "" {
@@ -423,7 +433,7 @@ func (v *AlertValidator) performComprehensiveValidation(ctx context.Context, ale
 		// - promql cannot be null or ""
 		// - promqlCondition can have value (for threshold conditions)
 
-		if alert.Spec.QueryCondition.PromQL == "" {
+		if strings.TrimSpace(alert.Spec.QueryCondition.PromQL) == "" {
 			errors = append(errors, "For PromQL query type, 'promql' field cannot be empty")
 		}
 		if alert.Spec.QueryCondition.SQL != "" {
@@ -622,6 +632,17 @@ func (v *AlertValidator) performComprehensiveValidation(ctx context.Context, ale
 	// Check if period makes sense with frequency
 	if tc.Period > 0 && tc.Period > 1440 { // More than 24 hours
 		errors = append(errors, fmt.Sprintf("Period cannot exceed 1440 minutes (24 hours), got %d", tc.Period))
+	}
+
+	// 14. Ask the server whether the query is valid, only once everything else is; it parses and runs no search
+	if len(errors) == 0 {
+		var baseline []serverQuery
+		if old != nil {
+			baseline = queryBaseline(alertQueries(old), old.Spec.ConfigRef, alert.Spec.ConfigRef, old.Spec.Org, alert.Spec.Org)
+		}
+		queryErrs, queryWarnings := checkQueries(ctx, o2Client, org, alertQueries(alert), baseline)
+		errors = append(errors, queryErrs...)
+		*warnings = append(*warnings, queryWarnings...)
 	}
 
 	// 15. Check for duplicate alert names (optional - can be slow)

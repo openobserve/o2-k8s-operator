@@ -107,8 +107,14 @@ ent_api() {
   local method="$1" path="$2"; shift 2
   curl -sS -u "${oo_user}:${oo_pass}" -X "$method" -H 'Content-Type: application/json' "http://127.0.0.1:${ent_port}${path}" "$@"
 }
+# seed CLIENT PATH BODY: an ingest the examples depend on; an HTTP error stops the run, since every later check would mislead.
+seed() {
+  local client="$1" path="$2" body="$3" code
+  code=$("$client" POST "$path" -d "$body" -o /dev/null -w '%{http_code}') || code=000
+  [[ "$code" == 2* ]] || { echo "seed ${path} answered HTTP ${code}" >&2; exit 1; }
+}
 ent_api GET /config | jq -c '{build_type}'
-ent_api POST /api/default/default/_json -d '[{"level":"info","message":"e2e seed"}]' >/dev/null
+seed ent_api /api/default/default/_json '[{"level":"info","message":"e2e seed"}]'
 for user in user@example.com admin@example.com; do
   ent_api POST /api/default/users -d "{\"email\":\"${user}\",\"password\":\"Complexpass#123\",\"role\":\"admin\",\"first_name\":\"e2e\",\"last_name\":\"e2e\"}" >/dev/null || true
 done
@@ -116,10 +122,12 @@ done
 log "seed streams and users the examples reference"
 now=$(($(date +%s) * 1000000))
 for stream in default testlogs testlogs2 testlogs3 app_logs; do
-  api POST "/api/default/${stream}/_json" -d "[{\"_timestamp\":${now},\"level\":\"error\",\"message\":\"e2e seed\",\"k8s_container_name\":\"openobserve\",\"body\":\"{}\"}]" >/dev/null
+  seed api "/api/default/${stream}/_json" "[{\"_timestamp\":${now},\"level\":\"error\",\"message\":\"e2e seed\",\"k8s_container_name\":\"openobserve\",\"body\":\"{}\"}]"
 done
-api POST /api/default/ingest/metrics/_json -d "[{\"__name__\":\"cpu_usage_seconds_total\",\"__type__\":\"counter\",\"_timestamp\":${now},\"value\":1,\"host\":\"e2e\"}]" >/dev/null
-api POST /api/default/v1/traces -d "{\"resourceSpans\":[{\"resource\":{\"attributes\":[{\"key\":\"service.name\",\"value\":{\"stringValue\":\"e2e\"}}]},\"scopeSpans\":[{\"spans\":[{\"traceId\":\"5b8efff798038103d269b633813fc60c\",\"spanId\":\"eee19b7ec3c1b174\",\"name\":\"seed\",\"kind\":1,\"startTimeUnixNano\":\"$((now * 1000))\",\"endTimeUnixNano\":\"$((now * 1000 + 1000000))\"}]}]}]}" >/dev/null
+# The logs alert example groups the default stream by these fields, which the query check at admission needs in its schema.
+seed api /api/default/default/_json "[{\"_timestamp\":${now},\"level\":\"error\",\"message\":\"e2e seed\",\"host\":\"e2e\",\"service\":\"e2e\",\"response_time\":1}]"
+seed api /api/default/ingest/metrics/_json "[{\"__name__\":\"cpu_usage_seconds_total\",\"__type__\":\"counter\",\"_timestamp\":${now},\"value\":1,\"host\":\"e2e\"}]"
+seed api /api/default/v1/traces "{\"resourceSpans\":[{\"resource\":{\"attributes\":[{\"key\":\"service.name\",\"value\":{\"stringValue\":\"e2e\"}}]},\"scopeSpans\":[{\"spans\":[{\"traceId\":\"5b8efff798038103d269b633813fc60c\",\"spanId\":\"eee19b7ec3c1b174\",\"name\":\"seed\",\"kind\":1,\"startTimeUnixNano\":\"$((now * 1000))\",\"endTimeUnixNano\":\"$((now * 1000 + 1000000))\"}]}]}]}"
 # Synthetics need the routes (ZO_SYNTHETICS_ENABLED) and a registered location; the examples probe from aws-us-east-1,
 # which a self-hosted server only has when someone registers it, so the root user registers it here (checks are disabled).
 code=$(curl -sS -o "${work}/locations" -w '%{http_code}' -u "${oo_user}:${oo_pass}" "http://127.0.0.1:${local_port}/api/default/synthetics/locations" || true)
@@ -151,7 +159,7 @@ if [[ "$install_method" == helm ]]; then
   helm upgrade --install "$release" "$chart" --namespace "$ns" --create-namespace \
     --set image.repository="${operator_image%:*}" --set image.tag="${operator_image##*:}" --set image.pullPolicy=IfNotPresent \
     --set "config.allowedEndpoints={${endpoint},${ent_endpoint}}" --set config.allowInsecureEndpoints=true \
-    --set config.resyncIntervalSeconds=60 \
+    --set config.resyncIntervalSeconds=60 --set config.statusReadback.intervalSeconds=20 \
     --wait --timeout 5m
   kubectl -n "$ns" rollout status "deploy/${deploy}" --timeout=120s
 
@@ -169,7 +177,7 @@ else
   "${root}/deploy.sh" --image "${operator_image%:*}" --tag "${operator_image##*:}" --image-pull-policy IfNotPresent \
     --allowed-endpoints "${endpoint},${ent_endpoint}" --allow-insecure-endpoints
   # A short drift-correction interval, so settings.sh can watch a change made in OpenObserve being undone.
-  kubectl -n "$ns" patch configmap openobserve-operator-config --type merge -p '{"data":{"RESYNC_INTERVAL_SECONDS":"60"}}' >/dev/null
+  kubectl -n "$ns" patch configmap openobserve-operator-config --type merge -p '{"data":{"RESYNC_INTERVAL_SECONDS":"60","STATUS_READBACK_INTERVAL_SECONDS":"20"}}' >/dev/null
   kubectl -n "$ns" rollout restart "deploy/${deploy}" >/dev/null
   kubectl -n "$ns" rollout status "deploy/${deploy}" --timeout=180s
 fi
@@ -354,6 +362,9 @@ log "managementPolicy DryRun writes nothing, and a flip to Enforce syncs"
 
 log "optional settings, dropped fields, UI-set values, folders, streams, saved views and drift correction"
 "${root}/test/e2e/settings.sh" "$local_port" "$oo_user" "$oo_pass" "$ns" || fail "settings.sh"
+
+log "status read-back and query validation at admission"
+"${root}/test/e2e/livestatus.sh" "$local_port" "$oo_user" "$oo_pass" "$ns" || fail "livestatus.sh"
 
 log "composite alerts, SLOs, SLO alerts and synthetic checks"
 "${root}/test/e2e/objectives.sh" "$local_port" "$oo_user" "$oo_pass" "$ns" "$synthetics" || fail "objectives.sh"

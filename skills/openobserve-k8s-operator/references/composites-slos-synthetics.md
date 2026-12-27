@@ -78,6 +78,12 @@ triggerCondition: {frequency: 5, frequencyType: minutes, period: 5, silence: 0} 
   report `SloNotReady` and delete cleanly.
 - `target` applies at read time; changing the indicator, grouping, window or
   slice restarts measurement (`status.definitionGeneration`).
+- The webhook parses `dualQuery` SQL and `promql` expressions with OpenObserve
+  and refuses only the server's `400`, under the field path.
+- Live status: `status.attainment`, `errorBudgetRemaining` (percent, negative
+  once overspent) and `burnRate` are strings rounded to three decimals, with
+  `measuredAt`. `Healthy=False` reason `BudgetExhausted` at a budget of 0 or
+  less; `Unknown` reason `NotMeasured` until the server has measured it.
 
 ## Synthetic
 

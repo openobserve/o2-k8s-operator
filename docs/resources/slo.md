@@ -167,6 +167,8 @@ The other indicators: `examples/slos/count-dual-query.yaml`,
 
 | Field | Type | Required | Default | Enum | Description |
 |-------|------|----------|---------|------|-------------|
+| `status.attainment` | string |  |  |  | Measured SLI over the window in percent, 0 to 100, rounded to three decimals; set by status read-back. |
+| `status.burnRate` | string |  |  |  | Current burn rate in multiples of the budget-neutral rate, rounded to three decimals; set by status read-back. |
 | `status.conditions` | []object |  |  |  |  |
 | `status.conditions[].lastTransitionTime` | string | yes |  |  |  |
 | `status.conditions[].message` | string | yes |  |  |  |
@@ -175,8 +177,10 @@ The other indicators: `examples/slos/count-dual-query.yaml`,
 | `status.conditions[].status` | string | yes |  |  |  |
 | `status.conditions[].type` | string | yes |  |  |  |
 | `status.definitionGeneration` | integer (int64) |  |  |  | Bumped by the server on every edit that restarts measurement. |
+| `status.errorBudgetRemaining` | string |  |  |  | Unspent error budget in percent, negative once overspent, rounded to three decimals; set by status read-back. |
 | `status.folderId` | string |  |  |  | Alerts folder the SLO was last synced into. |
 | `status.lastSyncTime` | string |  |  |  |  |
+| `status.measuredAt` | string |  |  |  | When the server last measured the SLO; set by status read-back. |
 | `status.observedGeneration` | integer (int64) |  |  |  |  |
 | `status.organization` | string |  |  |  | Organization identifier the SLO lives in. |
 | `status.plannedChanges` | object |  |  |  | What Enforce would write, computed by a DryRun reconcile without writing; cleared when the policy leaves DryRun. |
@@ -193,3 +197,10 @@ The other indicators: `examples/slos/count-dual-query.yaml`,
 | `status.sliType` | string |  |  |  | Indicator the server stored, count, time_slice or alert. |
 | `status.sloId` | string |  |  |  | ID OpenObserve assigned to the SLO; an Alert's sloCondition.sloRef resolves to it. |
 | `status.sourceAlertId` | string |  |  |  | Alert an alert indicator resolved to at the last sync. |
+
+After a successful sync the operator reads the SLO's measurement into
+`status.attainment`, `status.errorBudgetRemaining`, `status.burnRate` (percent
+and multiples, as strings rounded to three decimals) and `status.measuredAt`,
+and sets `Healthy=False` with reason `BudgetExhausted` once the budget is spent.
+The webhook checks `dualQuery` SQL and `promql` expressions with OpenObserve's
+parse-only endpoints. See [Live status and query validation](../guides/live-status.md).

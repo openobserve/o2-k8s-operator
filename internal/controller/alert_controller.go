@@ -38,6 +38,8 @@ type AlertReconciler struct {
 	ResyncInterval time.Duration
 	// Recorder emits the FieldsDropped warning; nil records nothing
 	Recorder record.EventRecorder
+	// Readback reads the alert's live state into status after a successful sync; nil reads nothing
+	Readback *Readback
 }
 
 // +kubebuilder:rbac:groups=openobserve.ai,resources=alerts,verbs=get;list;watch;create;update;patch;delete
@@ -61,6 +63,9 @@ func (r *AlertReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		}
 		log.Error(err, "Failed to get Alert")
 		return ctrl.Result{}, err
+	}
+	if failed, result, err := r.Readback.clearStopped(ctx, r.Client, alert, alertLive(r.Readback, alert, alert.Status.Organization)); failed {
+		return result, err
 	}
 	if handled, result, err := dryRunGate(ctx, r.Client, alert, alertFinalizer, r.dryRunKind(alert)); handled {
 		return result, err
@@ -386,8 +391,7 @@ func (r *AlertReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		reconcileInterval = 1 * time.Minute
 	}
 
-	// Requeue after the specified interval
-	return ctrl.Result{RequeueAfter: reconcileInterval}, nil
+	return r.Readback.readBack(ctx, r.Client, alert, o2Client, alertLive(r.Readback, alert, org), ctrl.Result{RequeueAfter: reconcileInterval})
 }
 
 // moveIfFolderChanged moves the alert, keeping its ID and history, when the spec targets another folder; it returns that folder

@@ -15,6 +15,7 @@ const (
 	ReasonApplyFailed               = "ApplyFailed"
 	ReasonAssociationExists         = "AssociationExists"
 	ReasonAwaitingDNS               = "AwaitingDNS"
+	ReasonBudgetExhausted           = "BudgetExhausted"
 	ReasonCheckFailed               = "CheckFailed"
 	ReasonCheckRetrying             = "CheckRetrying"
 	ReasonChildNotReady             = "ChildNotReady"
@@ -36,6 +37,7 @@ const (
 	ReasonCreating                  = "Creating"
 	ReasonCrossNamespaceNotAllowed  = "CrossNamespaceNotAllowed"
 	ReasonDashboardInUse            = "DashboardInUse"
+	ReasonDataRecent                = "DataRecent"
 	ReasonDefaultToken              = "DefaultToken"
 	ReasonDeleteFailed              = "DeleteFailed"
 	ReasonDeleteRefused             = "DeleteRefused"
@@ -54,10 +56,12 @@ const (
 	ReasonDuplicateSingleton        = "DuplicateSingleton"
 	ReasonEndpointRefused           = "EndpointRefused"
 	ReasonEnterpriseRequired        = "EnterpriseRequired"
+	ReasonEvaluationFailed          = "EvaluationFailed"
 	ReasonFeatureDisabled           = "FeatureDisabled"
 	ReasonFieldsDropped             = "FieldsDropped"
 	ReasonFieldsNotKept             = "FieldsNotKept"
 	ReasonFinished                  = "Finished"
+	ReasonFiring                    = "Firing"
 	ReasonFleetConfigExists         = "FleetConfigExists"
 	ReasonFleetExists               = "FleetExists"
 	ReasonFleetInUse                = "FleetInUse"
@@ -79,10 +83,15 @@ const (
 	ReasonLookupFailed              = "LookupFailed"
 	ReasonMoveFailed                = "MoveFailed"
 	ReasonNameTaken                 = "NameTaken"
+	ReasonNoData                    = "NoData"
 	ReasonNoDependencies            = "NoDependencies"
+	ReasonNoRecentData              = "NoRecentData"
 	ReasonNoRulesSelected           = "NoRulesSelected"
 	ReasonNotDeleted                = "NotDeleted"
 	ReasonNotDisabled               = "NotDisabled"
+	ReasonNotEvaluated              = "NotEvaluated"
+	ReasonNotFiring                 = "NotFiring"
+	ReasonNotMeasured               = "NotMeasured"
 	ReasonObserveOnly               = "ObserveOnly"
 	ReasonObserved                  = "Observed"
 	ReasonOldCopyLeftInOpenObserve  = "OldCopyLeftInOpenObserve"
@@ -100,6 +109,7 @@ const (
 	ReasonPlanFailed                = "PlanFailed"
 	ReasonPrometheusRuleCRDMissing  = "PrometheusRuleCRDMissing"
 	ReasonPublished                 = "Published"
+	ReasonReadbackFailed            = "ReadbackFailed"
 	ReasonReclaimed                 = "Reclaimed"
 	ReasonRecreateFailed            = "RecreateFailed"
 	ReasonRecreated                 = "Recreated"
@@ -126,9 +136,11 @@ const (
 	ReasonServerUnsupported         = "ServerUnsupported"
 	ReasonServiceAccountExists      = "ServiceAccountExists"
 	ReasonSettingsFailed            = "SettingsFailed"
+	ReasonSilenced                  = "Silenced"
 	ReasonSloNotReady               = "SloNotReady"
 	ReasonSloRefFailed              = "SloRefFailed"
 	ReasonStatusPageExists          = "StatusPageExists"
+	ReasonStatusUnavailable         = "StatusUnavailable"
 	ReasonStreamExists              = "StreamExists"
 	ReasonStreamMismatch            = "StreamMismatch"
 	ReasonStreamNotFound            = "StreamNotFound"
@@ -162,6 +174,7 @@ const (
 	ReasonValidationFailed          = "ValidationFailed"
 	ReasonValidationSucceeded       = "ValidationSucceeded"
 	ReasonVerified                  = "Verified"
+	ReasonWithinBudget              = "WithinBudget"
 )
 
 // ReasonInfo documents one reason for docs/guides/condition-reasons.md.
@@ -191,6 +204,7 @@ var Reasons = []ReasonInfo{
 	{ReasonApplyFailed, "A PrometheusRuleBinding could not write its alerts.", true, "Read the message; check the Config's permissions and the server."},
 	{ReasonAssociationExists, "The pattern is already applied to the field and spec.adopt is not set.", true, "Set spec.adopt: true to manage it."},
 	{ReasonAwaitingDNS, "The status page domain is claimed and waits for its DNS record.", true, "Publish the DNS record in status.dnsRecord."},
+	{ReasonBudgetExhausted, "Healthy=False: the SLO has spent its error budget (status.errorBudgetRemaining is 0 or below).", true, "Fix what burns the budget; Healthy turns True once the server reports budget left."},
 	{ReasonCheckFailed, "The server-side check of the resource failed.", true, "Read the message; fix the spec or the server."},
 	{ReasonCheckRetrying, "Event: a status page check is retried.", false, noFix},
 	{ReasonChildNotReady, "A child or referenced resource is not synced yet.", true, "Fix the referenced resource until it is Ready."},
@@ -212,12 +226,13 @@ var Reasons = []ReasonInfo{
 	{ReasonCreating, "The status page is being created.", true, noFix},
 	{ReasonCrossNamespaceNotAllowed, "A PrometheusRuleBinding selects rules in other namespaces, which the operator does not allow.", true, "Select rules in the binding's own namespace, or allow it in the operator settings."},
 	{ReasonDashboardInUse, "The dashboard cannot be deleted because something still uses it.", true, "Remove what uses the dashboard, or wait for it to be deleted."},
+	{ReasonDataRecent, "Healthy=True: the stream holds data from the last 24 hours.", false, noFix},
 	{ReasonDefaultToken, "The name is the organization's default ingestion token.", true, "Set spec.adopt: true to manage it."},
 	{ReasonDeleteFailed, "A delete failed for a reason that may pass; the finalizer stays.", true, "Wait, or check the server and the Config."},
 	{ReasonDeleteRefused, "OpenObserve refused the delete; the finalizer stays.", true, "Read the message; delete what blocks it, or remove the finalizer by hand."},
 	{ReasonDependenciesFound, "HasDependencies=True: pipelines or alerts use the function.", false, noFix},
 	{ReasonDestinationInUse, "The destination cannot be deleted because alerts or pipelines still use it.", true, "Remove what uses the destination, or wait for it to be deleted."},
-	{ReasonDisabled, "The ingestion token was disabled.", false, noFix},
+	{ReasonDisabled, "The ingestion token was disabled; on an alert, Healthy=True: the alert is disabled on the server.", false, noFix},
 	{ReasonDiscoveryFailed, "A PrometheusRuleBinding could not list PrometheusRules.", true, "Check the operator's RBAC for PrometheusRules."},
 	{ReasonDomainExists, "The hostname is already claimed: by this page, from a claim this resource does not record, or by another page of the organization.", true, "For this page's own claim set spec.adopt: true; for another page's claim, release it there or use another domain."},
 	{ReasonDomainReclaimed, "Event: the status page domain was claimed again after the old claim went away.", false, noFix},
@@ -230,10 +245,12 @@ var Reasons = []ReasonInfo{
 	{ReasonDuplicateSingleton, "An older resource of the kind already manages this organization; this one writes nothing.", true, "Delete one of the two resources."},
 	{ReasonEndpointRefused, "The operator's endpoint policy refuses the Config's endpoint.", true, "Use an endpoint O2_ALLOWED_ENDPOINTS allows."},
 	{ReasonEnterpriseRequired, "The server is not OpenObserve Enterprise, which the kind needs.", true, "Point the Config at an Enterprise server, or delete the resource."},
+	{ReasonEvaluationFailed, "Healthy=False: the alert's last evaluation or its notification failed on the server.", true, "Check the alert's query and destinations, and its history in OpenObserve."},
 	{ReasonFeatureDisabled, "The server has the feature turned off.", true, "Turn the feature on in OpenObserve."},
 	{ReasonFieldsDropped, "FieldsDropped=True, or event: the server accepted the alert but did not store some settings.", false, "Upgrade OpenObserve, or remove the settings it does not support."},
 	{ReasonFieldsNotKept, "An org singleton's write was accepted but reads back other values.", true, "Check the server's edition and version support the fields."},
 	{ReasonFinished, "The downtime has finished.", false, noFix},
+	{ReasonFiring, "Healthy=False: the alert's last evaluation fired (status.state is firing).", true, "Fix what the alert watches; Healthy turns True after an evaluation that does not fire."},
 	{ReasonFleetConfigExists, "A fleet configuration of this ID exists and spec.adopt is not set.", true, "Set spec.adopt: true to manage it."},
 	{ReasonFleetExists, "A fleet of this name exists and spec.adopt is not set.", true, "Set spec.adopt: true to manage it."},
 	{ReasonFleetInUse, "OpenObserve keeps the fleet while it holds collectors or unrevoked tokens.", true, "Remove its collectors and revoke its tokens, then delete again."},
@@ -255,10 +272,15 @@ var Reasons = []ReasonInfo{
 	{ReasonLookupFailed, "The lookup for an existing object failed, so nothing was created.", true, "Read the message; check the server."},
 	{ReasonMoveFailed, "The object could not be moved to the spec's folder.", true, "Check the folder and the Config's permissions."},
 	{ReasonNameTaken, "Another object already has the name.", true, "Change spec.name."},
+	{ReasonNoData, "Healthy=Unknown: the stream holds no persisted data yet.", true, "Ingest data into the stream; the server counts it once its files are written."},
 	{ReasonNoDependencies, "HasDependencies=False: nothing uses the function.", false, noFix},
+	{ReasonNoRecentData, "Healthy=False: the stream's newest persisted data is older than 24 hours.", true, "Check what sends data to the stream."},
 	{ReasonNoRulesSelected, "Event: a PrometheusRuleBinding's selectors match no rules.", false, "Fix the binding's selectors."},
 	{ReasonNotDeleted, "The incident integration was left on the server when its resource was deleted, as its Config or Secret is gone or its namespace is being deleted; the finalizer is released.", false, "Delete the integration in OpenObserve."},
 	{ReasonNotDisabled, "The ingestion token was left enabled when its resource was deleted, as its Config or Secret is gone or its namespace is being deleted; the finalizer is released.", false, "Disable the token in OpenObserve."},
+	{ReasonNotEvaluated, "Healthy=Unknown: the alert has not run since it was created.", true, noFix},
+	{ReasonNotFiring, "Healthy=True: the alert's last evaluation did not fire.", false, noFix},
+	{ReasonNotMeasured, "Healthy=Unknown: the server has not measured the SLO yet, or measured too little of its window.", true, noFix},
 	{ReasonObserveOnly, "O2_ORG_KINDS_OBSERVE_ONLY is on and the kind has no Observe mode, so nothing is read or written.", true, "Ask a cluster admin to turn observe-only off."},
 	{ReasonObserved, "An org singleton was read without writing (Observe).", false, noFix},
 	{ReasonOldCopyLeftInOpenObserve, "Event: the copy of a moved destination in its old organization could not be deleted.", false, "Delete the old copy in OpenObserve."},
@@ -276,6 +298,7 @@ var Reasons = []ReasonInfo{
 	{ReasonPlanFailed, "managementPolicy is DryRun and the plan could not be computed; nothing was written.", true, "Read the message; check the Config, the server and the references."},
 	{ReasonPrometheusRuleCRDMissing, "The PrometheusRule CRD is not installed in the cluster.", true, "Install the Prometheus Operator CRDs."},
 	{ReasonPublished, "A new fleet configuration version was published.", false, noFix},
+	{ReasonReadbackFailed, "Healthy=Unknown: the live status could not be read from OpenObserve; Ready is not affected.", true, "Read the message; check the server and the Config's read permissions."},
 	{ReasonReclaimed, "The status page domain is claimed again after the old claim went away.", false, noFix},
 	{ReasonRecreateFailed, "The object was deleted outside Kubernetes and could not be created again.", true, "Read the message; fix the spec or the server."},
 	{ReasonRecreated, "Synced: the object was deleted outside Kubernetes and created again.", false, noFix},
@@ -302,9 +325,11 @@ var Reasons = []ReasonInfo{
 	{ReasonServerUnsupported, "The server does not support what the PrometheusRuleBinding needs.", true, "Upgrade OpenObserve."},
 	{ReasonServiceAccountExists, "A user or service account with this email exists and spec.adopt is not set.", true, "Set spec.adopt: true to manage it."},
 	{ReasonSettingsFailed, "The stream's settings could not be written.", true, "Read the message; fix the spec or the server."},
+	{ReasonSilenced, "Healthy=True: a downtime mutes the alert (OpenObserve Enterprise).", false, noFix},
 	{ReasonSloNotReady, "The SLO an alert's sloRef names is not synced yet.", true, "Fix the SLO until it is Ready."},
 	{ReasonSloRefFailed, "An alert's sloRef could not be resolved.", true, "Fix spec.queryCondition.sloCondition.sloRef."},
 	{ReasonStatusPageExists, "A status page of this name exists and spec.adopt is not set.", true, "Set spec.adopt: true to manage it."},
+	{ReasonStatusUnavailable, "Healthy=Unknown: OpenObserve did not report a live status for the object.", true, noFix},
 	{ReasonStreamExists, "A stream of this name exists and spec.adopt is not set.", true, "Set spec.adopt: true to manage it."},
 	{ReasonStreamMismatch, "The anomaly alert on the server reads another stream, which cannot change.", true, "Restore spec.streamName or recreate the resource."},
 	{ReasonStreamNotFound, "The stream the association names does not exist.", true, "Create the stream first."},
@@ -338,4 +363,5 @@ var Reasons = []ReasonInfo{
 	{ReasonValidationFailed, "The resource failed validation, by the operator or the server.", true, "Fix the spec as the message says."},
 	{ReasonValidationSucceeded, "Validated=True: the destination passed validation.", false, noFix},
 	{ReasonVerified, "The status page domain's DNS record is verified.", false, noFix},
+	{ReasonWithinBudget, "Healthy=True: the SLO has error budget left.", false, noFix},
 }

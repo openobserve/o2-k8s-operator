@@ -1,6 +1,7 @@
 package openobserve
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -15,6 +16,24 @@ type StreamStats struct {
 	DocTimeMax     int64   `json:"doc_time_max"`
 	StorageSize    float64 `json:"storage_size"`
 	CompressedSize float64 `json:"compressed_size"`
+	// Reported is true when the reply held a stats object, so missing statistics are not taken as zeros
+	Reported bool `json:"-"`
+}
+
+// UnmarshalJSON decodes the stats and records that the reply held them; null is not a report.
+func (s *StreamStats) UnmarshalJSON(b []byte) error {
+	type plain StreamStats
+	var v plain
+	if string(bytes.TrimSpace(b)) == "null" {
+		*s = StreamStats{}
+		return nil
+	}
+	if err := json.Unmarshal(b, &v); err != nil {
+		return err
+	}
+	*s = StreamStats(v)
+	s.Reported = true
+	return nil
 }
 
 // StreamListItem is a stream as GET /api/{org}/streams lists it: its settings and its size.

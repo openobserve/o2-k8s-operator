@@ -43,6 +43,10 @@ spec:
   server deletes in the background, so it may stay listed briefly.
 - Only the differences are written, on spec changes and every
   `RESYNC_INTERVAL_SECONDS`.
+- Live status: `status.docCount`, `storageSizeBytes`, `compressedSizeBytes`
+  (bytes, from the server's MiB) and `lastIngestedTime`, all from persisted
+  files, so they lag ingestion. `Healthy=True` with data in the last 24 hours,
+  `False` (`NoRecentData`) when older, `Unknown` (`NoData`) before any.
 
 ## SavedView
 

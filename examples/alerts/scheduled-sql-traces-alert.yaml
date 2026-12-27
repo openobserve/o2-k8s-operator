@@ -56,15 +56,15 @@ spec:
     # sql: ""
     sql: |
       SELECT
-        host,
-        service,
+        service_name,
+        operation_name,
         COUNT(*) as error_count,
-        MAX(response_time) as max_response_time
-      FROM default
+        MAX(duration) as max_duration
+      FROM "default"
       WHERE
-        level = 'ERROR'
+        span_status = 'ERROR'
         AND _timestamp >= now() - INTERVAL '1 hour'
-      GROUP BY host, service
+      GROUP BY service_name, operation_name
       HAVING error_count > 10
       ORDER BY error_count DESC
       LIMIT 100
@@ -115,9 +115,8 @@ spec:
   deduplication:
     enabled: true
     fingerprintFields:
-      - "host"           
-      - "service"       
-      - "error_code"     
+      - "service_name"
+      - "operation_name"
     timeWindowMinutes: 60
 
   destinations:
@@ -141,13 +140,12 @@ spec:
       key: "cost_center_id"
 
   rowTemplate: |
-    Alert: {{level}} error detected
-    Service: {{service}}
-    Host: {{host}}
-    Error Count: {{_count}}
+    Alert: failing spans detected
+    Service: {{service_name}}
+    Operation: {{operation_name}}
+    Error Count: {{error_count}}
     Environment: {{env}}
-    Time: {{_timestamp}}
-    Action: Check {{service}} logs on {{host}}
+    Action: Check the {{operation_name}} spans of {{service_name}}
 
   rowTemplateType: "String"
 

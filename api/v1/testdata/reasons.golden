@@ -11,6 +11,7 @@ Applied
 ApplyFailed
 AssociationExists
 AwaitingDNS
+BudgetExhausted
 CheckFailed
 CheckRetrying
 ChildNotReady
@@ -32,6 +33,7 @@ Created
 Creating
 CrossNamespaceNotAllowed
 DashboardInUse
+DataRecent
 DefaultToken
 DeleteFailed
 DeleteRefused
@@ -50,10 +52,12 @@ DuplicateIgnored
 DuplicateSingleton
 EndpointRefused
 EnterpriseRequired
+EvaluationFailed
 FeatureDisabled
 FieldsDropped
 FieldsNotKept
 Finished
+Firing
 FleetConfigExists
 FleetExists
 FleetInUse
@@ -75,10 +79,15 @@ ListFailed
 LookupFailed
 MoveFailed
 NameTaken
+NoData
 NoDependencies
+NoRecentData
 NoRulesSelected
 NotDeleted
 NotDisabled
+NotEvaluated
+NotFiring
+NotMeasured
 ObserveOnly
 Observed
 OldCopyLeftInOpenObserve
@@ -96,6 +105,7 @@ PipelineInUse
 PlanFailed
 PrometheusRuleCRDMissing
 Published
+ReadbackFailed
 Reclaimed
 RecreateFailed
 Recreated
@@ -122,9 +132,11 @@ ServerChanged
 ServerUnsupported
 ServiceAccountExists
 SettingsFailed
+Silenced
 SloNotReady
 SloRefFailed
 StatusPageExists
+StatusUnavailable
 StreamExists
 StreamMismatch
 StreamNotFound
@@ -158,3 +170,4 @@ ValidationError
 ValidationFailed
 ValidationSucceeded
 Verified
+WithinBudget

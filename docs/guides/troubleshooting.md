@@ -42,7 +42,10 @@ The examples below use the Helm names. Use full resource names such as
 ## Checking status
 
 Every resource reports a `Ready` condition; when a sync fails, its message is
-the error from OpenObserve.
+the error from OpenObserve. `Alert`, `SLO` and `Stream` also report `Healthy`,
+read from the object's live state on the server; `Healthy=False` (a firing
+alert, a spent error budget, a stream without recent data) does not mean the
+sync failed. See [Live status and query validation](live-status.md).
 
 ```bash
 kubectl get o2config,o2alert,o2pipeline,o2function,o2dash -n o2operator
@@ -57,16 +60,16 @@ kubectl get alerts.openobserve.ai -A -o json | \
 
 | Kind | Useful status fields |
 |------|--------|
-| `Alert` | `openobserveId`, `organization`, `lastSyncTime`, `observedGeneration`; condition `FieldsDropped` lists settings the server did not keep |
+| `Alert` | `openobserveId`, `organization`, `lastSyncTime`, `observedGeneration`; condition `FieldsDropped` lists settings the server did not keep; live `state`, `lastTriggeredTime` and `Healthy` |
 | `Dashboard` | `dashboardId`, `folderId`, `organization` |
 | `Destination` | `destinationCategory` (`alert` or `pipeline`) |
 | `Function` | `lastError`, `testResults`, `dependencies` |
 | `Pipeline` | `openobservePipelineId`, `lastError`, `pausedAt` |
 | `PrometheusRuleBinding` | `managedAlerts`, `failedRules`, `failures` |
-| `Stream` | `effectiveName`, `adopted`, `organization`; `Ready` reason `StreamExists` until `spec.adopt: true` |
+| `Stream` | `effectiveName`, `adopted`, `organization`; `Ready` reason `StreamExists` until `spec.adopt: true`; live `docCount`, sizes, `lastIngestedTime` and `Healthy` |
 | `SavedView` | `viewId`, `organization`; `Ready` reason `SavedViewExists` until `spec.adopt: true` |
 | `CompositeAlert` | `alertId`, `expression` (over IDs), `children`; condition `Validated`; `Ready` reasons `ChildNotReady`, `ValidationFailed`, `CompositeAlertExists` |
-| `SLO` | `sloId`, `sliType`, `definitionGeneration`; `Ready` reasons `AlertNotReady`, `SLOExists` |
+| `SLO` | `sloId`, `sliType`, `definitionGeneration`; `Ready` reasons `AlertNotReady`, `SLOExists`; live `attainment`, `errorBudgetRemaining`, `burnRate` and `Healthy` |
 | `Synthetic` | `syntheticId`, `folderId`; `Ready` reasons `SecretError`, `SyntheticsDisabled`, `SyntheticExists` |
 | `StatusPage` | `statusPageId`, `slug`, `publicURL`, `components`; `Ready` reasons `ChildNotReady`, `SecretError`, `SyntheticsDisabled`, `StatusPageExists`, `ServerChanged`, `EnterpriseRequired` (logo or favicon dropped) |
 | `StatusPageDomain` | `domainId`, `dnsRecord`, `verificationState`, `servingState`; conditions `Synced` and `Verified`; `Ready` reasons `AwaitingDNS`, `DomainExists`, `ServerChanged`, `EnterpriseRequired`, `FeatureDisabled` |

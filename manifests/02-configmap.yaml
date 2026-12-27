@@ -36,6 +36,14 @@ data:
   # outside Kubernetes (Default: 600 = 10 minutes; 0 turns it off). Each write costs one or two API calls.
   RESYNC_INTERVAL_SECONDS: "600"
 
+  # Status read-back: after a successful sync, Alerts, SLOs and Streams read their live state from OpenObserve into
+  # status and the Healthy condition, with list calls only and never a write; Ready is not affected. "false" turns it
+  # off and removes those fields; the annotation openobserve.ai/status-readback: "false" does the same for one resource.
+  STATUS_READBACK_ENABLED: "true"
+  # Each resource reads at most this often (Default: 300; 0 reads on every successful sync); may be shorter than
+  # RESYNC_INTERVAL_SECONDS.
+  STATUS_READBACK_INTERVAL_SECONDS: "300"
+
   # API Rate Limiting
   # Controls how fast we make requests to OpenObserve API
   O2_RATE_LIMIT_RPS: "10"      # Requests per second (Default: 10, Max recommended: 100)
@@ -54,6 +62,13 @@ data:
 
   # Optional: Skip stream validation in webhook
   # SKIP_STREAM_VALIDATION: "false"
+
+  # Query validation at admission: Alert and SLO SQL and PromQL are checked with OpenObserve's parse-only endpoints,
+  # which run no search. The check refuses only when the server says the query is invalid; a check that cannot reach
+  # the server, or that the server refuses, only warns. The Alert webhook's earlier organization and destination checks
+  # still need the server, so while OpenObserve is down an Alert is refused before its query is checked. "false" turns
+  # the query check off.
+  VALIDATE_QUERIES: "true"
 
   # Endpoint policy (security). O2_ALLOWED_ENDPOINTS MUST be set: while it is empty every Config is
   # refused (Ready=False, reason EndpointRefused) and no credentials are read or sent.

@@ -123,3 +123,19 @@ func TestQuietRetryIsDocumentedWithItsBound(t *testing.T) {
 		t.Error("the 2.2.0 CHANGELOG entry does not give the quiet retry's 90-second bound")
 	}
 }
+
+func TestQueryValidationDocsSayAnAlertIsRefusedDuringAnOutage(t *testing.T) {
+	for _, path := range []string{"templates/resources/alert.md.tmpl", "docs/resources/alert.md", "templates/guides/live-status.md.tmpl",
+		"docs/guides/live-status.md", "skills/openobserve-k8s-operator/SKILL.md", "skills/openobserve-k8s-operator/references/alerts.md",
+		"manifests/02-configmap.yaml", "manifests/install.yaml"} {
+		doc := strings.Join(strings.Fields(readRepoFile(t, path)), " ")
+		if !strings.Contains(doc, "while OpenObserve is down an Alert is refused before its query is checked") {
+			t.Errorf("%s does not say that the alert webhook's earlier checks refuse an Alert while OpenObserve is down", path)
+		}
+		for _, wrong := range []string{"an unreachable server only warns", "An unreachable server,", "A server it cannot ask", "an unreachable server or"} {
+			if strings.Contains(doc, wrong) {
+				t.Errorf("%s still says %q, which holds only for the query check itself", path, wrong)
+			}
+		}
+	}
+}

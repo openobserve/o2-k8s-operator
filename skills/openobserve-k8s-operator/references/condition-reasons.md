@@ -47,6 +47,7 @@ keeps the `Ready` condition its connection check gives, as in Enforce.
 | `ApplyFailed` | A PrometheusRuleBinding could not write its alerts. | yes | Read the message; check the Config's permissions and the server. |
 | `AssociationExists` | The pattern is already applied to the field and spec.adopt is not set. | yes | Set spec.adopt: true to manage it. |
 | `AwaitingDNS` | The status page domain is claimed and waits for its DNS record. | yes | Publish the DNS record in status.dnsRecord. |
+| `BudgetExhausted` | Healthy=False: the SLO has spent its error budget (status.errorBudgetRemaining is 0 or below). | yes | Fix what burns the budget; Healthy turns True once the server reports budget left. |
 | `CheckFailed` | The server-side check of the resource failed. | yes | Read the message; fix the spec or the server. |
 | `CheckRetrying` | Event: a status page check is retried. | no | Nothing to fix. |
 | `ChildNotReady` | A child or referenced resource is not synced yet. | yes | Fix the referenced resource until it is Ready. |
@@ -68,12 +69,13 @@ keeps the `Ready` condition its connection check gives, as in Enforce.
 | `Creating` | The status page is being created. | yes | Nothing to fix. |
 | `CrossNamespaceNotAllowed` | A PrometheusRuleBinding selects rules in other namespaces, which the operator does not allow. | yes | Select rules in the binding's own namespace, or allow it in the operator settings. |
 | `DashboardInUse` | The dashboard cannot be deleted because something still uses it. | yes | Remove what uses the dashboard, or wait for it to be deleted. |
+| `DataRecent` | Healthy=True: the stream holds data from the last 24 hours. | no | Nothing to fix. |
 | `DefaultToken` | The name is the organization's default ingestion token. | yes | Set spec.adopt: true to manage it. |
 | `DeleteFailed` | A delete failed for a reason that may pass; the finalizer stays. | yes | Wait, or check the server and the Config. |
 | `DeleteRefused` | OpenObserve refused the delete; the finalizer stays. | yes | Read the message; delete what blocks it, or remove the finalizer by hand. |
 | `DependenciesFound` | HasDependencies=True: pipelines or alerts use the function. | no | Nothing to fix. |
 | `DestinationInUse` | The destination cannot be deleted because alerts or pipelines still use it. | yes | Remove what uses the destination, or wait for it to be deleted. |
-| `Disabled` | The ingestion token was disabled. | no | Nothing to fix. |
+| `Disabled` | The ingestion token was disabled; on an alert, Healthy=True: the alert is disabled on the server. | no | Nothing to fix. |
 | `DiscoveryFailed` | A PrometheusRuleBinding could not list PrometheusRules. | yes | Check the operator's RBAC for PrometheusRules. |
 | `DomainExists` | The hostname is already claimed: by this page, from a claim this resource does not record, or by another page of the organization. | yes | For this page's own claim set spec.adopt: true; for another page's claim, release it there or use another domain. |
 | `DomainReclaimed` | Event: the status page domain was claimed again after the old claim went away. | no | Nothing to fix. |
@@ -86,10 +88,12 @@ keeps the `Ready` condition its connection check gives, as in Enforce.
 | `DuplicateSingleton` | An older resource of the kind already manages this organization; this one writes nothing. | yes | Delete one of the two resources. |
 | `EndpointRefused` | The operator's endpoint policy refuses the Config's endpoint. | yes | Use an endpoint O2_ALLOWED_ENDPOINTS allows. |
 | `EnterpriseRequired` | The server is not OpenObserve Enterprise, which the kind needs. | yes | Point the Config at an Enterprise server, or delete the resource. |
+| `EvaluationFailed` | Healthy=False: the alert's last evaluation or its notification failed on the server. | yes | Check the alert's query and destinations, and its history in OpenObserve. |
 | `FeatureDisabled` | The server has the feature turned off. | yes | Turn the feature on in OpenObserve. |
 | `FieldsDropped` | FieldsDropped=True, or event: the server accepted the alert but did not store some settings. | no | Upgrade OpenObserve, or remove the settings it does not support. |
 | `FieldsNotKept` | An org singleton's write was accepted but reads back other values. | yes | Check the server's edition and version support the fields. |
 | `Finished` | The downtime has finished. | no | Nothing to fix. |
+| `Firing` | Healthy=False: the alert's last evaluation fired (status.state is firing). | yes | Fix what the alert watches; Healthy turns True after an evaluation that does not fire. |
 | `FleetConfigExists` | A fleet configuration of this ID exists and spec.adopt is not set. | yes | Set spec.adopt: true to manage it. |
 | `FleetExists` | A fleet of this name exists and spec.adopt is not set. | yes | Set spec.adopt: true to manage it. |
 | `FleetInUse` | OpenObserve keeps the fleet while it holds collectors or unrevoked tokens. | yes | Remove its collectors and revoke its tokens, then delete again. |
@@ -111,10 +115,15 @@ keeps the `Ready` condition its connection check gives, as in Enforce.
 | `LookupFailed` | The lookup for an existing object failed, so nothing was created. | yes | Read the message; check the server. |
 | `MoveFailed` | The object could not be moved to the spec's folder. | yes | Check the folder and the Config's permissions. |
 | `NameTaken` | Another object already has the name. | yes | Change spec.name. |
+| `NoData` | Healthy=Unknown: the stream holds no persisted data yet. | yes | Ingest data into the stream; the server counts it once its files are written. |
 | `NoDependencies` | HasDependencies=False: nothing uses the function. | no | Nothing to fix. |
+| `NoRecentData` | Healthy=False: the stream's newest persisted data is older than 24 hours. | yes | Check what sends data to the stream. |
 | `NoRulesSelected` | Event: a PrometheusRuleBinding's selectors match no rules. | no | Fix the binding's selectors. |
 | `NotDeleted` | The incident integration was left on the server when its resource was deleted, as its Config or Secret is gone or its namespace is being deleted; the finalizer is released. | no | Delete the integration in OpenObserve. |
 | `NotDisabled` | The ingestion token was left enabled when its resource was deleted, as its Config or Secret is gone or its namespace is being deleted; the finalizer is released. | no | Disable the token in OpenObserve. |
+| `NotEvaluated` | Healthy=Unknown: the alert has not run since it was created. | yes | Nothing to fix. |
+| `NotFiring` | Healthy=True: the alert's last evaluation did not fire. | no | Nothing to fix. |
+| `NotMeasured` | Healthy=Unknown: the server has not measured the SLO yet, or measured too little of its window. | yes | Nothing to fix. |
 | `ObserveOnly` | O2_ORG_KINDS_OBSERVE_ONLY is on and the kind has no Observe mode, so nothing is read or written. | yes | Ask a cluster admin to turn observe-only off. |
 | `Observed` | An org singleton was read without writing (Observe). | no | Nothing to fix. |
 | `OldCopyLeftInOpenObserve` | Event: the copy of a moved destination in its old organization could not be deleted. | no | Delete the old copy in OpenObserve. |
@@ -132,6 +141,7 @@ keeps the `Ready` condition its connection check gives, as in Enforce.
 | `PlanFailed` | managementPolicy is DryRun and the plan could not be computed; nothing was written. | yes | Read the message; check the Config, the server and the references. |
 | `PrometheusRuleCRDMissing` | The PrometheusRule CRD is not installed in the cluster. | yes | Install the Prometheus Operator CRDs. |
 | `Published` | A new fleet configuration version was published. | no | Nothing to fix. |
+| `ReadbackFailed` | Healthy=Unknown: the live status could not be read from OpenObserve; Ready is not affected. | yes | Read the message; check the server and the Config's read permissions. |
 | `Reclaimed` | The status page domain is claimed again after the old claim went away. | no | Nothing to fix. |
 | `RecreateFailed` | The object was deleted outside Kubernetes and could not be created again. | yes | Read the message; fix the spec or the server. |
 | `Recreated` | Synced: the object was deleted outside Kubernetes and created again. | no | Nothing to fix. |
@@ -158,9 +168,11 @@ keeps the `Ready` condition its connection check gives, as in Enforce.
 | `ServerUnsupported` | The server does not support what the PrometheusRuleBinding needs. | yes | Upgrade OpenObserve. |
 | `ServiceAccountExists` | A user or service account with this email exists and spec.adopt is not set. | yes | Set spec.adopt: true to manage it. |
 | `SettingsFailed` | The stream's settings could not be written. | yes | Read the message; fix the spec or the server. |
+| `Silenced` | Healthy=True: a downtime mutes the alert (OpenObserve Enterprise). | no | Nothing to fix. |
 | `SloNotReady` | The SLO an alert's sloRef names is not synced yet. | yes | Fix the SLO until it is Ready. |
 | `SloRefFailed` | An alert's sloRef could not be resolved. | yes | Fix spec.queryCondition.sloCondition.sloRef. |
 | `StatusPageExists` | A status page of this name exists and spec.adopt is not set. | yes | Set spec.adopt: true to manage it. |
+| `StatusUnavailable` | Healthy=Unknown: OpenObserve did not report a live status for the object. | yes | Nothing to fix. |
 | `StreamExists` | A stream of this name exists and spec.adopt is not set. | yes | Set spec.adopt: true to manage it. |
 | `StreamMismatch` | The anomaly alert on the server reads another stream, which cannot change. | yes | Restore spec.streamName or recreate the resource. |
 | `StreamNotFound` | The stream the association names does not exist. | yes | Create the stream first. |
@@ -194,3 +206,4 @@ keeps the `Ready` condition its connection check gives, as in Enforce.
 | `ValidationFailed` | The resource failed validation, by the operator or the server. | yes | Fix the spec as the message says. |
 | `ValidationSucceeded` | Validated=True: the destination passed validation. | no | Nothing to fix. |
 | `Verified` | The status page domain's DNS record is verified. | no | Nothing to fix. |
+| `WithinBudget` | Healthy=True: the SLO has error budget left. | no | Nothing to fix. |

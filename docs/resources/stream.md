@@ -134,6 +134,7 @@ spec:
 | Field | Type | Required | Default | Enum | Description |
 |-------|------|----------|---------|------|-------------|
 | `status.adopted` | boolean |  |  |  | True when the stream existed before the resource and was taken over with spec.adopt. |
+| `status.compressedSizeBytes` | integer (int64) |  |  |  | Stored size in bytes, converted from the MiB the server reports and rounded to a byte; set by status read-back. |
 | `status.conditions` | []object |  |  |  |  |
 | `status.conditions[].lastTransitionTime` | string | yes |  |  |  |
 | `status.conditions[].message` | string | yes |  |  |  |
@@ -141,8 +142,10 @@ spec:
 | `status.conditions[].reason` | string | yes |  |  |  |
 | `status.conditions[].status` | string | yes |  |  |  |
 | `status.conditions[].type` | string | yes |  |  |  |
+| `status.docCount` | integer (int64) |  |  |  | How many records the stream's persisted files hold; set by status read-back. |
 | `status.effectiveName` | string |  |  |  | Name OpenObserve stored the stream under; set once the operator manages the stream. |
 | `status.endpoint` | string |  |  |  | Normalized Config endpoint of the server the stream was written to; deletion never reaches another server. |
+| `status.lastIngestedTime` | string |  |  |  | Newest record time in the persisted files, so it lags ingestion until the server writes them; set by status read-back. |
 | `status.lastSyncTime` | string |  |  |  |  |
 | `status.observedGeneration` | integer (int64) |  |  |  |  |
 | `status.organization` | string |  |  |  | Organization identifier the stream lives in. |
@@ -157,3 +160,10 @@ spec:
 | `status.plannedChanges.message` | string |  |  |  | Why the plan is incomplete, when it is. |
 | `status.plannedChanges.observedGeneration` | integer (int64) |  |  |  | Generation the plan was computed for. |
 | `status.plannedChanges.truncated` | boolean |  |  |  | True when changes or values were cut to fit. |
+| `status.storageSizeBytes` | integer (int64) |  |  |  | Uncompressed size in bytes, converted from the MiB the server reports and rounded to a byte; set by status read-back. |
+
+After a successful sync the operator reads the stream's record count, sizes
+(converted from the MiB OpenObserve reports to bytes, rounded to a byte) and
+newest record time into status, and sets `Healthy=True` while the stream holds
+data from the last 24 hours. The figures come from persisted files, so they lag
+ingestion. See [Live status and query validation](../guides/live-status.md).

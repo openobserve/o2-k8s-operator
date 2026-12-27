@@ -1,6 +1,6 @@
 ---
 name: openobserve-k8s-operator
-description: Write, review, install and debug OpenObserve Kubernetes operator resources (apiVersion openobserve.ai/v1alpha1) and its Helm chart (o2-k8s-operator). Kinds - Config; alerting - Alert, AlertTemplate, Destination, CompositeAlert, AnomalyAlert, SLO, Downtime, PrometheusRuleBinding; data - Stream, Function, Pipeline, RegexPattern, StreamPatternAssociation; dashboards - Dashboard, Folder, SavedView; Synthetic, StatusPage and StatusPageDomain; on-call - OncallTeam, OncallOwnershipRule, OncallRoutingConfig, IncidentIntegration; org - OrgSettings, AlertCalibrationConfig; identity - IngestionToken, OpenObserveServiceAccount, OpenObserveRole, OpenObserveGroup; Fleet - FleetSettings, FleetConfig, Fleet, FleetToken. Covers apply order, security settings, managementPolicy DryRun and status.plannedChanges, webhook rejections and Ready condition reasons. Use whenever a task involves the OpenObserve operator, an openobserve.ai custom resource, or managing OpenObserve with Kubernetes, GitOps, Argo CD or Flux.
+description: Write, review, install and debug OpenObserve Kubernetes operator resources (apiVersion openobserve.ai/v1alpha1) and its Helm chart (o2-k8s-operator). Kinds - Config; alerting - Alert, AlertTemplate, Destination, CompositeAlert, AnomalyAlert, SLO, Downtime, PrometheusRuleBinding; data - Stream, Function, Pipeline, RegexPattern, StreamPatternAssociation; dashboards - Dashboard, Folder, SavedView; Synthetic, StatusPage and StatusPageDomain; on-call - OncallTeam, OncallOwnershipRule, OncallRoutingConfig, IncidentIntegration; org - OrgSettings, AlertCalibrationConfig; identity - IngestionToken, OpenObserveServiceAccount, OpenObserveRole, OpenObserveGroup; Fleet - FleetSettings, FleetConfig, Fleet, FleetToken. Covers apply order, security settings, managementPolicy DryRun and status.plannedChanges, webhook rejections, Ready reasons and the Healthy live status. Use whenever a task involves the OpenObserve operator, an openobserve.ai custom resource, or managing OpenObserve with Kubernetes, GitOps, Argo CD or Flux.
 ---
 
 # OpenObserve Kubernetes operator
@@ -113,6 +113,24 @@ Every kind except `Config` has `spec.configRef.name` (and `namespace` for a
 - **Status.** Every resource has a `Ready` condition whose message is the
   server's error. `metadata.generation` ahead of `status.observedGeneration`
   means the latest spec has not synced.
+- **Live status is separate from Ready.** After a successful Enforce sync,
+  `Alert`, `SLO` and `Stream` read their live state into status and a
+  `Healthy` condition, at most every `STATUS_READBACK_INTERVAL_SECONDS`
+  (default 300), with one list call per kind and organization and never a
+  write. A firing alert (`status.state: firing`), a spent SLO budget
+  (`BudgetExhausted`) or a stream without data in 24 hours is `Healthy=False`
+  while `Ready` stays `True`. Alert `lastTriggeredAt`/`lastSatisfiedAt` are
+  Unix microseconds. Annotation `openobserve.ai/status-readback: "false"`
+  removes them for one resource; DryRun or a failed sync removes them too. See docs/guides/live-status.md.
+- **Queries are checked at admission.** The Alert and SLO webhooks parse SQL
+  and PromQL with OpenObserve (`result_schema`, `parse_tree`; no search runs)
+  and refuse only the server's `400`, quoted under the field path, such as
+  `spec.queryCondition.sql: Schema error: No field named x`. A query check
+  that cannot reach the server, `401`/`403`/`404`/`5xx`, or a stream with no
+  schema yet only warns; but while OpenObserve is down an Alert is refused
+  before its query is checked (the webhook resolves the organization and
+  lists the destinations first).
+  `VALIDATE_QUERIES=false` (Helm `webhook.validateQueries`) turns it off.
 - **Spec changes push, and so does the resync** every `RESYNC_INTERVAL_SECONDS`
   (default 600), which undoes changes made in the UI to fields the spec sets.
   Labels and annotations do not push. Updates keep the OpenObserve ID of alerts
